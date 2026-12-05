@@ -52,6 +52,7 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 - [x] 6.7 Switch the typed options of Lemmy, Hashnode, Listmonk, Skool and Moltbook to platform values, and add documents to Telegram, Discord and Slack; verify each connector's stand-in tests for listing values and for a document attachment
 - [x] 6.8 Show non-blocking connector warnings next to their target in the composer; verify a browser test with the fake connector's warning
 - [x] 6.9 Document the new operations in `docs/cli.md`, `docs/connectors/authoring.md` and `skills/sendcast/SKILL.md`; verify the skill-file test runs the new commands against a test instance
+- [ ] 6.10 Add signed public media links (`src/links.rs`, `MediaRules.public_links`, `PublishCx.links`, the `/public/media/...` route, refusal without an https public address) and move Instagram, Threads, TikTok photo posts and Google Business Profile images onto them; verify the link, expiry, forgery and validation tests and each connector's stand-in tests
 
 ## 7. Meta connectors
 
@@ -90,7 +91,7 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 ## 11. Integration
 
 - [ ] 11.1 Run the full test suite with no network access; verify every connector's publishing path runs against its stand-in and all tests pass
-- [ ] 11.2 From the composer, schedule one post to the fake connector plus one account each of a credentials connector, a connector with platform values and a connector with an account choice, all against stand-ins; verify every target is published with its own content
+- [x] 11.2 From the composer, schedule one post to the fake connector plus one account each of a credentials connector, a connector with platform values and a connector with an account choice, all against stand-ins; verify every target is published with its own content
 - [ ] 11.3 Check `docs/connectors/README.md` against `list-connectors`; verify 34 connectors are listed, LinkedIn and X are verified, every other connector is unverified, and the "Never supported" section is present
 
 ## Workflow follow-up
