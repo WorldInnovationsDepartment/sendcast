@@ -23,7 +23,9 @@ pub mod fake;
 pub mod farcaster;
 pub mod git_site;
 pub mod guides;
+pub mod lemmy;
 pub mod linkedin;
+pub mod mastodon;
 pub mod moltbook;
 pub mod skool;
 pub mod slack;
@@ -708,6 +710,8 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(slack::Slack::default()),
     || Arc::new(bluesky::Bluesky::default()),
     || Arc::new(farcaster::Farcaster::default()),
+    || Arc::new(mastodon::Mastodon),
+    || Arc::new(lemmy::Lemmy),
 ];
 
 #[derive(Clone)]
