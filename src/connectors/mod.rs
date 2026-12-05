@@ -15,11 +15,14 @@ use crate::media::{ChunkReader, MediaKind};
 
 pub mod article;
 pub mod banned;
+pub mod discord;
 pub mod errors;
 pub mod fake;
 pub mod git_site;
 pub mod guides;
 pub mod linkedin;
+pub mod slack;
+pub mod telegram;
 pub mod x;
 
 pub use errors::{ConnectorError, ErrorClass};
@@ -644,6 +647,9 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(linkedin::LinkedIn::default()),
     || Arc::new(x::X::default()),
     || Arc::new(git_site::GitSite::default()),
+    || Arc::new(telegram::Telegram::default()),
+    || Arc::new(discord::Discord::default()),
+    || Arc::new(slack::Slack::default()),
 ];
 
 #[derive(Clone)]
