@@ -138,9 +138,9 @@ pub fn index_problems(index: &str, all: &[Descriptor]) -> Vec<String> {
             continue;
         };
         let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-        let shown = if cells.iter().any(|c| *c == "Not yet verified in Sendcast") {
+        let shown = if cells.contains(&"Not yet verified in Sendcast") {
             "unverified"
-        } else if cells.iter().any(|c| *c == "Verified") {
+        } else if cells.contains(&"Verified") {
             "verified"
         } else {
             "no label"
