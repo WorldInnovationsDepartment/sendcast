@@ -2,7 +2,7 @@
 //! mysubreddits`, permanent access with a refresh token), then one post per target to a subreddit:
 //! a text post, a link post or an image post, with a required title, optional flair and the NSFW and
 //! spoiler marks. The subreddit and the flair are platform values: the subreddits the account
-//! belongs to, and the flairs of the chosen subreddit. Guide: `docs/connectors/reddit.md`.
+//! belongs to (suggested; others may be typed), and the flairs of the chosen subreddit. Guide: `docs/connectors/reddit.md`.
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -31,9 +31,10 @@ const LOOKUPS: u32 = 12;
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RedditOptions {
-    /// The subreddit, without `r/`; one of the subreddits the account has joined or moderates.
+    /// The subreddit, without `r/`. The subreddits the account has joined or moderates are
+    /// suggested; any other subreddit may be typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-choices" = "subreddits"))]
+    #[schemars(extend("x-choices" = "subreddits", "x-choices-open" = true))]
     pub subreddit: Option<String>,
     /// The post's title (required, at most 300 characters).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -470,7 +471,7 @@ impl Connector for Reddit {
             before_you_start: vec![
                 "Reddit reviews API access: since November 2025 a new app cannot use the API until Reddit approves a request under its Responsible Builder Policy. Approval is Reddit's decision, can take weeks and is not guaranteed; apps approved earlier keep working.".into(),
                 "Each subreddit has its own rules: many require flair, a minimum account age or karma, or allow only some kinds of post, and moderators can remove posts. Sendcast checks required flair before publishing; other refusals fail the target with Reddit's message.".into(),
-                "Sendcast lists the subreddits your account has joined or moderates; join a subreddit on Reddit to post there.".into(),
+                "Sendcast suggests the subreddits your account has joined or moderates; you can type any other subreddit, and Reddit decides whether the account may post there.".into(),
                 "Reddit allows about 60 requests a minute per app and limits how often a new or low-karma account may post; a post refused for posting too often waits the time Reddit names.".into(),
             ],
             setup_steps: vec![

@@ -155,6 +155,8 @@ fn declaration_marks_subreddit_and_flair_as_platform_values() {
             ("subreddit".to_string(), "subreddits".to_string())
         ]
     );
+    assert!(d.choices_open("subreddit"), "any subreddit may be typed, the account's own are suggested");
+    assert!(!d.choices_open("flair"), "a flair must be one of the subreddit's");
 }
 
 #[tokio::test]

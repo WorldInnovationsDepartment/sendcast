@@ -6,7 +6,7 @@ The Reddit connector publishes a text post, a link post or an image post to a su
 
 1. Reddit reviews API access: since November 2025 a new app cannot use the API until Reddit approves a request under its Responsible Builder Policy. Approval is Reddit's decision, can take weeks and is not guaranteed; apps approved earlier keep working.
 2. Each subreddit has its own rules: many require flair, a minimum account age or karma, or allow only some kinds of post, and moderators can remove posts. Sendcast checks required flair before publishing; other refusals fail the target with Reddit's message.
-3. Sendcast lists the subreddits your account has joined or moderates; join a subreddit on Reddit to post there.
+3. Sendcast suggests the subreddits your account has joined or moderates; you can type any other subreddit, and Reddit decides whether the account may post there.
 4. Reddit allows about 60 requests a minute per app and limits how often a new or low-karma account may post; a post refused for posting too often waits the time Reddit names.
 
 ## Set up
@@ -22,7 +22,7 @@ Sendcast asks for the scopes `identity submit read flair mysubreddits` with `dur
 
 | | Limit in Sendcast | Source |
 |---|---|---|
-| `subreddit` | Required; one of the subreddits the account has joined or moderates (`r/` is removed) | `GET /subreddits/mine/subscriber` and `/moderator` |
+| `subreddit` | Required; the subreddits the account has joined or moderates are suggested, any other may be typed (`r/` is removed) | `GET /subreddits/mine/subscriber` and `/moderator` |
 | `title` | Required, at most 300 characters | `POST /api/submit` |
 | `flair` | A flair id of the chosen subreddit; required where the subreddit says so | `GET /r/<sub>/api/link_flair_v2`, `GET /api/v1/<sub>/post_requirements` |
 | `link` | Makes a link post to this `https://` or `http://` address | `POST /api/submit` (`kind=link`) |
@@ -60,7 +60,7 @@ Read: Postiz `libraries/nestjs-libraries/src/integrations/social/reddit.provider
 6. **Flair.** Postiz reads `post_requirements` (`is_flair_required`) and `link_flair_v2`, and treats a failing flair request as "no flairs". Sendcast does the same, as validation and as the flair list.
 7. **User-Agent.** siar sends `server:siar:0.1 (by /u/<name>)`, the format Reddit asks for. Sendcast does the same with its own name and version.
 8. **One subreddit per target.** Postiz posts one post to several subreddits; in Sendcast each subreddit is its own target, so each has its own progress and result.
-9. **Subreddit list.** Postiz searches all public subreddits. Sendcast lists the subreddits the account has joined or moderates, because option values are checked against the list.
+9. **Subreddit list.** Postiz searches all public subreddits. Sendcast suggests the subreddits the account has joined or moderates and accepts any other typed name; it does not search all of Reddit, and Reddit's answer at publishing says whether the account may post there.
 
 ## Checked against Reddit's documentation
 
