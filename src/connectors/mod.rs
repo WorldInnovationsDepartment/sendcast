@@ -28,6 +28,7 @@ pub mod guides;
 pub mod hashnode;
 pub mod instagram;
 pub mod instagram_facebook;
+pub mod kick;
 pub mod lemmy;
 pub mod linkedin;
 pub mod linkedin_page;
@@ -35,6 +36,7 @@ pub mod listmonk;
 pub mod mastodon;
 pub mod medium;
 pub mod meta;
+pub mod mewe;
 pub mod moltbook;
 pub mod pinterest;
 pub mod reddit;
@@ -44,6 +46,8 @@ pub mod telegram;
 pub mod threads;
 pub mod tiktok;
 pub mod tumblr;
+pub mod twitch;
+pub mod whop;
 pub mod wordpress;
 pub mod x;
 
@@ -753,6 +757,10 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(linkedin_page::LinkedInPage::default()),
     || Arc::new(tiktok::TikTok::default()),
     || Arc::new(pinterest::Pinterest::default()),
+    || Arc::new(whop::Whop::default()),
+    || Arc::new(mewe::MeWe::default()),
+    || Arc::new(twitch::Twitch::default()),
+    || Arc::new(kick::Kick::default()),
 ];
 
 #[derive(Clone)]

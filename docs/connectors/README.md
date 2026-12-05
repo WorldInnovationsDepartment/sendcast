@@ -33,6 +33,10 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [LinkedIn Company Page](linkedin-page.md) | Browser login with your own app | A LinkedIn app approved for the Community Management API (registered organisations only), separate from the profile app, and an admin role on the Page | 30 min, plus LinkedIn's review | Community Management API review; Development tier limits | Not yet verified in Sendcast |
 | [TikTok](tiktok.md) | Browser login with your own app | A TikTok developer app with Login Kit and the Content Posting API (Direct Post); videos only for now | 30 min, plus TikTok's review | App review; posts are visible only to you until TikTok audits the app | Not yet verified in Sendcast |
 | [Pinterest](pinterest.md) | Browser login with your own app | A Pinterest business account and a Pinterest developer app | 15 min, plus Pinterest's review | Trial access creates sandbox pins visible only to you; Standard access needs a review | Not yet verified in Sendcast |
+| [Whop](whop.md) | Browser login with your own app | A Whop company you own or manage with a Forum app, and a Whop developer app | 10 min | None | Not yet verified in Sendcast |
+| [MeWe](mewe.md) | Browser login with the app id and API key MeWe issues | Approval into the MeWe Developer Program, then a Standalone app's app id and API key | 15 min, after MeWe's approval | MeWe must approve you first; approval is not guaranteed | Not yet verified in Sendcast |
+| [Twitch](twitch.md) | Browser login with your own app | A Twitch app (two-factor authentication needed); sends chat messages and announcements, not posts | 10 min | None | Not yet verified in Sendcast |
+| [Kick](kick.md) | Browser login with your own app | A Kick app (two-factor authentication needed); sends chat messages, not posts | 10 min | None | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 

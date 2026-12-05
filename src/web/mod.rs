@@ -786,9 +786,13 @@ async fn callback(
 
 #[derive(Deserialize)]
 struct CallbackQuery {
+    /// MeWe names the code `loginRequestToken`.
+    #[serde(alias = "loginRequestToken")]
     code: Option<String>,
     state: Option<String>,
     error: Option<String>,
+    /// MeWe names it `errorDescription`.
+    #[serde(alias = "errorDescription")]
     error_description: Option<String>,
 }
 
