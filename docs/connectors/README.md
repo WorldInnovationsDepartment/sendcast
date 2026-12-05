@@ -37,6 +37,8 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [MeWe](mewe.md) | Browser login with the app id and API key MeWe issues | Approval into the MeWe Developer Program, then a Standalone app's app id and API key | 15 min, after MeWe's approval | MeWe must approve you first; approval is not guaranteed | Not yet verified in Sendcast |
 | [Twitch](twitch.md) | Browser login with your own app | A Twitch app (two-factor authentication needed); sends chat messages and announcements, not posts | 10 min | None | Not yet verified in Sendcast |
 | [Kick](kick.md) | Browser login with your own app | A Kick app (two-factor authentication needed); sends chat messages, not posts | 10 min | None | Not yet verified in Sendcast |
+| [YouTube](youtube.md) | Browser login with your own Google project | A Google Cloud project with YouTube Data API v3 and an OAuth client (shared with Google Business Profile, see [google.md](google.md)), and a YouTube channel | 20 min | Testing-mode projects lose access after 7 days; the audit's private-only rule was lifted on 2026-11-02 | Not yet verified in Sendcast |
+| [Google Business Profile](google-business.md) | Browser login with your own Google project | The shared Google project, Business Profile API access granted by Google, and a profile verified for 60+ days | 20 min, plus Google's approval | Google must approve API access (quota 0 until then) | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 

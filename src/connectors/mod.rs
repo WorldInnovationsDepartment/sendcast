@@ -24,6 +24,8 @@ pub mod facebook_page;
 pub mod fake;
 pub mod farcaster;
 pub mod git_site;
+pub mod google;
+pub mod google_business;
 pub mod guides;
 pub mod hashnode;
 pub mod instagram;
@@ -50,6 +52,7 @@ pub mod twitch;
 pub mod whop;
 pub mod wordpress;
 pub mod x;
+pub mod youtube;
 
 pub use errors::{ConnectorError, ErrorClass};
 
@@ -761,6 +764,8 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(mewe::MeWe::default()),
     || Arc::new(twitch::Twitch::default()),
     || Arc::new(kick::Kick::default()),
+    || Arc::new(youtube::YouTube::default()),
+    || Arc::new(google_business::GoogleBusiness::default()),
 ];
 
 #[derive(Clone)]
