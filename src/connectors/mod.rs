@@ -20,21 +20,26 @@ pub mod dev;
 pub mod discord;
 pub mod dribbble;
 pub mod errors;
+pub mod facebook_page;
 pub mod fake;
 pub mod farcaster;
 pub mod git_site;
 pub mod guides;
 pub mod hashnode;
+pub mod instagram;
+pub mod instagram_facebook;
 pub mod lemmy;
 pub mod linkedin;
 pub mod listmonk;
 pub mod mastodon;
 pub mod medium;
+pub mod meta;
 pub mod moltbook;
 pub mod reddit;
 pub mod skool;
 pub mod slack;
 pub mod telegram;
+pub mod threads;
 pub mod tumblr;
 pub mod wordpress;
 pub mod x;
@@ -738,6 +743,10 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(reddit::Reddit::default()),
     || Arc::new(tumblr::Tumblr::default()),
     || Arc::new(dribbble::Dribbble::default()),
+    || Arc::new(facebook_page::FacebookPage::default()),
+    || Arc::new(instagram_facebook::InstagramFacebook::default()),
+    || Arc::new(instagram::Instagram::default()),
+    || Arc::new(threads::Threads::default()),
 ];
 
 #[derive(Clone)]
