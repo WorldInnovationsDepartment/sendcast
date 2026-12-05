@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+<rect width="1600" height="1000" fill="#f3f0e8"/>
+<rect x="40" y="40" width="1520" height="420" fill="#0d1117"/><rect x="40" y="40" width="1520" height="44" fill="#161b22"/>
+<text x="64" y="68" font-family="Helvetica Neue" font-size="18" fill="#8b949e">README.md</text>
+<image x="80" y="110" width="1440" height="300" href="sendcast-social-card.svg"/>
+<text x="360" y="430" font-family="Helvetica Neue" font-size="22" fill="#8b949e">Schedule posts to LinkedIn, X and your own site from one small program you run yourself.</text>
+<defs><clipPath id="av"><circle cx="160" cy="620" r="110"/></clipPath></defs>
+<g clip-path="url(#av)"><image x="50" y="510" width="220" height="220" href="sendcast-avatar.svg"/></g>
+<text x="80" y="770" font-family="Helvetica Neue" font-size="16" fill="#555">GitHub avatar</text>
+<rect x="320" y="520" width="380" height="52" rx="10" fill="#dedad0"/><rect x="330" y="528" width="260" height="36" rx="8" fill="#fff"/>
+<image x="342" y="538" width="16" height="16" href="sendcast-favicon-16.svg"/>
+<text x="368" y="552" font-family="Helvetica Neue" font-size="15" fill="#222">Sendcast · Calendar</text>
+<text x="320" y="600" font-family="Helvetica Neue" font-size="16" fill="#555">Browser tab, favicon at real 16 px</text>
+<image x="320" y="640" width="120" height="120" href="sendcast-app-icon.svg"/>
+<image x="470" y="676" width="48" height="48" href="sendcast-app-icon.svg"/>
+<text x="320" y="790" font-family="Helvetica Neue" font-size="16" fill="#555">App icon</text>
+<rect x="760" y="520" width="800" height="400" fill="#0b0b0b"/><image x="790" y="560" width="420" height="140" href="sendcast-wordmark-dark.svg" preserveAspectRatio="xMinYMid meet"/>
+<text x="790" y="770" font-family="SF Mono, Menlo, monospace" font-size="19" fill="#ff6a2b">$ sendcast schedule --at 09:30 --to linkedin,x</text><text x="790" y="800" font-family="SF Mono, Menlo, monospace" font-size="19" fill="#bdbdbd">queued  post 42  linkedin  09:30 UTC</text><text x="790" y="830" font-family="SF Mono, Menlo, monospace" font-size="19" fill="#bdbdbd">queued  post 42  x         09:30 UTC</text><text x="790" y="860" font-family="SF Mono, Menlo, monospace" font-size="19" fill="#bdbdbd">sent    post 41  site      exactly once</text>
+<rect x="40" y="840" width="680" height="80" fill="#14181d"/>
+<image x="64" y="864" width="200" height="32" href="sendcast-wordmark-dark.svg" preserveAspectRatio="xMinYMid meet"/>
+<text x="420" y="886" font-family="Helvetica Neue" font-size="16" fill="#e8dcc2">Compose   Calendar   Accounts</text>
+<text x="40" y="950" font-family="Helvetica Neue" font-size="16" fill="#555">App header (wordmark at 200 px wide)</text>
+</svg>

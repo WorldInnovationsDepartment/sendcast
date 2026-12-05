@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1100" width="1600" height="1100">
+<rect width="1600" height="1100" fill="#f3f0e8"/>
+<rect x="0" y="0" width="1600" height="520" fill="#14181d"/>
+<image x="60" y="60" width="900" height="136" href="sendcast-wordmark-dark.svg" preserveAspectRatio="xMinYMid meet"/>
+<image x="60" y="260" width="200" height="200" href="sendcast-symbol-dark.svg"/>
+<image x="320" y="260" width="200" height="200" href="sendcast-app-icon.svg"/>
+<image x="580" y="260" width="200" height="200" href="sendcast-stacked-dark.svg" preserveAspectRatio="xMinYMid meet"/>
+<image x="1060" y="60" width="480" height="240" href="sendcast-social-card.svg"/>
+<image x="1060" y="340" width="160" height="160" href="sendcast-favicon-16.svg"/>
+<image x="1260" y="412" width="16" height="16" href="sendcast-favicon-16.svg"/>
+<image x="1300" y="404" width="32" height="32" href="sendcast-symbol-dark.svg"/>
+<image x="60" y="580" width="900" height="136" href="sendcast-wordmark-light.svg" preserveAspectRatio="xMinYMid meet"/>
+<image x="60" y="780" width="200" height="200" href="sendcast-symbol-light.svg"/>
+<image x="320" y="780" width="200" height="200" href="sendcast-symbol-black.svg"/>
+<image x="580" y="780" width="200" height="200" href="sendcast-stacked-light.svg" preserveAspectRatio="xMinYMid meet"/>
+<image x="1060" y="600" width="900" height="68" href="sendcast-wordmark-black.svg" preserveAspectRatio="xMinYMid meet"/>
+</svg>

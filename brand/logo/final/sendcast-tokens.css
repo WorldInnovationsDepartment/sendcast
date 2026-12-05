@@ -1,0 +1,9 @@
+/* Sendcast brand colours. The accent marks one thing only: the post that leaves (sent, now, primary action). */
+:root {
+  --sc-wafer:  #14181d; /* ground, dark      rgb(20 24 29) */
+  --sc-sand:   #e8dcc2; /* grains on dark    rgb(232 220 194) */
+  --sc-paper:  #f3f0e8; /* ground, light     rgb(243 240 232) */
+  --sc-ink:    #14181d; /* grains on light   = wafer */
+  --sc-signal: #ff6a2b; /* the leaving grain rgb(255 106 43) */
+  --sc-dim:    #2a3038; /* empty slot / queued grain on dark */
+}
