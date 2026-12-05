@@ -16,6 +16,7 @@ use crate::media::{ChunkReader, MediaKind};
 pub mod article;
 pub mod banned;
 pub mod dev;
+pub mod discord;
 pub mod errors;
 pub mod fake;
 pub mod git_site;
@@ -23,6 +24,8 @@ pub mod guides;
 pub mod linkedin;
 pub mod moltbook;
 pub mod skool;
+pub mod slack;
+pub mod telegram;
 pub mod wordpress;
 pub mod x;
 
@@ -698,6 +701,9 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(dev::Dev),
     || Arc::new(skool::Skool::default()),
     || Arc::new(moltbook::Moltbook::default()),
+    || Arc::new(telegram::Telegram::default()),
+    || Arc::new(discord::Discord::default()),
+    || Arc::new(slack::Slack::default()),
 ];
 
 #[derive(Clone)]
