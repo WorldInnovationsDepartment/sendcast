@@ -19,7 +19,10 @@ pub mod errors;
 pub mod fake;
 pub mod git_site;
 pub mod guides;
+pub mod hashnode;
 pub mod linkedin;
+pub mod listmonk;
+pub mod medium;
 pub mod x;
 
 pub use errors::{ConnectorError, ErrorClass};
@@ -644,6 +647,9 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(linkedin::LinkedIn::default()),
     || Arc::new(x::X::default()),
     || Arc::new(git_site::GitSite::default()),
+    || Arc::new(hashnode::Hashnode::default()),
+    || Arc::new(medium::Medium::default()),
+    || Arc::new(listmonk::Listmonk),
 ];
 
 #[derive(Clone)]

@@ -9,6 +9,9 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [LinkedIn](linkedin.md) | Browser login with your own app | A LinkedIn developer app associated with a Company Page you administer | 15 min | None for personal posts | Verified |
 | [X](x.md) | Browser login with your own app | An X developer app with credits or a plan that allows posting | 15 min | None; X charges per request | Verified |
 | [Site (git)](git-site.md) | Token | A static site in a GitHub repository and a fine-grained token | 10 min | None | Not yet verified in Sendcast |
+| [Hashnode](hashnode.md) | Token | A Hashnode blog with a Pro plan and a personal access token | 5 min | None; the API needs a Pro plan | Not yet verified in Sendcast |
+| [Medium](medium.md) | Token | An integration token you already hold; Medium no longer issues new ones | 5 min | None; no new integrations or tokens | Not yet verified in Sendcast |
+| [Listmonk](listmonk.md) | Address, API user and token | Your own Listmonk instance and an API user that may manage campaigns | 10 min | None | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 
