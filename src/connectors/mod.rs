@@ -19,17 +19,22 @@ pub mod bluesky;
 pub mod dev;
 pub mod discord;
 pub mod errors;
+pub mod facebook_page;
 pub mod fake;
 pub mod farcaster;
 pub mod git_site;
 pub mod guides;
+pub mod instagram;
+pub mod instagram_facebook;
 pub mod lemmy;
 pub mod linkedin;
 pub mod mastodon;
+pub mod meta;
 pub mod moltbook;
 pub mod skool;
 pub mod slack;
 pub mod telegram;
+pub mod threads;
 pub mod wordpress;
 pub mod x;
 
@@ -712,6 +717,10 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(farcaster::Farcaster::default()),
     || Arc::new(mastodon::Mastodon),
     || Arc::new(lemmy::Lemmy),
+    || Arc::new(facebook_page::FacebookPage::default()),
+    || Arc::new(instagram_facebook::InstagramFacebook::default()),
+    || Arc::new(instagram::Instagram::default()),
+    || Arc::new(threads::Threads::default()),
 ];
 
 #[derive(Clone)]

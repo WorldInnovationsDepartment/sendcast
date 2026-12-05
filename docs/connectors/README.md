@@ -20,6 +20,10 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 | [Mastodon](mastodon.md) | Server address and access token | An account on any Mastodon server and an access token from its Development settings | 5 min | None | Not yet verified in Sendcast |
 | [Lemmy](lemmy.md) | Server address, username or email and password | An account on any Lemmy server that may post in the community | 5 min | None | Not yet verified in Sendcast |
+| [Facebook Page](facebook-page.md) | Browser login with your own Meta app ([shared setup](meta.md)) | A Facebook Page on which you have the Create content task | 20 min | Development mode covers your own Pages; others need Meta App Review | Not yet verified in Sendcast |
+| [Instagram (through a Facebook Page)](instagram.md) | Browser login with your own Meta app ([shared setup](meta.md)) | An Instagram professional account linked to a Facebook Page you manage, and a public address for Sendcast's media folder (images) | 30 min | Development mode covers your own accounts; others need Meta App Review | Not yet verified in Sendcast |
+| [Instagram (Instagram Login)](instagram.md) | Browser login with the Instagram keys of your own Meta app ([shared setup](meta.md)) | An Instagram professional account and a public address for Sendcast's media folder | 30 min | Development mode covers Instagram testers of the app; others need Meta App Review | Not yet verified in Sendcast |
+| [Threads](threads.md) | Browser login with the Threads keys of your own Meta app ([shared setup](meta.md)) | A Threads account added as a tester, and a public address for Sendcast's media folder to post media | 20 min | Threads testers only until Meta App Review grants advanced access | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 
