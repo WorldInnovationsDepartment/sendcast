@@ -4,7 +4,7 @@
 
 - [x] 1.1 Create the Rust crate `sendcast` with the module layout from design decision 1, add the AGPL-3.0 `LICENSE`, a `.gitignore` and a short `README.md`; verify `cargo build` succeeds and `sendcast --version` prints a version
 - [x] 1.2 Add the core dependencies (tokio, axum, reqwest with rustls, rusqlite bundled, serde, schemars, askama, clap) with only the features in use; verify `cargo build --release` succeeds and record the release binary's size in `docs/footprint.md`
-- [ ] 1.3 Add CI (GitHub Actions) that runs `cargo fmt --check`, `cargo clippy` and `cargo test` on every push; verify a pushed commit shows all three passing
+- [x] 1.3 Add CI (GitHub Actions) that runs `cargo fmt --check`, `cargo clippy` and `cargo test` on every push; verify a pushed commit shows all three passing
 - [x] 1.4 Add configuration loading (data directory, listening address, public address, time zone, grace period, storage limit) from environment variables with defaults, documented in `docs/configuration.md`; verify unit tests cover defaults and overrides
 
 ## 2. Storage and secrets

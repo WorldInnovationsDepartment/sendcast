@@ -32,3 +32,17 @@ jobs:
       - name: browser tests
         working-directory: tests/browser
         run: npx playwright test
+  memory:
+    # The memory budget (specs/resource-footprint): 1,000 posts idle for 10 minutes, then a
+    # 500 MB video uploaded and published to a stand-in. Fails when the budget is exceeded.
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: measure
+        run: REPORT=memory.md scripts/measure-memory.sh
+      - name: summary
+        if: always()
+        run: cat memory.md >> "$GITHUB_STEP_SUMMARY" || true

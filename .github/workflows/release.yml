@@ -7,6 +7,16 @@ permissions:
   contents: write
   packages: write
 jobs:
+  memory:
+    # A release is not made when the memory budget is exceeded.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: REPORT=memory.md scripts/measure-memory.sh
+      - if: always()
+        run: cat memory.md >> "$GITHUB_STEP_SUMMARY" || true
   linux:
     strategy:
       matrix:
@@ -48,7 +58,7 @@ jobs:
           name: sendcast-aarch64-macos
           path: dist/*
   publish:
-    needs: [linux, macos]
+    needs: [memory, linux, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
