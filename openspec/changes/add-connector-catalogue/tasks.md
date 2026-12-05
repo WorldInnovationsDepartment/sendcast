@@ -92,7 +92,7 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 
 - [ ] 11.1 Run the full test suite with no network access; verify every connector's publishing path runs against its stand-in and all tests pass
 - [x] 11.2 From the composer, schedule one post to the fake connector plus one account each of a credentials connector, a connector with platform values and a connector with an account choice, all against stand-ins; verify every target is published with its own content
-- [ ] 11.3 Check `docs/connectors/README.md` against `list-connectors`; verify 34 connectors are listed, LinkedIn and X are verified, every other connector is unverified, and the "Never supported" section is present
+- [x] 11.3 Check `docs/connectors/README.md` against `list-connectors`; verify 34 connectors are listed, LinkedIn and X are verified, every other connector is unverified, and the "Never supported" section is present
 
 ## Workflow follow-up
 
