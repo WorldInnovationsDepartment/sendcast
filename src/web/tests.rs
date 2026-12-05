@@ -395,3 +395,107 @@ async fn the_verification_label_and_limits_come_first() {
         assert!(c["references"].is_array() && c["hosts"].is_array());
     }
 }
+
+#[tokio::test]
+async fn shared_app_keys_name_every_connector_before_saving() {
+    use crate::connectors::fake::Fake;
+    struct Meta(&'static str, &'static str);
+    #[async_trait::async_trait]
+    impl crate::connectors::Connector for Meta {
+        fn descriptor(&self) -> crate::connectors::Descriptor {
+            let mut d = Fake::new("http://127.0.0.1:9").descriptor();
+            d.id = self.0.into();
+            d.name = self.1.into();
+            d.app_family = Some("meta".into());
+            d
+        }
+        async fn check(
+            &self,
+            _: &reqwest::Client,
+            _: &crate::connectors::AccountView,
+            _: &Value,
+        ) -> std::result::Result<(), crate::connectors::ConnectorError> {
+            Ok(())
+        }
+        async fn publish(
+            &self,
+            _: &mut crate::connectors::PublishCx,
+        ) -> std::result::Result<crate::connectors::Outcome, crate::connectors::ConnectorError> {
+            unreachable!()
+        }
+    }
+    let (app, _d) = crate::testing::test_app_using(vec![
+        Arc::new(Meta("facebook_page", "Facebook Page")),
+        Arc::new(Meta("threads", "Threads")),
+    ])
+    .await;
+    let base = serve(app.clone()).await;
+    let cookie = signed_in(&app).await;
+    let page = client()
+        .get(format!("{base}/accounts/connect/threads"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("shared by: Facebook Page, Threads. Changing them affects all of them."), "{page}");
+    // Keys saved from the Facebook screen count for Threads.
+    accounts::save_app_keys(&app, "facebook_page", "id", "secret").unwrap();
+    let page = client()
+        .get(format!("{base}/accounts/connect/threads"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("Keys are saved (client ID id)"));
+}
+
+#[tokio::test]
+async fn a_login_that_finds_five_pages_lists_them_and_saves_the_chosen_two() {
+    let platform = crate::testing::fake_platform().await;
+    let (app, _d) =
+        crate::testing::test_app_using(vec![Arc::new(crate::testing::Pages::new(5, &platform.base))]).await;
+    let base = serve(app.clone()).await;
+    let cookie = signed_in(&app).await;
+    accounts::save_app_keys(&app, "pages", "c", "s").unwrap();
+    let crate::core::oauth::Started::Browser { url, .. } =
+        crate::core::oauth::start(&app, "pages", None).await.unwrap()
+    else {
+        panic!()
+    };
+    let back = client().get(&url).send().await.unwrap().headers()["location"].to_str().unwrap().to_string();
+    let back = back.replace(&app.config.public_url, &base);
+    // The callback (without the session cookie) shows the five Pages to choose from.
+    let page = client().get(&back).send().await.unwrap().text().await.unwrap();
+    for i in 1..=5 {
+        assert!(page.contains(&format!("<strong>Page {i}</strong>")), "{page}");
+    }
+    assert!(page.contains("id=\"pick-accounts\"") && !page.contains("PAGE-TOKEN"));
+    // The accounts screen offers the waiting choice too.
+    let list = client()
+        .get(format!("{base}/accounts"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(list.contains("Pages: 5 accounts found"));
+    // The form's submit calls pick-accounts with the selected two.
+    let token = page.split("data-pending=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let saved = crate::ops::call(
+        app.clone(),
+        "pick-accounts",
+        json!({"pending": token, "accounts": ["page-1", "page-5"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved.as_array().unwrap().len(), 2);
+    assert_eq!(accounts::list(&app).unwrap().len(), 2);
+}

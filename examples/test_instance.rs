@@ -6,7 +6,7 @@
 //! [--reconnect b] [--site] [--x] [--fresh]`
 //! `--failed a` adds a post whose target for account `a` failed; `--reconnect b` marks account `b`
 //! as needing reconnection; `--site` connects a site account (`site`) backed by a GitHub
-//! stand-in; `--x` connects an X account (`x`, handle `danylo`) with no long posts; `--fresh` leaves setup unfinished and prints the one-time setup link.
+//! stand-in; `--boards-down` makes the fake platform's board list fail; `--x` connects an X account (`x`, handle `danylo`) with no long posts; `--fresh` leaves setup unfinished and prints the one-time setup link.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,6 +29,9 @@ async fn main() {
     let fresh = args.iter().any(|a| a == "--fresh");
 
     let platform = sendcast::testing::fake_platform().await;
+    if args.iter().any(|a| a == "--boards-down") {
+        platform.on("GET", "/boards", |_| sendcast::testing::Reply::json(503, json!({"error": "down"})));
+    }
     let dir = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

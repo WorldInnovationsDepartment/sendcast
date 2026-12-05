@@ -20,6 +20,10 @@ pub struct FakeOptions {
     /// Who can see the post.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<Visibility>,
+    /// The board to post to, one of the account's boards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-choices" = "boards"))]
+    pub board: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -204,6 +208,49 @@ impl Connector for Fake {
         send_json(NAME, http.get(format!("{}/me", self.base)).bearer_auth(token)).await.map(|_| ())
     }
 
+    fn warnings(&self, _account: &AccountView, content: &TargetContent) -> Vec<crate::error::Problem> {
+        content
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.text.contains("http://") || p.text.contains("https://"))
+            .map(|(i, _)| {
+                crate::error::Problem::new(
+                    "fake_link_plain",
+                    "Fake shows links as plain text, not as previews",
+                )
+                .at(format!("parts[{i}].text"))
+                .hint("This does not stop the post.")
+            })
+            .collect()
+    }
+
+    async fn choices(
+        &self,
+        cx: &ValidateCx<'_>,
+        source: &str,
+        _options: &Value,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        if source != "boards" {
+            return Ok(vec![]);
+        }
+        let token = cx
+            .secret
+            .and_then(|s| s["access_token"].as_str())
+            .ok_or_else(|| ConnectorError::credentials("no access token is stored for this account"))?;
+        let boards = send_json(NAME, cx.http.get(format!("{}/boards", self.base)).bearer_auth(token)).await?;
+        Ok(boards
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|b| {
+                        Some(Choice::new(b["id"].as_str()?, b["name"].as_str().unwrap_or_default()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {
         let mut progress: Progress = serde_json::from_value(cx.progress.clone()).unwrap_or_default();
         let auth = cx.bearer()?;
@@ -254,6 +301,7 @@ impl Connector for Fake {
                     "alt": part.media.iter().map(|m| m.alt.clone()).collect::<Vec<_>>(),
                     "reply_to": reply_to,
                     "visibility": visibility,
+                    "board": cx.content.options.get("board"),
                 })),
             )
             .await?;

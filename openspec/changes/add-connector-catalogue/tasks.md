@@ -43,14 +43,14 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 
 ## 6. Contract additions
 
-- [ ] 6.1 Add the app family to the declaration and look up app keys by family in `core/accounts.rs` and the app-keys form, listing the family's connectors before keys change; verify tests for the keys-reused, keys-changed and existing-keys-kept scenarios in `specs/accounts/spec.md`
-- [ ] 6.2 Add the `choices` method, the `x-choices` schema mark, the list-option-values operation (API and CLI) and validation against fetched values; verify tests for every scenario under "An option can take its values from the platform" and "An agent can list an option's platform values" using the fake connector
-- [ ] 6.3 Show options with platform values as lists in the composer, with typed values when the list cannot be fetched; verify browser tests for the choose-a-board and values-unavailable scenarios with the fake connector
-- [ ] 6.4 Add migration `0002` with `pending_logins`, the choose-accounts flag, the choice screen and the list-pending-logins and pick-accounts operations; verify tests for every scenario under "The person chooses which found accounts to save", "Choose accounts after a login" and "An agent can finish an account choice", including the 15-minute expiry and no credentials in output
-- [ ] 6.5 Add the document media kind (PDF signature, size, document rules in media rules, mixed-media checks); verify tests for every scenario in `specs/media/spec.md`
-- [ ] 6.6 Add document carousels to the LinkedIn profile connector with the `document_title` option; verify stand-in tests for the document-post and document-with-video scenarios and update `docs/connectors/linkedin.md`
+- [x] 6.1 Add the app family to the declaration and look up app keys by family in `core/accounts.rs` and the app-keys form, listing the family's connectors before keys change; verify tests for the keys-reused, keys-changed and existing-keys-kept scenarios in `specs/accounts/spec.md`
+- [x] 6.2 Add the `choices` method, the `x-choices` schema mark, the list-option-values operation (API and CLI) and validation against fetched values; verify tests for every scenario under "An option can take its values from the platform" and "An agent can list an option's platform values" using the fake connector
+- [x] 6.3 Show options with platform values as lists in the composer, with typed values when the list cannot be fetched; verify browser tests for the choose-a-board and values-unavailable scenarios with the fake connector
+- [x] 6.4 Add migration `0002` with `pending_logins`, the choose-accounts flag, the choice screen and the list-pending-logins and pick-accounts operations; verify tests for every scenario under "The person chooses which found accounts to save", "Choose accounts after a login" and "An agent can finish an account choice", including the 15-minute expiry and no credentials in output
+- [x] 6.5 Add the document media kind (PDF signature, size, document rules in media rules, mixed-media checks); verify tests for every scenario in `specs/media/spec.md`
+- [x] 6.6 Add document carousels to the LinkedIn profile connector with the `document_title` option; verify stand-in tests for the document-post and document-with-video scenarios and update `docs/connectors/linkedin.md`
 - [ ] 6.7 Switch the typed options of Lemmy, Hashnode, Listmonk, Skool and Moltbook to platform values, and add documents to Telegram, Discord and Slack; verify each connector's stand-in tests for listing values and for a document attachment
-- [ ] 6.8 Show non-blocking connector warnings next to their target in the composer; verify a browser test with the fake connector's warning
+- [x] 6.8 Show non-blocking connector warnings next to their target in the composer; verify a browser test with the fake connector's warning
 - [ ] 6.9 Document the new operations in `docs/cli.md`, `docs/connectors/authoring.md` and `skills/sendcast/SKILL.md`; verify the skill-file test runs the new commands against a test instance
 
 ## 7. Meta connectors

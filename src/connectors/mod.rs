@@ -217,7 +217,7 @@ pub struct Descriptor {
     pub setup_steps: Vec<String>,
     /// The developer app family whose app keys this connector uses (`meta` for Facebook, both
     /// Instagram logins and Threads). `None`: the connector's own keys, stored under its id.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub app_family: Option<String>,
     /// When a login finds several accounts (Pages, channels, locations), the person chooses which
     /// to save instead of saving them all.
@@ -308,6 +308,22 @@ impl Descriptor {
         m
     }
 
+    /// `(option, source)` for every option whose values come from the platform.
+    pub fn choice_options(&self) -> Vec<(String, String)> {
+        self.options_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| {
+                        let src = v.get(X_CHOICES).or_else(|| v.get("items").and_then(|i| i.get(X_CHOICES)));
+                        src.and_then(Value::as_str).map(|s| (k.clone(), s.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Names of the declared options.
     pub fn option_names(&self) -> Vec<String> {
         self.options_schema
@@ -330,6 +346,24 @@ pub fn options_schema<T: schemars::JsonSchema>() -> Value {
         o.remove("title");
     }
     v
+}
+
+/// The schema keyword that marks an option whose allowed values come from the platform for an
+/// account (design decision 3). Its value names the source passed to [`Connector::choices`]:
+/// `#[schemars(extend("x-choices" = "boards"))]`.
+pub const X_CHOICES: &str = "x-choices";
+
+/// One allowed value of an option whose values come from the platform.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+impl Choice {
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Choice {
+        Choice { value: value.into(), label: label.into() }
+    }
 }
 
 /// Options type for connectors that take none.
@@ -611,6 +645,18 @@ pub trait Connector: Send + Sync + 'static {
 
     /// Fill defaults into the options (a slug from the title) before validation and publishing.
     fn normalise_options(&self, _options: &mut Value, _content: &TargetContent) {}
+
+    /// The allowed values of an option marked with [`X_CHOICES`], for the account in `cx`.
+    /// `source` is the mark's value; `options` are the target's other options, for values that
+    /// depend on them (a subreddit's flairs). Values are fetched when asked for and not stored.
+    async fn choices(
+        &self,
+        _cx: &ValidateCx<'_>,
+        _source: &str,
+        _options: &Value,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        Ok(vec![])
+    }
 
     /// Checks beyond the declaration. Paths are relative to the target (`options.slug`, `parts[1]`).
     async fn validate(&self, _cx: &ValidateCx<'_>, _content: &TargetContent) -> Vec<Problem> {

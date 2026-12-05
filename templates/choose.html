@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Choose {{ connector_name }} accounts{% endblock %}
+{% block page %}choose{% endblock %}
+{% block content %}
+<h1>Choose which {{ connector_name }} accounts to connect</h1>
+<section class="card">
+  <p>Your login gave access to {{ accounts.len() }} accounts. Select the ones Sendcast should post to; the others are discarded with their credentials.</p>
+  <p class="muted small">Choose before {{ expires }}. After that, the found accounts are deleted and you need to log in again.</p>
+  <form id="pick-accounts" data-pending="{{ token }}">
+    <ul class="list">
+    {% for a in accounts %}
+      <li class="row"><label class="row grow found-account">
+        <input type="checkbox" name="account" value="{{ a.external_id }}">
+        {% if !a.picture.is_empty() %}<img class="avatar" src="{{ a.picture }}" alt="">{% else %}<span class="avatar initial">{{ a.initial }}</span>{% endif %}
+        <span class="grow"><strong>{{ a.name }}</strong>{% if !a.handle.is_empty() %} <span class="muted">{{ a.handle }}</span>{% endif %}</span>
+      </label></li>
+    {% endfor %}
+    </ul>
+    <button type="submit">Connect selected</button>
+  </form>
+  <div class="errors" id="pick-errors"></div>
+</section>
+{% endblock %}

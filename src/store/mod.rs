@@ -12,7 +12,8 @@ use rusqlite::{Connection, OpenFlags};
 use crate::error::{Error, Result};
 
 /// Numbered migrations; the index plus one is the schema version after it runs.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("migrations/0001_init.sql"), include_str!("migrations/0002_pending_logins.sql")];
 
 /// Page cache per connection, in KiB (negative values are KiB for SQLite).
 const CACHE_KIB: i64 = 2048;

@@ -23,6 +23,7 @@
 <section class="card">
   <h2>2. App keys</h2>
   {% if has_keys %}<p class="ok">Keys are saved (client ID {{ client_id }}). Enter them again to replace them.</p>{% endif %}
+  {% if !shared_with.is_empty() %}<p class="muted" id="shared-keys">One developer app serves these connectors, so these keys are shared by: {% for n in shared_with %}{% if !loop.first %}, {% endif %}{{ n }}{% endfor %}. Changing them affects all of them.</p>{% endif %}
   <form id="app-keys" data-connector="{{ id }}">
     <label>{{ client_id_label }} <input name="client_id" required autocomplete="off"></label>
     <label>{{ client_secret_label }} <input name="client_secret" type="password" required autocomplete="off"></label>

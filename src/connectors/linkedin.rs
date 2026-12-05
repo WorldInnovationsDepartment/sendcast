@@ -33,6 +33,9 @@ pub struct LinkedInOptions {
     /// A title for a video post.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_title: Option<String>,
+    /// The title shown on a document carousel; the file name when not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
@@ -54,6 +57,9 @@ struct Progress {
     images_settling: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     video: Option<VideoProgress>,
+    /// The LinkedIn document URN of an uploaded PDF; the post waits until LinkedIn has processed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document: Option<String>,
     /// Set just before the post is created: if the answer is lost, a restart must not post again.
     #[serde(default)]
     posting: bool,
@@ -111,22 +117,29 @@ impl LinkedIn {
             .map_err(explain)
     }
 
-    async fn upload_image(
+    /// Upload an image (`asset` "image") or a document ("document") in one request: initialise,
+    /// then send the file to the address LinkedIn gives. Returns the asset's URN.
+    async fn upload_asset(
         &self,
         cx: &PublishCx,
         owner: &str,
         f: &MediaFile,
+        asset: &str,
     ) -> Result<String, ConnectorError> {
         let auth = cx.bearer()?;
         let init = send_json(
             NAME,
-            self.rest(&cx.http, reqwest::Method::POST, "images?action=initializeUpload", &auth)
+            self.rest(&cx.http, reqwest::Method::POST, &format!("{asset}s?action=initializeUpload"), &auth)
                 .json(&json!({"initializeUploadRequest": {"owner": owner}})),
         )
         .await
         .map_err(explain)?;
-        let url = init["value"]["uploadUrl"].as_str().ok_or_else(|| missing("an image upload address"))?;
-        let urn = init["value"]["image"].as_str().ok_or_else(|| missing("an image id"))?.to_string();
+        let a = if asset == "image" { "an" } else { "a" };
+        let url = init["value"]["uploadUrl"]
+            .as_str()
+            .ok_or_else(|| missing(&format!("{a} {asset} upload address")))?;
+        let urn =
+            init["value"][asset].as_str().ok_or_else(|| missing(&format!("{a} {asset} id")))?.to_string();
         let reader = f.reader(READ_CHUNK).await?;
         send_json(
             NAME,
@@ -257,7 +270,16 @@ impl LinkedIn {
         });
         let alt = |m: &MediaFile| m.alt.clone().filter(|a| !a.trim().is_empty());
         let images: Vec<&MediaFile> = part.media.iter().filter(|m| m.kind == MediaKind::Image).collect();
-        if let Some(v) = &progress.video {
+        if let Some(urn) = &progress.document {
+            let file = part.media.iter().find(|m| m.kind == MediaKind::Document);
+            let title = options
+                .document_title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| file.map(|f| f.name.clone()))
+                .unwrap_or_else(|| "Document".into());
+            body["content"] = json!({"media": {"title": title, "id": urn}});
+        } else if let Some(v) = &progress.video {
             let mut media = json!({"id": v.urn});
             if let Some(t) = options.video_title.filter(|t| !t.trim().is_empty()) {
                 media["title"] = json!(t);
@@ -391,7 +413,7 @@ impl Connector for LinkedIn {
             }),
             text: TextRules { max: 3000, counting: Counting::Chars, required: false },
             media: MediaRules {
-                kinds: vec![MediaKind::Image, MediaKind::Video],
+                kinds: vec![MediaKind::Image, MediaKind::Video, MediaKind::Document],
                 max_images: 20,
                 max_videos: 1,
                 mix: false,
@@ -400,8 +422,8 @@ impl Connector for LinkedIn {
                 max_video_secs: Some(30 * 60),
                 image_types: vec!["image/jpeg".into(), "image/png".into(), "image/gif".into()],
                 video_types: vec!["video/mp4".into()],
-                max_documents: 0,
-                max_document_bytes: 0,
+                max_documents: 1,
+                max_document_bytes: 100 * MB,
                 documents_mix: false,
             },
             thread: None,
@@ -578,12 +600,21 @@ impl Connector for LinkedIn {
             cx.mark_processing()?;
             return Ok(Outcome::Processing { poll_after_secs: 10 });
         }
+        if let Some(doc) = media.iter().find(|m| m.kind == MediaKind::Document) {
+            if progress.document.is_none() {
+                let urn = self.upload_asset(cx, &owner, doc, "document").await?;
+                progress.document = Some(urn);
+                cx.save_progress(serde_json::to_value(&progress).unwrap_or_default())?;
+            }
+            cx.mark_processing()?;
+            return Ok(Outcome::Processing { poll_after_secs: 5 });
+        }
         let mut uploaded = false;
         for f in media.iter().filter(|m| m.kind == MediaKind::Image) {
             if progress.images.contains_key(&f.id) {
                 continue;
             }
-            let urn = self.upload_image(cx, &owner, f).await?;
+            let urn = self.upload_asset(cx, &owner, f, "image").await?;
             progress.images.insert(f.id.clone(), urn);
             uploaded = true;
             cx.save_progress(serde_json::to_value(&progress).unwrap_or_default())?;
@@ -602,7 +633,22 @@ impl Connector for LinkedIn {
         if let Some(id) = &progress.post {
             return Ok(Outcome::Published { url: Some(post_url(id)), id: id.clone() });
         }
-        if let Some(v) = progress.video.clone().filter(|v| v.finalized) {
+        if let Some(urn) = progress.document.clone() {
+            let auth = cx.bearer()?;
+            let path = format!("documents/{}", urlencode(&urn));
+            let st = send_json(NAME, self.rest(&cx.http, reqwest::Method::GET, &path, &auth))
+                .await
+                .map_err(explain)?;
+            match st["status"].as_str() {
+                Some("AVAILABLE") => {}
+                Some("PROCESSING_FAILED") => {
+                    return Err(ConnectorError::invalid(
+                        "LinkedIn could not process the document; check that it opens and has at most 300 pages",
+                    ));
+                }
+                _ => return Ok(Outcome::Processing { poll_after_secs: 10 }),
+            }
+        } else if let Some(v) = progress.video.clone().filter(|v| v.finalized) {
             let auth = cx.bearer()?;
             let path = format!("videos/{}", urlencode(&v.urn));
             let st = send_json(NAME, self.rest(&cx.http, reqwest::Method::GET, &path, &auth))

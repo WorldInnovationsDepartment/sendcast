@@ -291,6 +291,9 @@ pub async fn fake_platform() -> Standin {
         Reply::json(201, json!({"id": format!("m{}", *n), "status": if video { "processing" } else { "ready" }, "bytes": r.body_len}))
     });
     s.on("GET", "/media/{}", |_| Reply::ok(json!({"status": "ready"})));
+    s.on("GET", "/boards", |_| {
+        Reply::ok(json!([{"id": "b-1", "name": "Recipes"}, {"id": "b-2", "name": "Travel"}]))
+    });
     s
 }
 
@@ -401,4 +404,72 @@ pub async fn schedule_to_group(app: &App, group: &str, text: &str) -> String {
         .unwrap()
         .post
         .id
+}
+
+/// A connector (`pages`) whose browser login finds `n` Pages and lets the person choose which to
+/// save; everything else is the fake connector.
+pub struct Pages {
+    pub n: usize,
+    inner: crate::connectors::fake::Fake,
+}
+
+impl Pages {
+    pub fn new(n: usize, fake_base: &str) -> Pages {
+        Pages { n, inner: crate::connectors::fake::Fake::new(fake_base) }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::connectors::Connector for Pages {
+    fn descriptor(&self) -> crate::connectors::Descriptor {
+        let mut d = self.inner.descriptor();
+        d.id = "pages".into();
+        d.name = "Pages".into();
+        d.choose_accounts = true;
+        d
+    }
+    fn authorize_url(
+        &self,
+        app: &crate::connectors::AppKeys,
+        redirect_uri: &str,
+        state: &str,
+        challenge: &str,
+    ) -> std::result::Result<String, crate::connectors::ConnectorError> {
+        self.inner.authorize_url(app, redirect_uri, state, challenge)
+    }
+    async fn complete_login(
+        &self,
+        _: &reqwest::Client,
+        _: &crate::connectors::AppKeys,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> std::result::Result<Vec<crate::connectors::NewAccount>, crate::connectors::ConnectorError> {
+        Ok((1..=self.n)
+            .map(|i| crate::connectors::NewAccount {
+                external_id: format!("page-{i}"),
+                name: format!("Page {i}"),
+                handle: None,
+                picture: None,
+                secret: serde_json::json!({"access_token": format!("PAGE-TOKEN-{i}")}),
+                expires_in: None,
+                has_refresh: false,
+                settings: serde_json::json!({}),
+            })
+            .collect())
+    }
+    async fn check(
+        &self,
+        _: &reqwest::Client,
+        _: &crate::connectors::AccountView,
+        _: &Value,
+    ) -> std::result::Result<(), crate::connectors::ConnectorError> {
+        Ok(())
+    }
+    async fn publish(
+        &self,
+        cx: &mut crate::connectors::PublishCx,
+    ) -> std::result::Result<crate::connectors::Outcome, crate::connectors::ConnectorError> {
+        self.inner.publish(cx).await
+    }
 }

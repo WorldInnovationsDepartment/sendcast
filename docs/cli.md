@@ -59,11 +59,14 @@
 | `list-accounts` | List connected accounts with their state and groups |
 | `get-account` | Show one account: name, state and expiry |
 | `check-account` | Ask the platform whether an account's credentials still work |
+| `list-option-values` | List the values an option takes for an account, fetched from the platform |
 | `disconnect-account` | Disconnect an account: delete its credentials and cancel its unpublished targets |
 | `update-account-settings` | Change an account's settings, such as a site's layout |
 | `list-platform-apps` | List the platforms whose developer app keys are entered |
 | `set-platform-app` | Enter a platform's developer app keys |
 | `connect-account` | Start connecting an account |
+| `list-pending-logins` | List logins waiting for an account choice, with the accounts each found |
+| `pick-accounts` | Save the chosen accounts of a waiting login and discard the others |
 
 ### Groups
 

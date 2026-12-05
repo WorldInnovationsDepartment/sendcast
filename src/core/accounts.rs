@@ -371,15 +371,94 @@ pub fn disconnect(app: &App, id: &str, confirm: Option<i64>) -> Result<i64> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Option values from the platform
+
+/// The values of an option that comes from the platform, for an account. `options` are the
+/// target's other options, for values that depend on them (a subreddit's flairs).
+pub async fn option_values(
+    app: &App,
+    account_id: &str,
+    option: &str,
+    options: &Value,
+) -> Result<Vec<crate::connectors::Choice>> {
+    let a = get(app, account_id)?;
+    let c =
+        app.registry.get(&a.connector).ok_or_else(|| crate::core::oauth::unknown_connector(&a.connector))?;
+    let d = c.descriptor();
+    let Some((_, source)) = d.choice_options().into_iter().find(|(n, _)| n == option) else {
+        let hint = if d.option_names().iter().any(|n| n == option) {
+            format!(
+                "Its allowed values are in the {} connector's declaration: `sendcast get-connector --connector {}`.",
+                d.name, d.id
+            )
+        } else {
+            format!("{} options: {}.", d.name, d.option_names().join(", "))
+        };
+        return Err(Error::invalid(vec![
+            Problem::new(
+                "option_without_platform_values",
+                format!("The {} option '{option}' does not take its values from the platform", d.name),
+            )
+            .at("option")
+            .hint(hint),
+        ]));
+    };
+    let view = view(app, account_id)?;
+    let secret = secret(app, account_id)?;
+    let cx = crate::connectors::ValidateCx { http: &app.http, account: &view, secret: Some(&secret) };
+    let options = if options.is_null() { json!({}) } else { options.clone() };
+    c.choices(&cx, &source, &options).await.map_err(|e| {
+        let kind = match e.class {
+            crate::connectors::ErrorClass::Invalid => ErrorKind::Invalid,
+            _ => ErrorKind::Internal,
+        };
+        let mut p = Problem::new(
+            "option_values_unavailable",
+            format!("{} did not return the {option} values: {}", d.name, e.message),
+        )
+        .at("option");
+        if let Some(h) = e.hint {
+            p = p.hint(h);
+        }
+        Error::new(kind, p)
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
 // Platform app keys
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PlatformApp {
+    /// The app family the keys are stored under: the connector's id, or a shared family such as
+    /// `meta` (design decision 2).
     pub connector: String,
     pub client_id: String,
     /// The secret is stored; it is never shown again.
     pub has_secret: bool,
     pub updated_at: String,
+    /// Every connector that uses these keys, by name. Changing the keys affects all of them.
+    #[serde(default)]
+    pub connectors: Vec<String>,
+}
+
+/// The app family whose keys a connector uses: its declared family, or its own id.
+pub fn app_family(app: &App, connector: &str) -> String {
+    app.registry
+        .get(connector)
+        .and_then(|c| c.descriptor().app_family)
+        .filter(|f| !f.trim().is_empty())
+        .unwrap_or_else(|| connector.to_string())
+}
+
+/// The names of every registered connector that uses a family's keys, in registry order.
+pub fn family_members(app: &App, family: &str) -> Vec<String> {
+    app.registry
+        .all()
+        .iter()
+        .map(|c| c.descriptor())
+        .filter(|d| d.app_family.as_deref().unwrap_or(&d.id) == family)
+        .map(|d| d.name)
+        .collect()
 }
 
 pub fn save_app_keys(
@@ -398,6 +477,7 @@ pub fn save_app_keys(
     if !problems.is_empty() {
         return Err(Error::invalid(problems));
     }
+    let family = app_family(app, connector);
     let sealed = app.vault.seal(client_secret.trim().as_bytes())?;
     let now = app.now();
     app.store.write(|tx| {
@@ -405,12 +485,13 @@ pub fn save_app_keys(
             "INSERT INTO platform_apps (connector, client_id, secret, updated_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(connector) DO UPDATE SET client_id = excluded.client_id, secret = excluded.secret,
                  updated_at = excluded.updated_at",
-            params![connector, client_id.trim(), sealed, now],
+            params![family, client_id.trim(), sealed, now],
         )?;
         Ok(())
     })?;
     Ok(PlatformApp {
-        connector: connector.into(),
+        connectors: family_members(app, &family),
+        connector: family,
         client_id: client_id.trim().into(),
         has_secret: true,
         updated_at: to_rfc3339(now),
@@ -418,30 +499,41 @@ pub fn save_app_keys(
 }
 
 pub fn list_apps(app: &App) -> Result<Vec<PlatformApp>> {
-    app.store.read(|c| {
-        let mut st =
-            c.prepare("SELECT connector, client_id, updated_at FROM platform_apps ORDER BY connector")?;
-        let rows = st
-            .query_map([], |r| {
-                Ok(PlatformApp {
-                    connector: r.get(0)?,
-                    client_id: r.get(1)?,
-                    has_secret: true,
-                    updated_at: to_rfc3339(r.get(2)?),
+    app.store
+        .read(|c| {
+            let mut st =
+                c.prepare("SELECT connector, client_id, updated_at FROM platform_apps ORDER BY connector")?;
+            let rows = st
+                .query_map([], |r| {
+                    Ok(PlatformApp {
+                        connector: r.get(0)?,
+                        client_id: r.get(1)?,
+                        has_secret: true,
+                        updated_at: to_rfc3339(r.get(2)?),
+                        connectors: vec![],
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .map(|rows| {
+            rows.into_iter()
+                .map(|mut a| {
+                    a.connectors = family_members(app, &a.connector);
+                    a
                 })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
-    })
+                .collect()
+        })
 }
 
+/// The app keys a connector uses: its family's keys. Rows stored before families existed are
+/// keyed by connector id, which is the family of every connector without a declared one.
 pub fn app_keys(app: &App, connector: &str) -> Result<Option<AppKeys>> {
+    let family = app_family(app, connector);
     let row: Option<(String, Vec<u8>)> = app.store.read(|c| {
-        Ok(c.query_row(
-            "SELECT client_id, secret FROM platform_apps WHERE connector = ?1",
-            [connector],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        Ok(c.query_row("SELECT client_id, secret FROM platform_apps WHERE connector = ?1", [&family], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .optional()?)
     })?;
     match row {
@@ -507,6 +599,112 @@ mod tests {
         let r = check(&app, &id).await.unwrap();
         assert!(!r.works);
         assert_eq!(r.account.state, Health::ReconnectRequired);
+    }
+
+    /// A fake connector under another id, in the `meta` family when `family` is set.
+    struct Member {
+        id: &'static str,
+        name: &'static str,
+        family: Option<&'static str>,
+        inner: crate::connectors::fake::Fake,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::connectors::Connector for Member {
+        fn descriptor(&self) -> crate::connectors::Descriptor {
+            let mut d = self.inner.descriptor();
+            d.id = self.id.into();
+            d.name = self.name.into();
+            d.app_family = self.family.map(String::from);
+            d
+        }
+        fn authorize_url(
+            &self,
+            app: &AppKeys,
+            redirect_uri: &str,
+            state: &str,
+            challenge: &str,
+        ) -> std::result::Result<String, crate::connectors::ConnectorError> {
+            self.inner.authorize_url(app, redirect_uri, state, challenge)
+        }
+        async fn check(
+            &self,
+            _: &reqwest::Client,
+            _: &crate::connectors::AccountView,
+            _: &Value,
+        ) -> std::result::Result<(), crate::connectors::ConnectorError> {
+            Ok(())
+        }
+        async fn publish(
+            &self,
+            cx: &mut crate::connectors::PublishCx,
+        ) -> std::result::Result<crate::connectors::Outcome, crate::connectors::ConnectorError> {
+            self.inner.publish(cx).await
+        }
+    }
+
+    async fn family_app() -> (std::sync::Arc<App>, tempfile::TempDir) {
+        use crate::connectors::fake::Fake;
+        let m = |id, name, family| -> std::sync::Arc<dyn crate::connectors::Connector> {
+            std::sync::Arc::new(Member { id, name, family, inner: Fake::new("http://127.0.0.1:9") })
+        };
+        crate::testing::test_app_using(vec![
+            m("facebook_page", "Facebook Page", Some("meta")),
+            m("instagram_facebook", "Instagram (through a Facebook Page)", Some("meta")),
+            m("instagram", "Instagram (Instagram Login)", Some("meta")),
+            m("threads", "Threads", Some("meta")),
+            m("linkedin", "LinkedIn", None),
+            m("x", "X", None),
+        ])
+        .await
+    }
+
+    #[tokio::test]
+    async fn family_keys_are_reused_by_every_member() {
+        let (app, _d) = family_app().await;
+        let saved = save_app_keys(&app, "facebook_page", "meta-app", "meta-secret").unwrap();
+        assert_eq!(saved.connector, "meta");
+        // A Threads login later starts without asking for keys.
+        assert_eq!(app_keys(&app, "threads").unwrap().unwrap().client_id, "meta-app");
+        let started = crate::core::oauth::start(&app, "threads", None).await.unwrap();
+        assert!(serde_json::to_string(&started).unwrap().contains("client_id=meta-app"));
+        // Connectors outside the family are unaffected.
+        assert!(app_keys(&app, "linkedin").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn changing_family_keys_names_every_affected_connector() {
+        let (app, _d) = family_app().await;
+        let saved = save_app_keys(&app, "threads", "meta-app", "new-secret").unwrap();
+        assert_eq!(
+            saved.connectors,
+            vec![
+                "Facebook Page",
+                "Instagram (through a Facebook Page)",
+                "Instagram (Instagram Login)",
+                "Threads"
+            ]
+        );
+        assert_eq!(list_apps(&app).unwrap()[0].connectors.len(), 4);
+        assert_eq!(app_keys(&app, "instagram").unwrap().unwrap().client_secret, "new-secret");
+    }
+
+    #[tokio::test]
+    async fn keys_saved_before_families_keep_working() {
+        let (app, _d) = family_app().await;
+        // Rows written by an older version, keyed by connector id.
+        let sealed = app.vault.seal(b"li-secret").unwrap();
+        app.store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO platform_apps (connector, client_id, secret, updated_at) VALUES ('linkedin', 'li', ?1, 0)",
+                    [&sealed],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(app_keys(&app, "linkedin").unwrap().unwrap().client_secret, "li-secret");
+        assert_eq!(list_apps(&app).unwrap()[0].connectors, vec!["LinkedIn"]);
     }
 
     #[test]

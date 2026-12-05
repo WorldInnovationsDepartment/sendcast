@@ -91,6 +91,7 @@ impl Scheduler {
         let now = app.now();
         let mut tasks = vec![];
         expire_leases(app, now)?;
+        crate::core::oauth::purge_pending(app, now)?;
         self.refresh_due(now).await;
         if cleanup_due(app, now)? {
             match app.media.cleanup(&app.store, now, app.config.media_retention_days) {
@@ -198,7 +199,9 @@ pub fn next_wake(app: &App) -> crate::Result<Option<i64>> {
         let last_cleanup: Option<String> =
             c.query_row("SELECT value FROM settings WHERE key = 'last_cleanup'", [], |r| r.get(0)).optional()?;
         let cleanup = last_cleanup.and_then(|v| v.parse::<i64>().ok()).map(|t| t + 86_400);
-        Ok([targets, leases, refresh, cleanup].into_iter().flatten().min())
+        let pending: Option<i64> =
+            c.query_row("SELECT MIN(expires_at) + 1 FROM pending_logins", [], |r| r.get(0))?;
+        Ok([targets, leases, refresh, cleanup, pending].into_iter().flatten().min())
     })
 }
 

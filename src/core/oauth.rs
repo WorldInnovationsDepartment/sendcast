@@ -9,7 +9,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::app::App;
-use crate::connectors::{ConnectorError, ErrorClass, LoginKind};
+use crate::connectors::{ConnectorError, ErrorClass, LoginKind, NewAccount};
 use crate::core::accounts::{self, Account};
 use crate::core::auth::random_token;
 use crate::error::{Error, ErrorKind, Problem, Result};
@@ -114,8 +114,231 @@ pub struct Callback {
     pub error_description: Option<String>,
 }
 
+/// How a browser login ended.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Completed {
+    /// The accounts were saved.
+    Saved { accounts: Vec<Account> },
+    /// The login found several accounts; the person chooses which to save within 15 minutes.
+    Choose { pending: PendingLogin },
+}
+
+/// One account found by a login, as shown while the person chooses: never its credentials.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FoundAccount {
+    pub external_id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+/// A login waiting for the person to choose which found accounts to save.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+pub struct PendingLogin {
+    /// Pass to `pick-accounts`.
+    pub token: String,
+    pub connector: String,
+    pub connector_name: String,
+    pub accounts: Vec<FoundAccount>,
+    /// When the found accounts and their credentials are deleted (RFC 3339).
+    pub expires_at: String,
+}
+
+/// What is sealed in `pending_logins.accounts`.
+#[derive(Serialize, Deserialize)]
+struct Sealed {
+    external_id: String,
+    name: String,
+    handle: Option<String>,
+    picture: Option<String>,
+    secret: Value,
+    expires_in: Option<i64>,
+    has_refresh: bool,
+    settings: Value,
+}
+
+impl From<NewAccount> for Sealed {
+    fn from(a: NewAccount) -> Sealed {
+        Sealed {
+            external_id: a.external_id,
+            name: a.name,
+            handle: a.handle,
+            picture: a.picture,
+            secret: a.secret,
+            expires_in: a.expires_in,
+            has_refresh: a.has_refresh,
+            settings: a.settings,
+        }
+    }
+}
+
+impl From<Sealed> for NewAccount {
+    fn from(a: Sealed) -> NewAccount {
+        NewAccount {
+            external_id: a.external_id,
+            name: a.name,
+            handle: a.handle,
+            picture: a.picture,
+            secret: a.secret,
+            expires_in: a.expires_in,
+            has_refresh: a.has_refresh,
+            settings: a.settings,
+        }
+    }
+}
+
+/// Delete pending choices that were not made in time, with their credentials.
+pub fn purge_pending(app: &App, now: i64) -> Result<usize> {
+    app.store.write(|tx| Ok(tx.execute("DELETE FROM pending_logins WHERE expires_at < ?1", [now])?))
+}
+
+/// Hold the found accounts, sealed, until the person chooses.
+fn hold(app: &App, connector_id: &str, found: Vec<NewAccount>) -> Result<PendingLogin> {
+    let now = app.now();
+    purge_pending(app, now)?;
+    let token = random_token(18);
+    let shown: Vec<FoundAccount> = found
+        .iter()
+        .map(|a| FoundAccount {
+            external_id: a.external_id.clone(),
+            name: a.name.clone(),
+            handle: a.handle.clone(),
+            picture: a.picture.clone(),
+        })
+        .collect();
+    let sealed: Vec<Sealed> = found.into_iter().map(Sealed::from).collect();
+    let bytes = app.vault.seal(&serde_json::to_vec(&sealed).map_err(|e| Error::internal(e.to_string()))?)?;
+    let expires = now + STATE_TTL_SECS;
+    app.store.write(|tx| {
+        tx.execute(
+            "INSERT INTO pending_logins (token, connector, accounts, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![token, connector_id, bytes, now, expires],
+        )?;
+        Ok(())
+    })?;
+    app.poke();
+    Ok(PendingLogin {
+        token,
+        connector: connector_id.into(),
+        connector_name: app.registry.get(connector_id).map(|c| c.descriptor().name).unwrap_or_default(),
+        accounts: shown,
+        expires_at: crate::core::time::to_rfc3339(expires),
+    })
+}
+
+fn open_pending(app: &App, bytes: &[u8]) -> Result<Vec<Sealed>> {
+    serde_json::from_slice(&app.vault.open(bytes)?).map_err(|e| Error::internal(e.to_string()))
+}
+
+/// Logins waiting for a choice, with the found accounts' names and ids but no credentials.
+pub fn list_pending(app: &App) -> Result<Vec<PendingLogin>> {
+    let now = app.now();
+    purge_pending(app, now)?;
+    let rows: Vec<(String, String, Vec<u8>, i64)> = app.store.read(|c| {
+        let mut st = c.prepare(
+            "SELECT token, connector, accounts, expires_at FROM pending_logins ORDER BY created_at",
+        )?;
+        Ok(st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    })?;
+    rows.into_iter()
+        .map(|(token, connector, bytes, exp)| {
+            let accounts = open_pending(app, &bytes)?
+                .into_iter()
+                .map(|a| FoundAccount {
+                    external_id: a.external_id,
+                    name: a.name,
+                    handle: a.handle,
+                    picture: a.picture,
+                })
+                .collect();
+            Ok(PendingLogin {
+                connector_name: app.registry.get(&connector).map(|c| c.descriptor().name).unwrap_or_default(),
+                token,
+                connector,
+                accounts,
+                expires_at: crate::core::time::to_rfc3339(exp),
+            })
+        })
+        .collect()
+}
+
+/// One waiting choice, by token.
+pub fn get_pending(app: &App, token: &str) -> Result<PendingLogin> {
+    list_pending(app)?.into_iter().find(|p| p.token == token).ok_or_else(pending_gone)
+}
+
+fn pending_gone() -> Error {
+    Error::invalid(vec![
+        Problem::new(
+            "login_choice_expired",
+            "This account choice does not exist or was not made within 15 minutes",
+        )
+        .at("pending")
+        .hint("The found accounts and their credentials were deleted. Log in again to choose."),
+    ])
+}
+
+/// Save the chosen accounts of a waiting login, by their ids on the platform, and discard the
+/// others with their credentials.
+pub fn pick(app: &App, token: &str, chosen: &[String]) -> Result<Vec<Account>> {
+    let now = app.now();
+    purge_pending(app, now)?;
+    let row: Option<(String, Vec<u8>)> = app.store.read(|c| {
+        Ok(c.query_row(
+            "SELECT connector, accounts FROM pending_logins WHERE token = ?1 AND expires_at >= ?2",
+            params![token, now],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+    })?;
+    let Some((connector, bytes)) = row else { return Err(pending_gone()) };
+    let found = open_pending(app, &bytes)?;
+    if chosen.is_empty() {
+        return Err(Error::invalid(vec![
+            Problem::new("nothing_chosen", "Choose at least one account to save").at("accounts"),
+        ]));
+    }
+    let unknown: Vec<&String> =
+        chosen.iter().filter(|c| !found.iter().any(|a| &a.external_id == *c)).collect();
+    if !unknown.is_empty() {
+        let ids =
+            found.iter().map(|a| format!("{} ({})", a.external_id, a.name)).collect::<Vec<_>>().join(", ");
+        return Err(Error::invalid(vec![
+            Problem::new(
+                "unknown_found_account",
+                format!(
+                    "{} {} not among the accounts this login found",
+                    unknown.iter().map(|u| format!("'{u}'")).collect::<Vec<_>>().join(", "),
+                    if unknown.len() == 1 { "is" } else { "are" }
+                ),
+            )
+            .at("accounts")
+            .hint(format!("Found: {ids}.")),
+        ]));
+    }
+    let keep: Vec<NewAccount> =
+        found.into_iter().filter(|a| chosen.contains(&a.external_id)).map(NewAccount::from).collect();
+    app.store.write(|tx| Ok(tx.execute("DELETE FROM pending_logins WHERE token = ?1", [token])?))?;
+    accounts::save_new(app, &connector, keep)
+}
+
 /// Finish a browser login: check the state, exchange the code, save the accounts.
 pub async fn complete(app: &App, connector_id: &str, cb: &Callback) -> Result<Vec<Account>> {
+    match finish(app, connector_id, cb).await? {
+        Completed::Saved { accounts } => Ok(accounts),
+        Completed::Choose { .. } => Err(Error::internal("this login waits for an account choice")),
+    }
+}
+
+/// Finish a browser login: check the state and exchange the code. When the connector lets the
+/// person choose and the login found more than one account, hold them for the choice; otherwise
+/// save them.
+pub async fn finish(app: &App, connector_id: &str, cb: &Callback) -> Result<Completed> {
     let c = app.registry.get(connector_id).ok_or_else(|| unknown_connector(connector_id))?;
     let now = app.now();
     let state = cb.state.clone().unwrap_or_default();
@@ -153,7 +376,10 @@ pub async fn complete(app: &App, connector_id: &str, cb: &Callback) -> Result<Ve
     if found.is_empty() {
         return Err(Error::invalid(vec![Problem::new("no_accounts", "The login gave access to no account")]));
     }
-    accounts::save_new(app, connector_id, found)
+    if c.descriptor().choose_accounts && found.len() > 1 {
+        return Ok(Completed::Choose { pending: hold(app, connector_id, found)? });
+    }
+    Ok(Completed::Saved { accounts: accounts::save_new(app, connector_id, found)? })
 }
 
 /// Turn a platform's refusal into a problem with the step that fixes it.
@@ -233,6 +459,106 @@ mod tests {
         // The state is used once.
         let again = complete(&app, "fake", &cb).await.unwrap_err();
         assert_eq!(again.errors[0].code, "login_expired");
+    }
+
+    /// Log in to `pages` with `n` Pages found; returns the app and how the login ended.
+    async fn pages_login(n: usize) -> (std::sync::Arc<App>, tempfile::TempDir, Completed) {
+        let platform = fake_platform().await;
+        let (app, d) = crate::testing::test_app_using(vec![std::sync::Arc::new(crate::testing::Pages::new(
+            n,
+            &platform.base,
+        ))])
+        .await;
+        accounts::save_app_keys(&app, "pages", "c", "s").unwrap();
+        let Started::Browser { url, .. } = start(&app, "pages", None).await.unwrap() else { panic!() };
+        let state = crate::testing::parse_query(url.split('?').nth(1).unwrap())["state"].clone();
+        let done = finish(
+            &app,
+            "pages",
+            &Callback { code: Some("c".into()), state: Some(state), ..Default::default() },
+        )
+        .await
+        .unwrap();
+        (app, d, done)
+    }
+
+    fn pending_rows(app: &App) -> i64 {
+        app.store.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM pending_logins", [], |r| r.get(0))?)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn choose_two_of_five_pages() {
+        let (app, _d, done) = pages_login(5).await;
+        let Completed::Choose { pending } = done else { panic!("expected a choice") };
+        assert_eq!(pending.accounts.len(), 5);
+        assert!(accounts::list(&app).unwrap().is_empty(), "nothing is saved before the choice");
+        // The found accounts are held sealed: no token in the database file.
+        drop(app.store.write(|tx| Ok(tx.execute_batch("PRAGMA wal_checkpoint(FULL)")?)));
+        let raw = std::fs::read(app.config.db_path()).unwrap();
+        assert!(!raw.windows(10).any(|w| w == b"PAGE-TOKEN"));
+
+        let saved = pick(&app, &pending.token, &["page-2".into(), "page-4".into()]).unwrap();
+        assert_eq!(saved.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["Page 2", "Page 4"]);
+        assert_eq!(accounts::list(&app).unwrap().len(), 2);
+        assert_eq!(accounts::secret(&app, &saved[0].id).unwrap()["access_token"], "PAGE-TOKEN-2");
+        // The other three are gone with their credentials.
+        assert_eq!(pending_rows(&app), 0);
+        assert_eq!(
+            pick(&app, &pending.token, &["page-1".into()]).unwrap_err().errors[0].code,
+            "login_choice_expired"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_choice_not_made_in_15_minutes_is_deleted() {
+        let (app, _d, done) = pages_login(3).await;
+        let Completed::Choose { pending } = done else { panic!() };
+        crate::testing::manual_clock(&app).advance(STATE_TTL_SECS + 1);
+        // The scheduler wakes for the expiry and deletes the found accounts.
+        assert!(crate::scheduler::next_wake(&app).unwrap().is_some());
+        let sched = crate::scheduler::Scheduler::new(app.clone());
+        sched.step().await;
+        assert_eq!(pending_rows(&app), 0);
+        let e = pick(&app, &pending.token, &["page-1".into()]).unwrap_err();
+        assert_eq!(e.errors[0].code, "login_choice_expired");
+        assert!(e.errors[0].hint.as_deref().unwrap().contains("Log in again"));
+        assert!(accounts::list(&app).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_account_found_is_saved_without_a_choice() {
+        let (app, _d, done) = pages_login(1).await;
+        let Completed::Saved { accounts: saved } = done else { panic!("expected the account to be saved") };
+        assert_eq!(saved[0].name, "Page 1");
+        assert_eq!(pending_rows(&app), 0);
+    }
+
+    #[tokio::test]
+    async fn an_agent_lists_waiting_choices_and_picks_one() {
+        let (app, _d, done) = pages_login(5).await;
+        let Completed::Choose { pending } = done else { panic!() };
+        let listed =
+            crate::ops::call(app.clone(), "list-pending-logins", serde_json::json!({})).await.unwrap();
+        let text = listed.to_string();
+        assert!(text.contains("Page 3") && text.contains("page-3"));
+        assert!(!text.contains("PAGE-TOKEN") && !text.contains("access_token"), "{text}");
+        let saved = crate::ops::call(
+            app.clone(),
+            "pick-accounts",
+            serde_json::json!({"pending": pending.token, "accounts": ["page-3"]}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved[0]["name"], "Page 3");
+        let listed =
+            crate::ops::call(app.clone(), "list-pending-logins", serde_json::json!({})).await.unwrap();
+        assert_eq!(listed, serde_json::json!([]));
+        // Picking an id the login did not find names what it found.
+        let (app, _d, done) = pages_login(2).await;
+        let Completed::Choose { pending } = done else { panic!() };
+        let e = pick(&app, &pending.token, &["page-9".into()]).unwrap_err();
+        assert_eq!(e.errors[0].code, "unknown_found_account");
+        assert!(e.errors[0].hint.as_deref().unwrap().contains("page-1 (Page 1)"));
     }
 
     #[tokio::test]

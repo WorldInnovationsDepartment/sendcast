@@ -60,8 +60,10 @@ let d = Fake::new("http://127.0.0.1:9").descriptor();
 assert_eq!(d.login, LoginKind::Oauth);
 assert_eq!(d.text.max, 200);
 assert_eq!(d.thread.as_ref().map(|t| t.max_parts), Some(3));
-// The options type became a schema with one field and its allowed values.
-assert_eq!(d.option_names(), vec!["visibility".to_string()]);
+// The options type became a schema: `visibility` with its allowed values, and `board`, whose
+// values come from the platform for each account.
+assert_eq!(d.option_names(), vec!["board".to_string(), "visibility".to_string()]);
+assert_eq!(d.choice_options(), vec![("board".to_string(), "boards".to_string())]);
 // Every required part of the declaration is present.
 assert!(d.missing_parts().is_empty(), "{:?}", d.missing_parts());
 ```

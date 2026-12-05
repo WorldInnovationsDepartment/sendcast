@@ -42,7 +42,7 @@ impl MediaKind {
     }
 }
 
-pub const SUPPORTED: &str = "JPEG, PNG, WebP and GIF images; MP4 and MOV video";
+pub const SUPPORTED: &str = "JPEG, PNG, WebP and GIF images; MP4 and MOV video; PDF documents";
 
 /// What the header of a file says.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -56,12 +56,27 @@ pub struct Probe {
 
 impl Probe {
     pub fn kind(&self) -> MediaKind {
-        if self.mime.starts_with("video/") { MediaKind::Video } else { MediaKind::Image }
+        kind_of(self.mime)
     }
 }
 
-/// Detect the type from the first bytes. `None` when it is neither a supported image nor video.
+/// The media kind of a detected type.
+pub fn kind_of(mime: &str) -> MediaKind {
+    if mime.starts_with("video/") {
+        MediaKind::Video
+    } else if mime == "application/pdf" {
+        MediaKind::Document
+    } else {
+        MediaKind::Image
+    }
+}
+
+/// Detect the type from the first bytes. `None` when it is neither a supported image, a video nor
+/// a PDF document.
 pub fn sniff(head: &[u8]) -> Option<(&'static str, &'static str)> {
+    if head.starts_with(b"%PDF-") {
+        return Some(("application/pdf", "pdf"));
+    }
     if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Some(("image/jpeg", "jpg"));
     }
@@ -106,6 +121,7 @@ pub fn probe_file(path: &Path) -> Result<Option<Probe>> {
                 p.height = Some(h);
             }
         }
+        "application/pdf" => {}
         "image/jpeg" => {
             f.seek(SeekFrom::Start(0))?;
             if let Some((w, h)) = jpeg_size(&mut f)? {
@@ -497,9 +513,12 @@ impl MediaStore {
         let Some(probe) = probe else {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(Error::invalid(vec![
-                Problem::new("unsupported_file", format!("{name} is neither a supported image nor a video"))
-                    .at("file")
-                    .hint(format!("Supported types: {SUPPORTED}.")),
+                Problem::new(
+                    "unsupported_file",
+                    format!("{name} is neither a supported image, a video nor a PDF document"),
+                )
+                .at("file")
+                .hint(format!("Supported types: {SUPPORTED}.")),
             ]));
         };
         let dest = self.path_of(&sha);
@@ -787,7 +806,9 @@ pub mod tests {
             (p.mime, p.width, p.height, p.duration_ms),
             ("video/quicktime", Some(1080), Some(1920), Some(7000))
         );
-        assert!(probe_bytes(b"%PDF-1.7 hello").is_none());
+        let p = probe_bytes(b"%PDF-1.7 hello").unwrap();
+        assert_eq!((p.mime, p.kind(), p.width), ("application/pdf", MediaKind::Document, None));
+        assert!(probe_bytes(b"PDF-1.7 not quite").is_none());
     }
 
     fn store_in(dir: &Path, limit: u64) -> (Store, MediaStore) {
@@ -818,12 +839,27 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_pdf_with_any_name_is_stored_as_a_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, ms) = store_in(dir.path(), u64::MAX);
+        let bytes = b"%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n".to_vec();
+        let rec = ms.ingest(&store, "deck.bin", None, one(bytes.clone())).await.unwrap();
+        assert_eq!(
+            (rec.kind, rec.mime.as_str(), rec.name.as_str()),
+            (MediaKind::Document, "application/pdf", "deck.pdf")
+        );
+        assert_eq!(rec.size, bytes.len() as u64);
+        assert_eq!(ms.get(&store, &rec.id).unwrap().kind, MediaKind::Document);
+    }
+
+    #[tokio::test]
     async fn unsupported_file_is_rejected_with_the_supported_types() {
         let dir = tempfile::tempdir().unwrap();
         let (store, ms) = store_in(dir.path(), u64::MAX);
         let e = ms.ingest(&store, "notes.txt", None, one(b"just text".to_vec())).await.unwrap_err();
         assert_eq!(e.errors[0].code, "unsupported_file");
         assert!(e.errors[0].hint.as_ref().unwrap().contains("MP4"));
+        assert!(e.errors[0].hint.as_ref().unwrap().contains("PDF"));
         assert_eq!(ms.list(&store).unwrap().len(), 0);
     }
 

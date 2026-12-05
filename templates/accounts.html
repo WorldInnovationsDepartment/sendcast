@@ -3,6 +3,16 @@
 {% block page %}accounts{% endblock %}
 {% block content %}
 <h1>Accounts</h1>
+{% if !pending.is_empty() %}
+<section class="card" id="pending-logins">
+  <h2>Waiting for your choice</h2>
+  <ul class="list">
+  {% for p in pending %}
+    <li class="row"><span class="grow">{{ p.1 }}: {{ p.2 }} accounts found</span><a class="button" href="/accounts/choose/{{ p.0 }}">Choose</a></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 <section class="card">
   <h2>Connected</h2>
   {% if accounts.is_empty() %}<p class="muted">No account is connected yet.</p>{% endif %}

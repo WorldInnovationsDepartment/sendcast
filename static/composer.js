@@ -128,6 +128,41 @@ document.addEventListener('DOMContentLoaded', () => {
     e.target.value = '';
   });
 
+  // ---- options whose values come from the platform (x-choices), fetched per account
+  const choiceCache = {};
+  function choiceField(acc, name, p, values, set, id) {
+    const many = p.type === 'array' || (Array.isArray(p.type) && p.type.includes('array'));
+    const box = el('span', { class: 'choices', 'data-option': name, 'data-choices': 'loading' }, el('span', { class: 'muted small' }, 'Loading values…'));
+    const others = Object.fromEntries(Object.entries(values).filter(([k]) => k !== name));
+    const key = acc + '|' + name + '|' + JSON.stringify(others);
+    const typed = (why) => {
+      const current = many ? (values[name] || []).join(', ') : (values[name] ?? '');
+      box.dataset.choices = 'unavailable';
+      box.replaceChildren(
+        el('input', { id, 'data-option': name, value: current, placeholder: many ? 'Comma separated' : 'Type a value',
+          oninput: (e) => set(many ? e.target.value.split(',').map((s) => s.trim()).filter(Boolean) : e.target.value) }),
+        el('span', { class: 'hint small warn', 'data-choices-error': name }, 'The list could not be loaded' + (why ? ' (' + why + ')' : '') + '; type a value.'));
+    };
+    const fill = (list) => {
+      box.dataset.choices = 'loaded';
+      if (many) {
+        const chosen = new Set(values[name] || []);
+        box.replaceChildren(...list.map((c) => el('label', { class: 'small' }, el('input', { type: 'checkbox', value: c.value, checked: chosen.has(c.value) || null,
+          onchange: (e) => { if (e.target.checked) chosen.add(c.value); else chosen.delete(c.value); set([...chosen].length ? [...chosen] : ''); } }), ' ' + c.label)));
+      } else {
+        const current = values[name];
+        const known = list.some((c) => c.value === current);
+        box.replaceChildren(el('select', { id, 'data-option': name, onchange: (e) => set(e.target.value) },
+          el('option', { value: '' }, '—'),
+          current && !known ? el('option', { value: current, selected: true }, current + ' (not in the list)') : null,
+          list.map((c) => el('option', { value: c.value, selected: c.value === current || null }, c.label))));
+      }
+    };
+    const p0 = choiceCache[key] || (choiceCache[key] = api('list-option-values', { account_id: acc, option: name, options: others }));
+    p0.then(fill, (err) => { delete choiceCache[key]; typed((problems(err)[0] || {}).message); });
+    return box;
+  }
+
   // ---- option fields from a JSON Schema
   function optionFields(acc, schema) {
     const props = (schema && schema.properties) || {};
@@ -139,7 +174,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const set = (v) => { if (v === '' || v === undefined) delete values[name]; else values[name] = v; validateSoon(); };
       const allowed = (p.enum || (p.anyOf || p.oneOf || []).flatMap((x) => x.enum || (x.const !== undefined ? [x.const] : []))).filter((x) => x !== null);
       let input;
-      if (allowed.length) {
+      const source = p['x-choices'] || (p.items && p.items['x-choices']);
+      if (source) {
+        input = choiceField(acc, name, p, values, set, id);
+      } else if (allowed.length) {
         input = el('select', { id, 'data-option': name, onchange: (e) => set(e.target.value) },
           el('option', { value: '' }, p.default !== undefined ? 'Default (' + p.default + ')' : '—'),
           allowed.map((v) => el('option', { value: v, selected: values[name] === v }, v)));
@@ -187,7 +225,7 @@ document.addEventListener('DOMContentLoaded', () => {
           own.length > 1 ? el('div', { class: 'row' }, el('strong', { class: 'grow small' }, `Part ${i + 1}`),
             el('button', { type: 'button', class: 'secondary', onclick: () => { own.splice(i, 1); render(); } }, 'Remove part')) : null,
           ta, el('div', { class: 'counter', 'data-counter': i }), mbox,
-          el('label', { class: 'upload small' }, 'Add image or video', el('input', { type: 'file', accept: 'image/*,video/*', multiple: true, onchange: (e) => {
+          el('label', { class: 'upload small' }, 'Add image, video or PDF', el('input', { type: 'file', accept: 'image/*,video/*,application/pdf', multiple: true, onchange: (e) => {
             addFiles([...e.target.files], part.media, () => { redraw(); validateSoon(); }, pbox); e.target.value = '';
           } })));
         box.append(pbox);

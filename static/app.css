@@ -85,3 +85,8 @@ code { overflow-wrap: anywhere; }
 .targets { list-style: none; padding-left: 12px; margin: 4px 0 0; }
 .when { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 @media (min-width: 700px) { main { padding: 20px; } .month .post { font-size: .8rem; } }
+.choices { display: flex; flex-wrap: wrap; gap: .25rem .75rem; align-items: center; }
+.hint.warn { color: var(--warn); }
+.avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
+.avatar.initial { display: inline-flex; align-items: center; justify-content: center; background: var(--line); font-weight: 600; }
+.found-account { gap: .6rem; align-items: center; }
