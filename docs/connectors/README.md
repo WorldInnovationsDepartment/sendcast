@@ -16,6 +16,8 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Telegram](telegram.md) | Bot token and chat | A Telegram bot from @BotFather that is an admin of your channel or group | 5 min | None | Not yet verified in Sendcast |
 | [Discord](discord.md) | Webhook address | A webhook in the channel (needs the Manage Webhooks permission) | 5 min | None | Not yet verified in Sendcast |
 | [Slack](slack.md) | Bot token and channel id | A Slack app installed in your workspace, its bot invited to the channel | 10 min | None; a workspace admin may need to approve the app | Not yet verified in Sendcast |
+| [Bluesky](bluesky.md) | Handle and app password | A Bluesky account (bsky.social or your own PDS) and an app password | 2 min | None; video needs a verified email | Not yet verified in Sendcast |
+| [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 

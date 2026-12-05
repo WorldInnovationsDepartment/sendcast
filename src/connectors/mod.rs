@@ -15,10 +15,12 @@ use crate::media::{ChunkReader, MediaKind};
 
 pub mod article;
 pub mod banned;
+pub mod bluesky;
 pub mod dev;
 pub mod discord;
 pub mod errors;
 pub mod fake;
+pub mod farcaster;
 pub mod git_site;
 pub mod guides;
 pub mod linkedin;
@@ -704,6 +706,8 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(telegram::Telegram::default()),
     || Arc::new(discord::Discord::default()),
     || Arc::new(slack::Slack::default()),
+    || Arc::new(bluesky::Bluesky::default()),
+    || Arc::new(farcaster::Farcaster::default()),
 ];
 
 #[derive(Clone)]
