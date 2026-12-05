@@ -11,6 +11,7 @@
     <li class="row wrap" data-account="{{ a.id }}">
       <span class="badge {{ a.state }}">{{ a.state_label }}</span>
       <span class="grow"><strong>{{ a.name }}</strong> <span class="muted">{{ a.connector_name }}{% if !a.groups.is_empty() %} · {{ a.groups }}{% endif %}</span>
+        {% if !a.verified && !a.badge.is_empty() %}<br><span class="muted small" data-verification>{{ a.connector_name }} connector: {{ a.badge }}. <a href="{{ a.guide }}" target="_blank" rel="noopener">Guide</a></span>{% endif %}
         {% if !a.note.is_empty() %}<br><span class="muted">{{ a.note }}</span>{% endif %}</span>
       <button class="secondary" data-op="check-account" data-account-id="{{ a.id }}">Check</button>
       {% if a.has_settings %}<a class="button secondary" href="/accounts/{{ a.id }}/settings">Settings</a>{% endif %}
@@ -24,7 +25,7 @@
   <h2>Connect an account</h2>
   <ul class="list">
   {% for c in connectors %}
-    <li class="row"><span class="grow"><strong>{{ c.name }}</strong><br><span class="muted">{{ c.summary }}</span></span>
+    <li class="row"><span class="grow"><strong>{{ c.name }}</strong> <span class="badge {% if c.verified %}ok{% else %}unverified{% endif %}" data-verification>{{ c.badge }}</span><br><span class="muted">{{ c.summary }}</span></span>
       <a class="button" href="/accounts/connect/{{ c.id }}" data-connect="{{ c.id }}">Connect</a></li>
   {% endfor %}
   </ul>

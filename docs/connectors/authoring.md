@@ -8,7 +8,7 @@ Every code sample on this page is compiled and run as a test (`cargo test --doc`
 
 | Part | What it is | Who uses it |
 |---|---|---|
-| `descriptor()` | The declaration: name, login kind, text and media limits, thread support, an options schema, setup steps | Validation, composer, `list-connectors`, CLI help |
+| `descriptor()` | The declaration: name, login kind, text and media limits, thread support, an options schema, what limits the person, setup steps, verification label, references and hosts | Validation, composer, the connection screen, `list-connectors`, CLI help |
 | Login | `authorize_url` and `complete_login` for a browser login, or `connect_credentials` for entered credentials | The connect screen and `connect-account` |
 | `refresh` and `check` | Renew access, and confirm it still works | The scheduler before expiry, `check-account` |
 | `count`, `normalise_options`, `validate` | Platform rules the declaration cannot express | `validate-post` and every save |
@@ -121,8 +121,12 @@ impl Connector for Notes {
             processing_timeout_secs: 60,
             options_schema: options_schema::<NotesOptions>(),
             account_settings: vec![],
+            before_you_start: vec!["Nothing limits this connector.".into()],
             setup_steps: vec!["Create an access token with permission to write notes.".into()],
             guide: "docs/connectors/notes.md".into(),
+            verification: Verification::Unverified,
+            references: vec!["none: a made-up service for this example".into()],
+            hosts: vec![ENTERED_ADDRESS.into()],
         }
     }
 
@@ -235,20 +239,77 @@ fn main() {
 }
 ```
 
+## What the declaration says about trust
+
+Three parts of the declaration tell people and reviewers how far to trust a connector:
+
+1. **`verification`.** `Verification::Unverified` for every new connector: it is built from the platform's documentation and the references, and passes its stand-in tests. It becomes `Verification::Verified { date, guide_section }` only when real posts published from a Sendcast instance are recorded in the guide's "First real posts" section. The connection screen shows "Not yet verified in Sendcast" or "Verified", and so do `list-connectors`, the account list and the connectors index.
+2. **`references`.** The reference implementations read to confirm the platform's behaviour, each with what was read and when: `"Postiz libraries/nestjs-libraries/src/integrations/social/bluesky.provider.ts (read at <commit>, 2026-12-05)"`. Read them for behaviour only (endpoints, upload order, limits, error bodies); never copy code. With no reference, write one entry starting with `none:` and say why.
+3. **`hosts`.** Every platform API host the connector sends requests to, such as `"bsky.social"`. A connector for a platform on an address the person enters (a Mastodon server, a WordPress site) lists `ENTERED_ADDRESS`. `docs/security.md` can list outbound hosts from it, and the ban test reads it.
+
+`before_you_start` lists what can stop or limit the person before they begin: a platform review, an account type, a paid plan, a risk to the account, a behaviour that differs from an ordinary post. The connection screen shows it before the setup steps. When nothing limits the connector, one item says so.
+
+```rust
+use sendcast::connectors::{Connector, ENTERED_ADDRESS, Verification};
+use sendcast::connectors::fake::Fake;
+
+let d = Fake::new("http://127.0.0.1:9").descriptor();
+assert_eq!(d.verification, Verification::Unverified);
+assert_eq!(d.verification.badge(), "Not yet verified in Sendcast");
+assert_eq!(d.hosts, vec![ENTERED_ADDRESS.to_string()]);
+assert!(d.references[0].starts_with("none"));
+assert!(!d.before_you_start.is_empty());
+```
+
+## Platforms that are never supported
+
+Sendcast never ships a connector for a Russian platform: VKontakte, Odnoklassniki, Dzen, Rutube, Mail.ru, Yandex or any other. This is project policy, and changes adding one are not accepted. `src/connectors/banned.rs` lists banned names and host suffixes (including the `.ru` and `.su` domains), and a test fails when a registered connector's id, name, hosts, developer portal or a login field's default address matches:
+
+```rust
+use sendcast::connectors::banned;
+use sendcast::connectors::Connector;
+use sendcast::connectors::fake::Fake;
+
+let mut d = Fake::new("http://127.0.0.1:9").descriptor();
+d.hosts = vec!["api.vk.com".into()];
+assert!(banned::violations(&d)[0].contains("vk.com"));
+```
+
+The ban does not filter addresses people enter at run time, such as a Mastodon server.
+
+## The guide
+
+Every connector has a guide at the path its declaration names, `docs/connectors/<id>.md`, with these `## ` sections in this order:
+
+1. **Before you start**: a numbered list with the same items as `before_you_start`.
+2. **Set up**: a numbered list with the same steps as `setup_steps`, with the redirect address where the declaration has `{redirect_uri}`.
+3. **What a post can carry**: text, media and option limits, each with its source.
+4. **How publishing works**: the requests in order, what is saved after each, and how a restart is handled.
+5. **Decisions taken from Postiz and siar**: what the references settled, which files and versions were read, and that no code was copied.
+6. **Checked against the platform's documentation** (the heading names the platform: "Checked against Bluesky's documentation"): the facts the connector relies on, with links and the date checked, and the facts the documentation did not confirm.
+7. **First real posts**: only when the connector is verified, with at least one published post and the Sendcast version used.
+
+Other sections may sit between them. Platforms that share one developer app (Meta, Google) have one shared setup page that each connector's guide links to.
+
+The connector also gets a row in the connectors index, `docs/connectors/README.md`, with its login type, what the person needs, the setup time, any platform review, and its label written exactly as the badge: `Verified` or `Not yet verified in Sendcast`.
+
+The guide test (`connectors::guides`) fails when a guide is missing, lacks a section or has them out of order, lists a different number of setup steps or "Before you start" items than the declaration, or disagrees with the label. The index test fails when a connector has no row or its row shows another label.
+
 ## Registering it
 
 1. Put the type in `src/connectors/<id>.rs` and add `pub mod <id>;` to `src/connectors/mod.rs`.
 2. Add its constructor to `BUILTIN`: `|| Arc::new(notes::Notes)`.
-3. Write `docs/connectors/<id>.md`: the steps to prepare the platform (its developer app and the permissions it needs, or where a token is created), the limits you declared and the pages of the platform's documentation you checked them against, with the date.
+3. Write `docs/connectors/<id>.md` with the sections above, and add its row to `docs/connectors/README.md`.
 4. Add stand-in tests next to the connector for each scenario: connecting, a refused login, each kind of post, each limit, a rejected post, and a retry after a step that was already done.
 
-The registry test (`connectors::tests`) refuses a declaration with a missing part and names the part, so an incomplete connector never reaches the composer.
+The registry test (`connectors::tests`) refuses a declaration with a missing part and names the part, so an incomplete connector never reaches the composer. The guide, index and ban tests run with it.
 
 ## Checklist
 
-1. Every limit in the declaration comes from the platform's current documentation, cited in the connector's guide.
-2. Files are read with `MediaFile::reader`, which yields chunks; never read a whole video into memory.
-3. Progress is saved after every step that changes the platform, and `publish` skips finished steps.
-4. Every error has a class; a request whose outcome is unknown is `Unknown`, never `Temporary`.
-5. Secrets go into `NewAccount::secret` or `Renewed::secret` only; never into settings, progress or messages.
-6. `nothing_sent` is true only when progress proves nothing reached the platform.
+1. Every limit in the declaration comes from the platform's current documentation, cited in the connector's guide. A limit the documentation does not state says where it came from.
+2. The connector is labelled `Unverified`, names its references and lists its hosts.
+3. Files are read with `MediaFile::reader`, which yields chunks; never read a whole video into memory.
+4. Progress is saved after every step that changes the platform, and `publish` skips finished steps.
+5. Every error has a class; a request whose outcome is unknown is `Unknown`, never `Temporary`.
+6. Secrets go into `NewAccount::secret` or `Renewed::secret` only; never into settings, progress or messages.
+7. `nothing_sent` is true only when progress proves nothing reached the platform.

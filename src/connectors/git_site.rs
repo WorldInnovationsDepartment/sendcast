@@ -847,6 +847,10 @@ impl Connector for GitSite {
                 )
                 .default(json!(d.max_file_mb)),
             ],
+            before_you_start: vec![
+                "The site's repository must be on GitHub, and you need a fine-grained token that can write its contents.".into(),
+                "Sendcast commits the article and does not wait for the site's own build: a target is published when GitHub accepts the commit.".into(),
+            ],
             setup_steps: vec![
                 "On GitHub open Settings, Developer settings, Personal access tokens, Fine-grained tokens, and choose Generate new token.".into(),
                 "Under Repository access choose Only select repositories and pick the site's repository.".into(),
@@ -855,6 +859,9 @@ impl Connector for GitSite {
                 "After connecting, open the account's settings to match the site's layout and use Test connection to see where a sample article would go.".into(),
             ],
             guide: "docs/connectors/git-site.md".into(),
+            verification: Verification::Unverified,
+            references: vec!["none: a Sendcast-specific connector with no counterpart in Postiz or siar".into()],
+            hosts: vec!["api.github.com".into()],
         }
     }
 

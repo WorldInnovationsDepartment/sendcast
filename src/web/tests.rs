@@ -249,8 +249,12 @@ async fn every_page_renders_and_loads_nothing_from_elsewhere() {
         let csp = r.headers()["content-security-policy"].to_str().unwrap().to_string();
         assert!(csp.contains("default-src 'self'"), "{p}: {csp}");
         let html = r.text().await.unwrap();
-        for attr in ["src=\"http", "href=\"http", "src=\"//", "href=\"//", "@import"] {
+        for attr in ["src=\"http", "src=\"//", "@import"] {
             assert!(!html.contains(attr), "{p} loads something from elsewhere ({attr})");
+        }
+        // Links people follow (a guide) may point elsewhere; stylesheets and icons may not.
+        for tag in html.split('<').filter(|t| t.starts_with("link ")) {
+            assert!(!tag.contains("href=\"http") && !tag.contains("href=\"//"), "{p} loads {tag}");
         }
         assert!(!html.contains("style=\""), "{p} has an inline style, which the policy blocks");
         assert!(!html.contains("<script>"), "{p} has an inline script, which the policy blocks");
@@ -340,4 +344,54 @@ async fn the_login_callback_works_without_the_session_cookie() {
     let r =
         client().get(format!("{base}/connect/fake/callback?code=code-1&state={state}")).send().await.unwrap();
     assert_eq!(r.status(), 400);
+}
+
+#[tokio::test]
+async fn the_verification_label_and_limits_come_first() {
+    let (app, _d) = test_app().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+    let cookie = signed_in(&app).await;
+
+    // The connection screen: the label, then "Before you start", then the setup steps.
+    let page = http
+        .get(format!("{base}/accounts/connect/fake"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let label = page.find("Not yet verified in Sendcast").expect("the label is shown");
+    let limits = page.find("Nothing limits this stand-in platform.").expect("the limits are shown");
+    let steps = page.find("Create an app in the fake developer portal.").expect("the steps are shown");
+    assert!(label < limits && limits < steps, "label, then limits, then steps");
+
+    // The connector list and an account of an unverified connector say so, with the guide.
+    let id = connect_fake(&app, "acct").await;
+    let page = http
+        .get(format!("{base}/accounts"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("Fake connector: Not yet verified in Sendcast"));
+    assert!(page.contains(&crate::connectors::guide_url("docs/connectors/authoring.md")));
+
+    // The API and CLI carry the same label.
+    let acc = crate::ops::call(app.clone(), "get-account", json!({"account_id": id})).await;
+    let acc = match acc {
+        Ok(v) => v,
+        Err(_) => crate::ops::call(app.clone(), "list-accounts", json!({})).await.unwrap()[0].clone(),
+    };
+    assert_eq!(acc["connector_verification"], "unverified");
+    let list = crate::ops::call(app.clone(), "list-connectors", json!({})).await.unwrap();
+    for c in list.as_array().unwrap() {
+        assert!(c["verification"]["label"].is_string(), "{} has no label", c["id"]);
+        assert!(c["references"].is_array() && c["hosts"].is_array());
+    }
 }

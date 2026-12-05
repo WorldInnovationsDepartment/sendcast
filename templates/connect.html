@@ -2,7 +2,13 @@
 {% block title %}Connect {{ name }}{% endblock %}
 {% block page %}connect{% endblock %}
 {% block content %}
-<h1>Connect {{ name }}</h1>
+<h1>Connect {{ name }} <span class="badge {% if verified %}ok{% else %}unverified{% endif %}" data-verification>{{ badge }}</span></h1>
+<section class="card" id="before-you-start">
+  <h2>Before you start</h2>
+  {% if !verified %}<p class="muted">Nobody has yet recorded real posts with this connector. It is built from {{ name }}'s documentation and tested against a stand-in; tell us how it goes.</p>{% endif %}
+  <ul class="limits">{% for l in before_you_start %}<li>{{ l }}</li>{% endfor %}</ul>
+  <p class="small"><a href="{{ guide }}" target="_blank" rel="noopener">Full guide</a></p>
+</section>
 <section class="card" data-connector="{{ id }}">
   <h2>1. Prepare {{ name }}</h2>
   <ol class="steps">{% for s in steps %}<li>{{ s }}</li>{% endfor %}</ol>

@@ -1,6 +1,12 @@
 # LinkedIn: post to your personal profile
 
-The LinkedIn connector posts text, images and video to your own LinkedIn profile, through a LinkedIn developer app you create. Company Pages need a separately approved LinkedIn product and are not supported in this version.
+The LinkedIn connector posts text, images and video to your own LinkedIn profile, through a LinkedIn developer app you create. Company Pages have their own connector, LinkedIn Company Page, because they need a separately approved LinkedIn product.
+
+## Before you start
+
+1. This connector posts to your personal profile only. Company Pages need the LinkedIn Company Page connector and an app of their own.
+2. LinkedIn asks for a Company Page to associate with the developer app, and a page admin must verify the app before products can be added. Any page you administer works, including a small one made for this.
+3. LinkedIn gives most apps no refresh token: access lasts about 60 days, and Sendcast shows **reconnect soon** a week before it ends.
 
 ## Set up your app
 
@@ -71,7 +77,9 @@ Not confirmed by the docs:
 
 The first real posts (below) settle them.
 
-## First real posts (task 10.5)
+## First real posts
+
+Recorded for task 10.5 of the first change.
 
 Published from the author's instance on a Raspberry Pi (aarch64, Debian 13, Sendcast 7d2f898), reached through Tailscale Serve.
 

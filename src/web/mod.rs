@@ -324,6 +324,9 @@ struct AccountRow {
     note: String,
     groups: String,
     has_settings: bool,
+    verified: bool,
+    badge: String,
+    guide: String,
 }
 
 struct AttentionRow {
@@ -365,6 +368,9 @@ fn account_row(app: &App, a: &accounts::Account) -> AccountRow {
         state,
         note: a.note.clone().unwrap_or_default(),
         groups: a.groups.join(", "),
+        verified: d.as_ref().is_some_and(|d| d.verification.is_verified()),
+        badge: d.as_ref().map(|d| d.verification.badge().to_string()).unwrap_or_default(),
+        guide: d.as_ref().map(|d| crate::connectors::guide_url(&d.guide)).unwrap_or_default(),
         has_settings: d.is_some_and(|d| !d.account_settings.is_empty()),
     }
 }
@@ -437,6 +443,8 @@ struct ConnectorRow {
     id: String,
     name: String,
     summary: String,
+    verified: bool,
+    badge: String,
 }
 
 #[derive(Template)]
@@ -460,7 +468,13 @@ async fn accounts_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Respo
             .all()
             .iter()
             .map(|c| c.descriptor())
-            .map(|d| ConnectorRow { id: d.id, name: d.name, summary: d.summary })
+            .map(|d| ConnectorRow {
+                verified: d.verification.is_verified(),
+                badge: d.verification.badge().to_string(),
+                id: d.id,
+                name: d.name,
+                summary: d.summary,
+            })
             .collect(),
     })
 }
@@ -525,6 +539,10 @@ struct ConnectPage {
     client_id_label: String,
     client_secret_label: String,
     fields: Vec<FieldRow>,
+    verified: bool,
+    badge: String,
+    before_you_start: Vec<String>,
+    guide: String,
 }
 
 async fn connect_page(
@@ -559,6 +577,10 @@ async fn connect_page(
         client_id_label: o.as_ref().map(|o| o.client_id_label.clone()).unwrap_or_default(),
         client_secret_label: o.as_ref().map(|o| o.client_secret_label.clone()).unwrap_or_default(),
         fields: field_rows(&d.login_fields, &json!({})),
+        verified: d.verification.is_verified(),
+        badge: d.verification.badge().to_string(),
+        before_you_start: d.before_you_start.clone(),
+        guide: crate::connectors::guide_url(&d.guide),
         id: d.id,
         name: d.name,
     })

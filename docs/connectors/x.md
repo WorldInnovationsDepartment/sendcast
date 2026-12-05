@@ -2,6 +2,11 @@
 
 The X connector publishes posts, hand-written threads, images and video to your X account through an X developer app you create. Each Sendcast instance uses its owner's own app, so X bills your app, not anyone else's.
 
+## Before you start
+
+1. X charges per request, and your app needs credits or a plan that allows creating posts, or X refuses every post. A post with a link costs more than ten times as much as one without (see [Access and prices](#access-and-prices)).
+2. Posts longer than 280 counted characters need an X Premium subscription on the account (see [Long posts](#long-posts)).
+
 ## Set up your app
 
 1. Open the X developer console at https://console.x.com and create a project and an app. X sells API access per request. Give the app credits or a plan that allows creating posts, or X refuses every post (see [Access and prices](#access-and-prices)).
@@ -112,7 +117,9 @@ The docs did not confirm three things:
 
 The first real posts (below) settle them.
 
-## First real posts (task 11.6)
+## First real posts
+
+Recorded for task 11.6 of the first change.
 
 Published from the author's instance on a Raspberry Pi (aarch64, Debian 13, Sendcast 7d2f898), reached through Tailscale Serve.
 

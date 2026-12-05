@@ -89,12 +89,16 @@ impl Connector for Fake {
             processing_timeout_secs: 600,
             options_schema: options_schema::<FakeOptions>(),
             account_settings: vec![],
+            before_you_start: vec!["Nothing limits this stand-in platform.".into()],
             setup_steps: vec![
                 "Create an app in the fake developer portal.".into(),
                 "Add {redirect_uri} as its redirect address.".into(),
                 "Copy the client ID and secret into Sendcast.".into(),
             ],
             guide: "docs/connectors/authoring.md".into(),
+            verification: Verification::Unverified,
+            references: vec!["none: a made-up platform for tests and demos".into()],
+            hosts: vec![ENTERED_ADDRESS.into()],
         }
     }
 

@@ -44,6 +44,8 @@ button:disabled { opacity: .5; cursor: default; }
 .badge.failed, .badge.reconnect_required, .badge.needs_attention { background: #fbeaea; color: var(--bad); }
 .badge.partial, .badge.reconnect_soon, .badge.processing, .badge.publishing { background: #fdf3e1; color: var(--warn); }
 .badge.scheduled { background: #e8eefc; color: var(--accent); }
+.badge.unverified { background: #f1effa; color: #5b4b8a; }
+.limits { margin: .25rem 0 .5rem; padding-left: 1.2rem; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .chip { background: #fff; color: var(--fg); border: 1px solid var(--line); padding: 6px 10px; border-radius: 99px; }
 .chip[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }

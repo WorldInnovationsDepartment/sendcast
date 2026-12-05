@@ -13,9 +13,11 @@ use serde_json::{Value, json};
 use crate::error::Problem;
 use crate::media::{ChunkReader, MediaKind};
 
+pub mod banned;
 pub mod errors;
 pub mod fake;
 pub mod git_site;
+pub mod guides;
 pub mod linkedin;
 pub mod x;
 
@@ -131,6 +133,48 @@ pub struct OauthInfo {
     pub client_secret_label: String,
 }
 
+/// Whether real posts from a Sendcast instance are recorded in the connector's guide.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(tag = "label", rename_all = "snake_case")]
+pub enum Verification {
+    /// Real posts are recorded in the guide's "First real posts" section.
+    Verified {
+        /// When the first real post was published (`YYYY-MM-DD`).
+        date: String,
+        /// The guide section holding the record.
+        guide_section: String,
+    },
+    /// Built from the platform's documentation and the studied references; passes its stand-in
+    /// tests, not yet confirmed with real posts.
+    Unverified,
+}
+
+impl Verification {
+    pub fn is_verified(&self) -> bool {
+        matches!(self, Verification::Verified { .. })
+    }
+    /// The short label: `verified` or `unverified`.
+    pub fn label(&self) -> &'static str {
+        if self.is_verified() { "verified" } else { "unverified" }
+    }
+    /// The badge text shown to people.
+    pub fn badge(&self) -> &'static str {
+        if self.is_verified() { "Verified" } else { "Not yet verified in Sendcast" }
+    }
+}
+
+/// Where the guides are published: the repository's main branch.
+pub const DOCS_BASE: &str = "https://github.com/WorldInnovationsDepartment/sendcast/blob/main/";
+
+/// The address of a guide given by its path in the repository.
+pub fn guide_url(path: &str) -> String {
+    if path.starts_with("http") { path.to_string() } else { format!("{DOCS_BASE}{path}") }
+}
+
+/// The entry in [`Descriptor::hosts`] for a connector that calls an address the person enters
+/// (a Mastodon server, a WordPress site).
+pub const ENTERED_ADDRESS: &str = "the address the person enters";
+
 /// Everything a connector accepts, declared once.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Descriptor {
@@ -152,11 +196,24 @@ pub struct Descriptor {
     pub options_schema: Value,
     /// Editable per-account settings (a site's layout), if any.
     pub account_settings: Vec<Field>,
+    /// What can stop or limit the person, shown before the setup steps: platform reviews, account
+    /// types, paid plans, risks to the account, behaviour that differs from an ordinary post. When
+    /// nothing does, one item says so. The guide's "Before you start" lists the same items.
+    pub before_you_start: Vec<String>,
     /// Steps that prepare the platform side, shown in the connection flow. `{redirect_uri}` is
     /// replaced with this instance's redirect address.
     pub setup_steps: Vec<String>,
     /// Path of the connector's guide in the repository.
     pub guide: String,
+    /// Whether real posts are recorded in the guide.
+    pub verification: Verification,
+    /// The reference implementations read to confirm the platform's behaviour, each with the
+    /// version or date read (`"Postiz bluesky.provider.ts (read at v2.x, 2026-12-05)"`), or one
+    /// entry starting with `none` when there are none.
+    pub references: Vec<String>,
+    /// The platform API hosts the connector sends requests to, or [`ENTERED_ADDRESS`] for a
+    /// platform on an address the person enters.
+    pub hosts: Vec<String>,
 }
 
 impl Descriptor {
@@ -208,11 +265,25 @@ impl Descriptor {
         if self.options_schema.get("type").and_then(Value::as_str) != Some("object") {
             m.push("options_schema (an object schema)".into());
         }
+        if self.before_you_start.is_empty() {
+            m.push("before_you_start (or one item saying nothing limits the connector)".into());
+        }
         if self.setup_steps.is_empty() {
             m.push("setup_steps".into());
         }
         if blank(&self.guide) {
             m.push("guide".into());
+        }
+        if self.references.is_empty() || self.references.iter().any(|r| blank(r)) {
+            m.push("references (the studied references, or one entry starting with \"none\")".into());
+        }
+        if self.hosts.is_empty() || self.hosts.iter().any(|h| blank(h)) {
+            m.push("hosts (the platform API hosts it calls)".into());
+        }
+        if let Verification::Verified { date, guide_section } = &self.verification
+            && (blank(date) || blank(guide_section))
+        {
+            m.push("verification (date and guide section of the first real posts)".into());
         }
         m
     }
@@ -627,5 +698,27 @@ mod tests {
         assert!(m.iter().any(|p| p.starts_with("setup_steps")));
         assert!(m.iter().any(|p| p.starts_with("oauth")));
         assert!(m.iter().any(|p| p.starts_with("options_schema")));
+    }
+
+    #[test]
+    fn declaration_without_hosts_or_references_is_caught() {
+        let mut d = fake::Fake::new("http://x").descriptor();
+        d.hosts.clear();
+        d.references.clear();
+        d.verification = Verification::Verified { date: String::new(), guide_section: String::new() };
+        let m = d.missing_parts();
+        assert!(m.iter().any(|p| p.starts_with("hosts")), "{m:?}");
+        assert!(m.iter().any(|p| p.starts_with("references")), "{m:?}");
+        assert!(m.iter().any(|p| p.starts_with("verification")), "{m:?}");
+    }
+
+    #[test]
+    fn builtin_labels() {
+        let label = |id: &str| {
+            BUILTIN.iter().map(|f| f().descriptor()).find(|d| d.id == id).unwrap().verification.label()
+        };
+        assert_eq!(label("linkedin"), "verified");
+        assert_eq!(label("x"), "verified");
+        assert_eq!(label("git_site"), "unverified");
     }
 }

@@ -405,14 +405,27 @@ impl Connector for LinkedIn {
             processing_timeout_secs: 30 * 60,
             options_schema: options_schema::<LinkedInOptions>(),
             account_settings: vec![],
+            before_you_start: vec![
+                "This connector posts to your personal profile only. Company Pages need the LinkedIn Company Page connector and an app of their own.".into(),
+                "LinkedIn asks for a Company Page to associate with the developer app, and a page admin must verify the app before products can be added. Any page you administer works.".into(),
+                "LinkedIn gives most apps no refresh token: access lasts about 60 days, and Sendcast shows \"reconnect soon\" a week before it ends.".into(),
+            ],
             setup_steps: vec![
                 "Open https://www.linkedin.com/developers/apps and choose Create app. LinkedIn asks for a Company Page to associate; any page you administer works, including a small one made for this.".into(),
                 "On the Products tab add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\". Both are granted at once.".into(),
                 "On the Auth tab add {redirect_uri} under Authorized redirect URLs.".into(),
                 "Copy the Client ID and the Primary Client Secret from the Auth tab into Sendcast.".into(),
-                "LinkedIn gives most apps no refresh token: access lasts about 60 days, and Sendcast shows \"reconnect soon\" a week before it ends.".into(),
             ],
             guide: "docs/connectors/linkedin.md".into(),
+            verification: Verification::Verified {
+                date: "2026-12-05".into(),
+                guide_section: "First real posts".into(),
+            },
+            references: vec![
+                "Postiz libraries/nestjs-libraries/src/integrations/social/linkedin.provider.ts (read for the first change, by 2026-12-05)".into(),
+                "siar LinkedIn connector (read for the first change, by 2026-12-05)".into(),
+            ],
+            hosts: vec!["www.linkedin.com".into(), "api.linkedin.com".into()],
         }
     }
 

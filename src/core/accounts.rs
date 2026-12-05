@@ -42,6 +42,22 @@ pub struct Account {
     /// Non-secret settings (a site's layout).
     pub settings: Value,
     pub groups: Vec<String>,
+    /// The connector's verification label (`verified` or `unverified`), and its guide, so the
+    /// person knows whether the connector was confirmed with real posts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector_verification: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector_guide: Option<String>,
+}
+
+/// Fill in what the account's connector declares (its label and guide).
+fn with_connector(app: &App, mut a: Account) -> Account {
+    if let Some(c) = app.registry.get(&a.connector) {
+        let d = c.descriptor();
+        a.connector_verification = Some(d.verification.label().to_string());
+        a.connector_guide = Some(crate::connectors::guide_url(&d.guide));
+    }
+    a
 }
 
 pub fn health(state: &str, expires_at: Option<i64>, has_refresh: bool, now: i64) -> Health {
@@ -91,17 +107,21 @@ fn row(r: &rusqlite::Row, now: i64) -> rusqlite::Result<Account> {
         renews_itself: has_refresh,
         settings: serde_json::from_str(&settings).unwrap_or(json!({})),
         groups,
+        connector_verification: None,
+        connector_guide: None,
     })
 }
 
 pub fn list(app: &App) -> Result<Vec<Account>> {
     let now = app.now();
-    app.store.read(|c| {
-        let mut st =
-            c.prepare(&format!("{SELECT} WHERE state != 'disconnected' ORDER BY connector, name"))?;
-        let rows = st.query_map([], |r| row(r, now))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
-    })
+    app.store
+        .read(|c| {
+            let mut st =
+                c.prepare(&format!("{SELECT} WHERE state != 'disconnected' ORDER BY connector, name"))?;
+            let rows = st.query_map([], |r| row(r, now))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .map(|rows| rows.into_iter().map(|a| with_connector(app, a)).collect())
 }
 
 pub fn unknown_account(id: &str) -> Error {
@@ -118,6 +138,7 @@ pub fn get(app: &App, id: &str) -> Result<Account> {
             })
             .optional()?)
         })?
+        .map(|a| with_connector(app, a))
         .ok_or_else(|| unknown_account(id))
 }
 
