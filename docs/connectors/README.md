@@ -20,6 +20,9 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 | [Mastodon](mastodon.md) | Server address and access token | An account on any Mastodon server and an access token from its Development settings | 5 min | None | Not yet verified in Sendcast |
 | [Lemmy](lemmy.md) | Server address, username or email and password | An account on any Lemmy server that may post in the community | 5 min | None | Not yet verified in Sendcast |
+| [LinkedIn Company Page](linkedin-page.md) | Browser login with your own app | A LinkedIn app approved for the Community Management API (registered organisations only), separate from the profile app, and an admin role on the Page | 30 min, plus LinkedIn's review | Community Management API review; Development tier limits | Not yet verified in Sendcast |
+| [TikTok](tiktok.md) | Browser login with your own app | A TikTok developer app with Login Kit and the Content Posting API (Direct Post); videos only for now | 30 min, plus TikTok's review | App review; posts are visible only to you until TikTok audits the app | Not yet verified in Sendcast |
+| [Pinterest](pinterest.md) | Browser login with your own app | A Pinterest business account and a Pinterest developer app | 15 min, plus Pinterest's review | Trial access creates sandbox pins visible only to you; Standard access needs a review | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 

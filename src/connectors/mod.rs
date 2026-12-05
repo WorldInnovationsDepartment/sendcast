@@ -25,11 +25,14 @@ pub mod git_site;
 pub mod guides;
 pub mod lemmy;
 pub mod linkedin;
+pub mod linkedin_page;
 pub mod mastodon;
 pub mod moltbook;
+pub mod pinterest;
 pub mod skool;
 pub mod slack;
 pub mod telegram;
+pub mod tiktok;
 pub mod wordpress;
 pub mod x;
 
@@ -712,6 +715,9 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(farcaster::Farcaster::default()),
     || Arc::new(mastodon::Mastodon),
     || Arc::new(lemmy::Lemmy),
+    || Arc::new(linkedin_page::LinkedInPage::default()),
+    || Arc::new(tiktok::TikTok::default()),
+    || Arc::new(pinterest::Pinterest::default()),
 ];
 
 #[derive(Clone)]
