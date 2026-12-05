@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} settings{% endblock %}
+{% block page %}account-settings{% endblock %}
+{% block content %}
+<h1>{{ name }}</h1>
+<section class="card">
+  <form id="account-settings" data-account-id="{{ id }}">
+    {% for f in fields %}
+    <label>{{ f.label }}
+      {% if f.input_type == "textarea" %}<textarea name="{{ f.name }}" rows="8">{{ f.value }}</textarea>
+      {% else %}<input name="{{ f.name }}" type="{{ f.input_type }}" value="{{ f.value }}">{% endif %}
+      {% if !f.help.is_empty() %}<span class="muted small">{{ f.help }}</span>{% endif %}
+    </label>
+    {% endfor %}
+    <button type="submit">Save</button>
+  </form>
+  <div class="errors" id="settings-errors"></div>
+</section>
+{% endblock %}

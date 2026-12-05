@@ -1,0 +1,604 @@
+//! The connector contract (design decision 3). A connector is one type implementing
+//! [`Connector`], listed once in [`BUILTIN`]. Its [`Descriptor`] drives validation, the composer's
+//! fields, the API description and the CLI help; nothing outside the connector changes when one is
+//! added.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::error::Problem;
+use crate::media::{ChunkReader, MediaKind};
+
+pub mod errors;
+pub mod fake;
+pub mod git_site;
+pub mod linkedin;
+pub mod x;
+
+pub use errors::{ConnectorError, ErrorClass};
+
+// ---------------------------------------------------------------------------------------------
+// Declaration
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginKind {
+    /// A browser login with the platform, using the person's own developer app.
+    Oauth,
+    /// Credentials the person enters, checked against the platform before saving.
+    Credentials,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    Text,
+    Secret,
+    Url,
+    Number,
+    Bool,
+    Textarea,
+}
+
+/// One input of a login form or of an account's settings.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Field {
+    pub name: String,
+    pub label: String,
+    pub kind: FieldKind,
+    pub required: bool,
+    pub help: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<Value>,
+}
+
+impl Field {
+    pub fn new(name: &str, label: &str, kind: FieldKind, required: bool, help: &str) -> Field {
+        Field { name: name.into(), label: label.into(), kind, required, help: help.into(), default: None }
+    }
+    pub fn default(mut self, v: Value) -> Field {
+        self.default = Some(v);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Counting {
+    /// Unicode characters (grapheme-insensitive code points).
+    Chars,
+    /// X's weighted count: most scripts weigh 2, links weigh 23.
+    XWeighted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TextRules {
+    /// Default limit; a connector may raise it per account (X long posts).
+    pub max: usize,
+    pub counting: Counting,
+    /// Whether a target must have text.
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MediaRules {
+    pub kinds: Vec<MediaKind>,
+    pub max_images: usize,
+    pub max_videos: usize,
+    /// Whether images and video may be combined in one post or part.
+    pub mix: bool,
+    pub max_image_bytes: u64,
+    pub max_video_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_video_secs: Option<u32>,
+    pub image_types: Vec<String>,
+    pub video_types: Vec<String>,
+}
+
+impl MediaRules {
+    pub fn none() -> MediaRules {
+        MediaRules {
+            kinds: vec![],
+            max_images: 0,
+            max_videos: 0,
+            mix: false,
+            max_image_bytes: 0,
+            max_video_bytes: 0,
+            max_video_secs: None,
+            image_types: vec![],
+            video_types: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ThreadRules {
+    /// Most parts one target may have.
+    pub max_parts: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct OauthInfo {
+    pub scopes: Vec<String>,
+    /// Where the person creates their developer app.
+    pub developer_portal: String,
+    /// Labels for the two app keys, as the platform names them.
+    pub client_id_label: String,
+    pub client_secret_label: String,
+}
+
+/// Everything a connector accepts, declared once.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Descriptor {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub login: LoginKind,
+    /// Inputs of the credentials form (credentials login only).
+    pub login_fields: Vec<Field>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<OauthInfo>,
+    pub text: TextRules,
+    pub media: MediaRules,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadRules>,
+    /// Longest wait for the platform to process media, in seconds.
+    pub processing_timeout_secs: u64,
+    /// JSON Schema of the per-target options, generated from the connector's options type.
+    pub options_schema: Value,
+    /// Editable per-account settings (a site's layout), if any.
+    pub account_settings: Vec<Field>,
+    /// Steps that prepare the platform side, shown in the connection flow. `{redirect_uri}` is
+    /// replaced with this instance's redirect address.
+    pub setup_steps: Vec<String>,
+    /// Path of the connector's guide in the repository.
+    pub guide: String,
+}
+
+impl Descriptor {
+    /// Names of the required parts this declaration lacks; empty when complete.
+    pub fn missing_parts(&self) -> Vec<String> {
+        let mut m = vec![];
+        let blank = |s: &str| s.trim().is_empty();
+        if blank(&self.id) || !self.id.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+            m.push("id (lowercase letters and underscores)".into());
+        }
+        if blank(&self.name) {
+            m.push("name".into());
+        }
+        if blank(&self.summary) {
+            m.push("summary".into());
+        }
+        match self.login {
+            LoginKind::Oauth => match &self.oauth {
+                None => m.push("oauth (scopes and developer portal)".into()),
+                Some(o) if o.scopes.is_empty() || blank(&o.developer_portal) => {
+                    m.push("oauth.scopes and oauth.developer_portal".into())
+                }
+                _ => {}
+            },
+            LoginKind::Credentials => {
+                if self.login_fields.is_empty() {
+                    m.push("login_fields".into());
+                }
+            }
+        }
+        if self.text.max == 0 {
+            m.push("text.max".into());
+        }
+        let media_declared = self.media.max_images + self.media.max_videos > 0;
+        if media_declared && self.media.kinds.is_empty() {
+            m.push("media.kinds".into());
+        }
+        if self.media.max_images > 0 && (self.media.max_image_bytes == 0 || self.media.image_types.is_empty())
+        {
+            m.push("media.max_image_bytes and media.image_types".into());
+        }
+        if self.media.max_videos > 0 && (self.media.max_video_bytes == 0 || self.media.video_types.is_empty())
+        {
+            m.push("media.max_video_bytes and media.video_types".into());
+        }
+        if self.processing_timeout_secs == 0 {
+            m.push("processing_timeout_secs".into());
+        }
+        if self.options_schema.get("type").and_then(Value::as_str) != Some("object") {
+            m.push("options_schema (an object schema)".into());
+        }
+        if self.setup_steps.is_empty() {
+            m.push("setup_steps".into());
+        }
+        if blank(&self.guide) {
+            m.push("guide".into());
+        }
+        m
+    }
+
+    /// Names of the declared options.
+    pub fn option_names(&self) -> Vec<String> {
+        self.options_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The JSON Schema of an options type, inlined so the composer and CLI can read it directly.
+pub fn options_schema<T: schemars::JsonSchema>() -> Value {
+    let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| {
+        s.inline_subschemas = true;
+    });
+    let schema = settings.into_generator().into_root_schema_for::<T>();
+    let mut v = serde_json::to_value(schema).unwrap_or_else(|_| json!({}));
+    if let Some(o) = v.as_object_mut() {
+        o.remove("$schema");
+        o.remove("title");
+    }
+    v
+}
+
+/// Options type for connectors that take none.
+#[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoOptions {}
+
+// ---------------------------------------------------------------------------------------------
+// What a connector works on
+
+/// An account as a connector sees it: no secrets.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountView {
+    pub id: String,
+    pub external_id: String,
+    pub name: String,
+    pub handle: Option<String>,
+    pub settings: Value,
+}
+
+/// A media file attached to a part, with what was read from its header.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaFile {
+    pub id: String,
+    pub name: String,
+    pub kind: MediaKind,
+    pub mime: String,
+    pub size: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub duration_ms: Option<u64>,
+    pub alt: Option<String>,
+    /// Where the bytes are on disk (absent while only validating a file that is gone).
+    #[serde(skip)]
+    pub path: Option<PathBuf>,
+}
+
+impl MediaFile {
+    /// A reader that yields the file in chunks of `chunk` bytes, never the whole file.
+    pub async fn reader(&self, chunk: usize) -> Result<ChunkReader, ConnectorError> {
+        let path = self.path.as_ref().ok_or_else(|| {
+            ConnectorError::invalid(format!("the file of {} is no longer stored", self.name))
+        })?;
+        ChunkReader::open(path, chunk)
+            .await
+            .map_err(|e| ConnectorError::unknown(format!("reading {}: {e}", self.name)))
+    }
+}
+
+/// One post of a target: the whole content, or one part of a thread.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Part {
+    pub text: String,
+    pub media: Vec<MediaFile>,
+}
+
+/// The content one target will publish, resolved from shared or own content.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TargetContent {
+    pub target_id: String,
+    pub parts: Vec<Part>,
+    pub options: Value,
+    /// The scheduled time, or now for publish-now.
+    pub publish_at: Option<i64>,
+    /// The instance's time zone offset at `publish_at`, for dates written in content.
+    #[serde(default)]
+    pub utc_offset_secs: i32,
+}
+
+/// Text the composer can insert into a target's text for one attached file (a site's image or
+/// video element pointing at the address the file will have).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
+pub struct Snippet {
+    pub media_id: String,
+    pub address: String,
+    pub text: String,
+}
+
+/// An account created by a login.
+#[derive(Debug, Clone)]
+pub struct NewAccount {
+    pub external_id: String,
+    pub name: String,
+    pub handle: Option<String>,
+    pub picture: Option<String>,
+    pub secret: Value,
+    /// Seconds until access expires, if the platform said.
+    pub expires_in: Option<i64>,
+    pub has_refresh: bool,
+    pub settings: Value,
+}
+
+/// Renewed credentials from a refresh.
+#[derive(Debug, Clone)]
+pub struct Renewed {
+    pub secret: Value,
+    /// Seconds until the renewed access expires.
+    pub expires_in: Option<i64>,
+    pub has_refresh: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppKeys {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+/// How a publish or poll step ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Published {
+        id: String,
+        url: Option<String>,
+    },
+    /// The platform is processing media; poll again after this many seconds.
+    Processing {
+        poll_after_secs: u64,
+    },
+}
+
+/// Saves a target's progress (called after each step that changes the platform's state).
+pub trait ProgressSink: Send + Sync {
+    fn save(&self, progress: &Value) -> Result<(), ConnectorError>;
+    /// Moves the target to `processing` (the scheduler also does this on [`Outcome::Processing`]).
+    fn processing(&self) -> Result<(), ConnectorError> {
+        Ok(())
+    }
+}
+
+/// What `publish` and `poll` receive.
+pub struct PublishCx {
+    pub http: reqwest::Client,
+    pub account: AccountView,
+    pub secret: Value,
+    pub app: Option<AppKeys>,
+    pub content: TargetContent,
+    pub progress: Value,
+    pub sink: Arc<dyn ProgressSink>,
+}
+
+impl PublishCx {
+    /// Store progress so a retry continues instead of repeating a step.
+    pub fn save_progress(&mut self, progress: Value) -> Result<(), ConnectorError> {
+        self.sink.save(&progress)?;
+        self.progress = progress;
+        Ok(())
+    }
+    pub fn mark_processing(&self) -> Result<(), ConnectorError> {
+        self.sink.processing()
+    }
+    pub fn bearer(&self) -> Result<String, ConnectorError> {
+        self.secret
+            .get("access_token")
+            .and_then(Value::as_str)
+            .map(|t| format!("Bearer {t}"))
+            .ok_or_else(|| ConnectorError::credentials("no access token is stored for this account"))
+    }
+}
+
+/// What `validate` receives.
+pub struct ValidateCx<'a> {
+    pub http: &'a reqwest::Client,
+    pub account: &'a AccountView,
+    /// Present when the account's credentials are available (checks that need the platform).
+    pub secret: Option<&'a Value>,
+}
+
+/// How a connector counts one part's text for an account.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
+pub struct Count {
+    pub length: usize,
+    pub limit: usize,
+}
+
+// ---------------------------------------------------------------------------------------------
+// The trait
+
+#[async_trait]
+pub trait Connector: Send + Sync + 'static {
+    fn descriptor(&self) -> Descriptor;
+
+    /// OAuth: the address to open in the browser.
+    fn authorize_url(
+        &self,
+        _app: &AppKeys,
+        _redirect_uri: &str,
+        _state: &str,
+        _code_challenge: &str,
+    ) -> Result<String, ConnectorError> {
+        Err(ConnectorError::invalid("this connector does not use a browser login"))
+    }
+
+    /// OAuth: exchange the code and return the accounts the login covers.
+    async fn complete_login(
+        &self,
+        _http: &reqwest::Client,
+        _app: &AppKeys,
+        _redirect_uri: &str,
+        _code: &str,
+        _code_verifier: &str,
+    ) -> Result<Vec<NewAccount>, ConnectorError> {
+        Err(ConnectorError::invalid("this connector does not use a browser login"))
+    }
+
+    /// Credentials: check what the person entered and return the accounts it covers.
+    async fn connect_credentials(
+        &self,
+        _http: &reqwest::Client,
+        _fields: &Value,
+    ) -> Result<Vec<NewAccount>, ConnectorError> {
+        Err(ConnectorError::invalid("this connector uses a browser login"))
+    }
+
+    /// Renew access. `Ok(None)` when the platform cannot renew it.
+    async fn refresh(
+        &self,
+        _http: &reqwest::Client,
+        _app: Option<&AppKeys>,
+        _secret: &Value,
+    ) -> Result<Option<Renewed>, ConnectorError> {
+        Ok(None)
+    }
+
+    /// Call the platform to confirm the credentials still work.
+    async fn check(
+        &self,
+        http: &reqwest::Client,
+        account: &AccountView,
+        secret: &Value,
+    ) -> Result<(), ConnectorError>;
+
+    /// Check and normalise an account's settings when they are saved (a site's layout).
+    fn validate_settings(&self, _settings: &Value) -> Vec<Problem> {
+        vec![]
+    }
+
+    /// Lines describing where a sample post would go with the account's settings (shown by
+    /// "Test connection"). Empty for connectors without settings.
+    fn settings_sample(&self, _account: &AccountView, _now: i64) -> Vec<String> {
+        vec![]
+    }
+
+    /// Text the composer can insert for each attached file. Empty for most connectors.
+    fn insert_snippets(&self, _account: &AccountView, _content: &TargetContent) -> Vec<Snippet> {
+        vec![]
+    }
+
+    /// Count one part's text for an account. The default counts characters against `text.max`.
+    fn count(&self, text: &str, _account: &AccountView) -> Count {
+        Count { length: text.chars().count(), limit: self.descriptor().text.max }
+    }
+
+    /// Fill defaults into the options (a slug from the title) before validation and publishing.
+    fn normalise_options(&self, _options: &mut Value, _content: &TargetContent) {}
+
+    /// Checks beyond the declaration. Paths are relative to the target (`options.slug`, `parts[1]`).
+    async fn validate(&self, _cx: &ValidateCx<'_>, _content: &TargetContent) -> Vec<Problem> {
+        vec![]
+    }
+
+    /// Run the publishing steps, saving progress after each one that changes the platform.
+    async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError>;
+
+    /// Ask the platform about media it is processing, finishing the post when it is ready.
+    async fn poll(&self, _cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {
+        Err(ConnectorError::unknown("this connector does not process media after upload"))
+    }
+
+    /// After a restart: whether `progress` proves nothing reached the platform.
+    fn nothing_sent(&self, progress: &Value) -> bool {
+        progress.as_object().is_none_or(|o| o.is_empty())
+    }
+
+    /// Whether part of the content is already public (a thread stopped midway).
+    fn published_partly(&self, _progress: &Value) -> bool {
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Registry
+
+/// Constructors of every built-in connector, in the order they are listed.
+pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
+    || Arc::new(linkedin::LinkedIn::default()),
+    || Arc::new(x::X::default()),
+    || Arc::new(git_site::GitSite::default()),
+];
+
+#[derive(Clone)]
+pub struct Registry {
+    connectors: Vec<Arc<dyn Connector>>,
+}
+
+impl Registry {
+    /// Every built-in connector, plus the fake connector when `SENDCAST_FAKE_CONNECTOR` names a
+    /// stand-in address (for demos and browser tests).
+    pub fn builtin() -> Registry {
+        let mut connectors: Vec<Arc<dyn Connector>> = BUILTIN.iter().map(|f| f()).collect();
+        if let Ok(base) = std::env::var("SENDCAST_FAKE_CONNECTOR") {
+            if !base.is_empty() {
+                connectors.push(Arc::new(fake::Fake::new(&base)));
+            }
+        }
+        Registry { connectors }
+    }
+
+    pub fn with(connectors: Vec<Arc<dyn Connector>>) -> Registry {
+        Registry { connectors }
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<dyn Connector>> {
+        self.connectors.iter().find(|c| c.descriptor().id == id).cloned()
+    }
+
+    pub fn all(&self) -> &[Arc<dyn Connector>] {
+        &self.connectors
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.connectors.iter().map(|c| c.descriptor().id).collect()
+    }
+}
+
+/// The shared HTTP client: rustls, bounded timeouts, a plain user agent.
+pub fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(concat!("sendcast/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(300))
+        .pool_max_idle_per_host(1)
+        .build()
+        .expect("http client")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_declaration_is_complete() {
+        let mut all: Vec<Arc<dyn Connector>> = BUILTIN.iter().map(|f| f()).collect();
+        all.push(Arc::new(fake::Fake::new("http://127.0.0.1:1")));
+        let mut ids = std::collections::HashSet::new();
+        for c in all {
+            let d = c.descriptor();
+            assert!(d.missing_parts().is_empty(), "connector {} lacks: {:?}", d.id, d.missing_parts());
+            assert!(ids.insert(d.id.clone()), "duplicate connector id {}", d.id);
+        }
+    }
+
+    #[test]
+    fn incomplete_declaration_is_caught() {
+        let mut d = fake::Fake::new("http://x").descriptor();
+        d.setup_steps.clear();
+        d.oauth = None;
+        d.options_schema = json!({});
+        let m = d.missing_parts();
+        assert!(m.iter().any(|p| p.starts_with("setup_steps")));
+        assert!(m.iter().any(|p| p.starts_with("oauth")));
+        assert!(m.iter().any(|p| p.starts_with("options_schema")));
+    }
+}

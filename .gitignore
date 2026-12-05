@@ -1,0 +1,11 @@
+/target
+/sendcast-data
+*.db
+*.db-wal
+*.db-shm
+secret.key
+.env
+.DS_Store
+/tests/browser/node_modules/
+/tests/browser/test-results/
+/tests/browser/playwright-report/

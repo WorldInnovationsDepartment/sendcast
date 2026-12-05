@@ -1,0 +1,254 @@
+# Adding a connector
+
+A connector teaches Sendcast to publish to one platform. It is one Rust type that implements the `Connector` trait, listed once in `BUILTIN` in `src/connectors/mod.rs`. Nothing else changes when you add one: validation, the composer's fields, the API description and the CLI help are all read from the connector's declaration.
+
+Every code sample on this page is compiled and run as a test (`cargo test --doc`), so it matches the code.
+
+## The parts of a connector
+
+| Part | What it is | Who uses it |
+|---|---|---|
+| `descriptor()` | The declaration: name, login kind, text and media limits, thread support, an options schema, setup steps | Validation, composer, `list-connectors`, CLI help |
+| Login | `authorize_url` and `complete_login` for a browser login, or `connect_credentials` for entered credentials | The connect screen and `connect-account` |
+| `refresh` and `check` | Renew access, and confirm it still works | The scheduler before expiry, `check-account` |
+| `count`, `normalise_options`, `validate` | Platform rules the declaration cannot express | `validate-post` and every save |
+| `publish` and `poll` | The publishing steps, saving progress after each one | The scheduler |
+| `nothing_sent`, `published_partly` | Reading saved progress after a restart | Start-up recovery |
+
+Two rules hold for every connector:
+
+1. **Never publish twice.** Save progress (`cx.save_progress`) right after each step that changes the platform: an upload, a post, a commit. When a retry or a restart calls `publish` again, skip every step the progress says is done.
+2. **Classify every error.** Return a `ConnectorError` with one of four classes. The scheduler decides what to do from the class alone.
+
+| Class | Meaning | What the scheduler does |
+|---|---|---|
+| `Temporary` | Rate limit, server error, timeout | Retries with growing waits (30 s, 1 min, 2 min…; 5 attempts) |
+| `Invalid` | The platform refused this content | Marks the target `failed` with the platform's reason |
+| `Credentials` | Access is refused or expired | Refreshes once and repeats; if that fails, the account needs reconnecting |
+| `Unknown` | The outcome cannot be known (the request may have arrived) | Marks the target `needs_attention`, never retries on its own |
+
+`ConnectorError::from_status` maps an HTTP status to a class (401 is `Credentials`, 408, 429 and 5xx are `Temporary`, other 4xx are `Invalid`), and `send_json` sends a request and does that mapping for you:
+
+```rust
+use sendcast::connectors::{ConnectorError, ErrorClass};
+
+let e = ConnectorError::from_status("Notes", 429, "slow down", Some(60));
+assert_eq!(e.class, ErrorClass::Temporary);
+let e = ConnectorError::from_status("Notes", 422, r#"{"error":"title is required"}"#, None);
+assert_eq!(e.class, ErrorClass::Invalid);
+let e = ConnectorError::from_status("Notes", 401, "", None);
+assert_eq!(e.class, ErrorClass::Credentials);
+```
+
+## The worked example: the fake connector
+
+`src/connectors/fake.rs` publishes to a made-up platform that the tests start on a local port (`testing::fake_platform`). It uses every part of the contract, so read it next to this page:
+
+1. **Declaration.** `FakeOptions` is an ordinary serde type; `options_schema::<FakeOptions>()` turns it into the JSON Schema that becomes the composer's option fields and the CLI's allowed values. Its doc comments become the field descriptions.
+2. **Browser login.** `authorize_url` builds the platform's authorize address with the state and PKCE challenge Sendcast gives it; `complete_login` exchanges the code and looks up the account. Sendcast stores the state, checks it on return and seals the tokens; the connector never sees a database.
+3. **Refresh.** `refresh` returns `Ok(None)` when no refresh token was issued, which makes the account show "reconnect soon" before it expires. A refused refresh is reported as `Credentials`.
+4. **Publish.** Uploads every file not uploaded yet, saving the remote id after each one; when the platform says a file is processing it returns `Outcome::Processing` and Sendcast calls `poll` later. Then it publishes each thread part not published yet, as a reply to the previous one, saving after each part.
+5. **Recovery.** `nothing_sent` is true while progress holds no upload and no part, so a target interrupted before its first request is safely scheduled again. `published_partly` is true once a part is public, so an interrupted thread becomes `partial` and a retry continues from the next part.
+
+The declaration can be read like any other value:
+
+```rust
+use sendcast::connectors::{Connector, LoginKind};
+use sendcast::connectors::fake::Fake;
+
+let d = Fake::new("http://127.0.0.1:9").descriptor();
+assert_eq!(d.login, LoginKind::Oauth);
+assert_eq!(d.text.max, 200);
+assert_eq!(d.thread.as_ref().map(|t| t.max_parts), Some(3));
+// The options type became a schema with one field and its allowed values.
+assert_eq!(d.option_names(), vec!["visibility".to_string()]);
+// Every required part of the declaration is present.
+assert!(d.missing_parts().is_empty(), "{:?}", d.missing_parts());
+```
+
+## Writing a new connector, step by step
+
+The example below is a complete connector for a small notes service: a person enters the address of their service and a token, and each post becomes a note. It has a credentials login, a connection check, a `title` option, and a publish step that saves its progress. The last part runs it against a stand-in server, the same way the built-in connectors are tested.
+
+```rust
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sendcast::connectors::errors::send_json;
+use sendcast::connectors::*;
+use sendcast::media::MediaKind;
+
+// 1. The options a target accepts. Doc comments become field descriptions.
+#[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotesOptions {
+    /// The note's title; the first line of the text when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+pub struct Notes;
+
+const NAME: &str = "Notes";
+
+#[async_trait]
+impl Connector for Notes {
+    // 2. The declaration.
+    fn descriptor(&self) -> Descriptor {
+        Descriptor {
+            id: "notes".into(),
+            name: NAME.into(),
+            summary: "Publish posts as notes on your own notes service".into(),
+            login: LoginKind::Credentials,
+            login_fields: vec![
+                Field::new("base_url", "Service address", FieldKind::Url, true, "For example https://notes.example.com"),
+                Field::new("token", "Access token", FieldKind::Secret, true, "Create one under Settings → Tokens"),
+            ],
+            oauth: None,
+            text: TextRules { max: 10_000, counting: Counting::Chars, required: true },
+            media: MediaRules {
+                kinds: vec![],
+                max_images: 0,
+                max_videos: 0,
+                mix: false,
+                max_image_bytes: 0,
+                max_video_bytes: 0,
+                max_video_secs: None,
+                image_types: vec![],
+                video_types: vec![],
+            },
+            thread: None,
+            processing_timeout_secs: 60,
+            options_schema: options_schema::<NotesOptions>(),
+            account_settings: vec![],
+            setup_steps: vec!["Create an access token with permission to write notes.".into()],
+            guide: "docs/connectors/notes.md".into(),
+        }
+    }
+
+    // 3. Login: check what was entered against the service before anything is saved.
+    async fn connect_credentials(&self, http: &reqwest::Client, fields: &Value) -> Result<Vec<NewAccount>, ConnectorError> {
+        let base = fields["base_url"].as_str().unwrap_or_default().trim_end_matches('/').to_string();
+        let token = fields["token"].as_str().unwrap_or_default();
+        let me = send_json(NAME, http.get(format!("{base}/api/me")).bearer_auth(token)).await?;
+        Ok(vec![NewAccount {
+            external_id: me["id"].as_str().unwrap_or_default().into(),
+            name: me["name"].as_str().unwrap_or("Notes").into(),
+            handle: None,
+            picture: None,
+            // Sealed by Sendcast; returned to `check` and `publish` only.
+            secret: json!({"base_url": base, "access_token": token}),
+            expires_in: None,
+            has_refresh: false,
+            settings: json!({}),
+        }])
+    }
+
+    // 4. Confirm access still works.
+    async fn check(&self, http: &reqwest::Client, _account: &AccountView, secret: &Value) -> Result<(), ConnectorError> {
+        let base = secret["base_url"].as_str().unwrap_or_default();
+        let token = secret["access_token"].as_str().unwrap_or_default();
+        send_json(NAME, http.get(format!("{base}/api/me")).bearer_auth(token)).await.map(|_| ())
+    }
+
+    // 5. Publish: skip what progress says is done, save right after each step.
+    async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {
+        if let (Some(id), Some(url)) = (cx.progress["note_id"].as_str(), cx.progress["url"].as_str()) {
+            return Ok(Outcome::Published { id: id.into(), url: Some(url.into()) });
+        }
+        let base = cx.secret["base_url"].as_str().unwrap_or_default().to_string();
+        let text = &cx.content.parts[0].text;
+        let title = cx.content.options["title"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| text.lines().next().unwrap_or_default().to_string());
+        let note = send_json(
+            NAME,
+            cx.http.post(format!("{base}/api/notes")).header("authorization", cx.bearer()?).json(&json!({"title": title, "body": text})),
+        )
+        .await?;
+        let id = note["id"].as_str().unwrap_or_default().to_string();
+        let url = note["url"].as_str().unwrap_or_default().to_string();
+        cx.save_progress(json!({"note_id": id, "url": url}))?;
+        Ok(Outcome::Published { id, url: Some(url) })
+    }
+}
+
+// 6. Test against a stand-in server: no network, no real account.
+# struct NoSink;
+# impl ProgressSink for NoSink {
+#     fn save(&self, _: &Value) -> Result<(), ConnectorError> { Ok(()) }
+# }
+fn main() {
+    use sendcast::testing::{Reply, Standin};
+    use std::sync::Arc;
+
+    let d = Notes.descriptor();
+    assert!(d.missing_parts().is_empty(), "{:?}", d.missing_parts());
+    assert!(MediaKind::Image != MediaKind::Video);
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let site = Standin::start().await;
+        site.on("GET", "/api/me", |r| {
+            if r.headers.get("authorization").map(String::as_str) == Some("Bearer t0k") {
+                Reply::ok(json!({"id": "u1", "name": "My notes"}))
+            } else {
+                Reply::json(401, json!({"error": "bad token"}))
+            }
+        });
+        site.on("POST", "/api/notes", |r| {
+            let title = r.json()["title"].as_str().unwrap_or_default().to_string();
+            Reply::ok(json!({"id": "n1", "url": format!("https://notes.example/{title}")}))
+        });
+        let http = reqwest::Client::new();
+
+        // A wrong token is a credentials error, before anything is saved.
+        let e = Notes.connect_credentials(&http, &json!({"base_url": site.base, "token": "nope"})).await.unwrap_err();
+        assert_eq!(e.class, ErrorClass::Credentials);
+
+        let accounts = Notes.connect_credentials(&http, &json!({"base_url": site.base, "token": "t0k"})).await.unwrap();
+        let acc = &accounts[0];
+        let mut cx = PublishCx {
+            http: http.clone(),
+            account: AccountView { id: "acc_1".into(), external_id: acc.external_id.clone(), name: acc.name.clone(), handle: None, settings: json!({}) },
+            secret: acc.secret.clone(),
+            app: None,
+            content: TargetContent {
+                target_id: "tgt_1".into(),
+                parts: vec![Part { text: "Hello\nworld".into(), media: vec![] }],
+                options: json!({}),
+                publish_at: None,
+                utc_offset_secs: 0,
+            },
+            progress: json!({}),
+            sink: Arc::new(NoSink),
+        };
+        assert!(Notes.nothing_sent(&cx.progress));
+        let out = Notes.publish(&mut cx).await.unwrap();
+        assert_eq!(out, Outcome::Published { id: "n1".into(), url: Some("https://notes.example/Hello".into()) });
+
+        // Called again (a retry after a crash), it publishes nothing new.
+        Notes.publish(&mut cx).await.unwrap();
+        assert_eq!(site.calls("POST", "/api/notes").len(), 1);
+        assert!(!Notes.nothing_sent(&cx.progress));
+    });
+}
+```
+
+## Registering it
+
+1. Put the type in `src/connectors/<id>.rs` and add `pub mod <id>;` to `src/connectors/mod.rs`.
+2. Add its constructor to `BUILTIN`: `|| Arc::new(notes::Notes)`.
+3. Write `docs/connectors/<id>.md`: the steps to prepare the platform (its developer app and the permissions it needs, or where a token is created), the limits you declared and the pages of the platform's documentation you checked them against, with the date.
+4. Add stand-in tests next to the connector for each scenario: connecting, a refused login, each kind of post, each limit, a rejected post, and a retry after a step that was already done.
+
+The registry test (`connectors::tests`) refuses a declaration with a missing part and names the part, so an incomplete connector never reaches the composer.
+
+## Checklist
+
+1. Every limit in the declaration comes from the platform's current documentation, cited in the connector's guide.
+2. Files are read with `MediaFile::reader`, which yields chunks; never read a whole video into memory.
+3. Progress is saved after every step that changes the platform, and `publish` skips finished steps.
+4. Every error has a class; a request whose outcome is unknown is `Unknown`, never `Temporary`.
+5. Secrets go into `NewAccount::secret` or `Renewed::secret` only; never into settings, progress or messages.
+6. `nothing_sent` is true only when progress proves nothing reached the platform.

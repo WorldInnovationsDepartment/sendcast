@@ -1,0 +1,23 @@
+# Configuration
+
+Sendcast reads its settings from environment variables when it starts. Every variable is optional.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SENDCAST_DATA_DIR` | `$XDG_DATA_HOME/sendcast`, else `~/.local/share/sendcast` | Folder for the database, the secret key and media |
+| `SENDCAST_LISTEN` | `127.0.0.1:8484` | Address and port to listen on. The default accepts connections from this machine only |
+| `SENDCAST_PUBLIC_URL` | `http://<listen address>` | The one address people use to reach the instance. Redirect addresses for platform logins and cookie settings come from it. Use an `https` address whenever the instance is reached from another device |
+| `SENDCAST_TIME_ZONE` | `UTC` | IANA time zone the composer shows times in until setup stores one, for example `Europe/Kyiv` |
+| `SENDCAST_GRACE_HOURS` | `12` | On start, scheduled posts missed by less than this are still published; older ones need attention |
+| `SENDCAST_STORAGE_LIMIT_MB` | `10240` | Upper bound for stored media. Uploads beyond it are refused |
+| `SENDCAST_MEDIA_RETENTION_DAYS` | `30` | Days after its last post is published or cancelled before a media file is deleted |
+| `SENDCAST_SECRET_KEY` | none | 32-byte key (64 hex characters or base64) used instead of the key file. Keeps database backups unreadable without it |
+| `SENDCAST_LOG` | `info` | Log level: `error`, `warn`, `info`, `debug` or `trace` |
+
+For the CLI talking to a running instance, see `docs/cli.md` (`SENDCAST_URL`, `SENDCAST_API_TOKEN`).
+
+A value that cannot be read stops the start with a message that names the variable, for example:
+
+```
+SENDCAST_TIME_ZONE: 'Mars/Olympus' is not an IANA time zone, for example Europe/Kyiv
+```

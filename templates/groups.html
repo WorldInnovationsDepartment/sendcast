@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Groups{% endblock %}
+{% block page %}groups{% endblock %}
+{% block content %}
+<h1>Groups</h1>
+<section class="card">
+  <form id="new-group" class="inline">
+    <input name="name" placeholder="New group, for example Music" required>
+    <button type="submit">Create</button>
+  </form>
+  <div class="errors" id="group-errors"></div>
+</section>
+{% for g in groups %}
+<section class="card group" data-group-id="{{ g.id }}">
+  <div class="row">
+    <input class="grow group-name" value="{{ g.name }}" aria-label="Group name">
+    <button class="secondary" data-action="rename">Rename</button>
+    <button class="danger" data-action="delete">Delete</button>
+  </div>
+  <ul class="checks">
+  {% for a in g.members %}
+    <li><label><input type="checkbox" data-account-id="{{ a.0 }}" {% if a.2 %}checked{% endif %}> {{ a.1 }}</label></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}

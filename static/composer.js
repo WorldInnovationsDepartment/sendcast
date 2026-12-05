@@ -1,0 +1,333 @@
+// The composer: shared content, per-account cards with their own content and options, live
+// validation through `validate-post`, and schedule / publish now / save draft.
+'use strict';
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (document.body.dataset.page !== 'compose') return;
+  const { api, upload, el, showErrors, flash, problems } = window.sendcast;
+  const boot = JSON.parse(document.getElementById('boot').textContent);
+  const connectors = Object.fromEntries(boot.connectors.map((c) => [c.id, c]));
+  const accounts = Object.fromEntries(boot.accounts.filter((a) => a.state !== 'disconnected').map((a) => [a.id, a]));
+  const media = Object.fromEntries((boot.media || []).map((m) => [m.id, m]));
+
+  // State. `own[acc]` is an array of parts when the account has its own content.
+  const state = { postId: null, selected: [], text: '', media: [], own: {}, options: {} };
+  const post = boot.post;
+  if (post) {
+    state.postId = post.id;
+    state.text = post.text;
+    state.media = post.media.map((m) => ({ id: m.id, alt: m.alt }));
+    for (const t of post.targets) {
+      if (t.state === 'cancelled') continue;
+      if (!accounts[t.account_id]) continue;
+      state.selected.push(t.account_id);
+      if (t.parts) state.own[t.account_id] = t.parts.map((p) => ({ text: p.text, media: p.media.map((m) => ({ id: m.id, alt: m.alt })) }));
+      if (t.options && Object.keys(t.options).length) state.options[t.account_id] = t.options;
+    }
+    document.getElementById('compose-title').textContent = 'Edit post';
+  }
+
+  const existing = Object.fromEntries((post ? post.targets : []).map((t) => [t.account_id, t]));
+  const editable = ['draft', 'scheduled', 'failed', 'needs_attention'];
+
+  // ---- time
+  const when = document.getElementById('when');
+  document.getElementById('tz').textContent = boot.time_zone;
+  if (boot.when) when.value = boot.when;
+
+  // Local datetime-local value in the instance's time zone -> RFC 3339 with that zone's offset.
+  function withOffset(local) {
+    if (!local) return null;
+    const [d, t] = local.split('T');
+    const [y, mo, da] = d.split('-').map(Number);
+    const [h, mi] = t.split(':').map(Number);
+    const guess = Date.UTC(y, mo - 1, da, h, mi);
+    const offsetAt = (ms) => {
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: boot.time_zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+        .formatToParts(new Date(ms)).reduce((o, p) => (o[p.type] = p.value, o), {});
+      const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute);
+      return Math.round((asUtc - ms) / 60000);
+    };
+    let off = offsetAt(guess);
+    off = offsetAt(guess - off * 60000);
+    const sign = off >= 0 ? '+' : '-';
+    const a = Math.abs(off);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d}T${pad(h)}:${pad(mi)}:00${sign}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+  }
+
+  // ---- account and group chips
+  const accBox = document.getElementById('accounts');
+  const groupBox = document.getElementById('groups');
+  function chips() {
+    accBox.replaceChildren(...Object.values(accounts).map((a) => el('button', {
+      type: 'button', class: 'chip', 'data-account-id': a.id, 'aria-pressed': String(state.selected.includes(a.id)),
+      title: a.state === 'reconnect_required' ? 'Needs reconnecting' : null,
+      onclick: () => { toggle(a.id); },
+    }, a.name + ' · ' + (connectors[a.connector] ? connectors[a.connector].name : a.connector), a.state === 'reconnect_required' ? ' ⚠' : '')));
+    groupBox.replaceChildren(...boot.groups.map((g) => el('button', {
+      type: 'button', class: 'chip group', 'data-group-id': g.id,
+      onclick: () => {
+        const ids = g.accounts.map((m) => m.id).filter((id) => accounts[id]);
+        const all = ids.every((id) => state.selected.includes(id));
+        for (const id of ids) {
+          const on = state.selected.includes(id);
+          if (all ? on : !on) toggle(id, true);
+        }
+        render();
+      },
+    }, g.name + ' (' + g.accounts.length + ')')));
+    if (!Object.keys(accounts).length) accBox.append(el('p', {}, 'No accounts yet. ', el('a', { href: '/accounts' }, 'Connect one')));
+  }
+  function toggle(id, quiet) {
+    const i = state.selected.indexOf(id);
+    if (i >= 0) state.selected.splice(i, 1); else state.selected.push(id);
+    if (!quiet) render();
+  }
+
+  // ---- media helpers
+  function mediaList(list, onChange) {
+    const box = el('div', { class: 'media' });
+    list.forEach((ref, i) => {
+      const m = media[ref.id] || { id: ref.id, kind: 'image', name: ref.id };
+      const src = '/media/' + encodeURIComponent(ref.id);
+      box.append(el('figure', { 'data-media-id': ref.id },
+        m.kind === 'video' ? el('video', { src, muted: true, preload: 'metadata' }) : el('img', { src, alt: ref.alt || m.alt || '' }),
+        el('figcaption', {}, m.name,
+          m.kind === 'image' ? el('input', { placeholder: 'Alt text', value: ref.alt || m.alt || '', 'aria-label': 'Alt text for ' + m.name,
+            oninput: (e) => { ref.alt = e.target.value; onChange(false); },
+            // Also store it with the media, so the next post that uses this image gets it too.
+            onchange: (e) => { api('set-media-alt', { media_id: ref.id, alt: e.target.value }).then((r) => { media[ref.id] = r; }).catch(() => {}); } }) : null,
+          el('button', { type: 'button', class: 'secondary small', onclick: () => { list.splice(i, 1); onChange(true); } }, 'Remove'))));
+    });
+    return box;
+  }
+  async function addFiles(files, list, onChange, bar) {
+    for (const f of files) {
+      const p = el('progress', { max: 1, value: 0 });
+      bar.append(p);
+      try {
+        const rec = await upload(f, (v) => { p.value = v; });
+        media[rec.id] = rec;
+        list.push({ id: rec.id });
+        onChange(true);
+      } catch (err) {
+        flash(problems(err).map((x) => x.message + (x.hint ? ' ' + x.hint : '')).join(' '), true);
+      } finally { p.remove(); }
+    }
+  }
+
+  // ---- shared content
+  const shared = document.getElementById('shared-text');
+  shared.value = state.text;
+  shared.addEventListener('input', () => { state.text = shared.value; validateSoon(); renderPreviews(); });
+  const sharedMedia = document.getElementById('shared-media');
+  function renderSharedMedia() { sharedMedia.replaceChildren(...mediaList(state.media, (re) => { if (re) renderSharedMedia(); validateSoon(); }).childNodes); }
+  document.getElementById('shared-upload').addEventListener('change', (e) => {
+    addFiles([...e.target.files], state.media, () => { renderSharedMedia(); validateSoon(); }, sharedMedia.parentElement);
+    e.target.value = '';
+  });
+
+  // ---- option fields from a JSON Schema
+  function optionFields(acc, schema) {
+    const props = (schema && schema.properties) || {};
+    const required = (schema && schema.required) || [];
+    const values = state.options[acc] || (state.options[acc] = {});
+    return Object.entries(props).map(([name, p]) => {
+      const label = (p.title || name.replace(/_/g, ' ')) + (required.includes(name) ? ' *' : '');
+      const id = 'opt-' + acc + '-' + name;
+      const set = (v) => { if (v === '' || v === undefined) delete values[name]; else values[name] = v; validateSoon(); };
+      const allowed = (p.enum || (p.anyOf || p.oneOf || []).flatMap((x) => x.enum || (x.const !== undefined ? [x.const] : []))).filter((x) => x !== null);
+      let input;
+      if (allowed.length) {
+        input = el('select', { id, 'data-option': name, onchange: (e) => set(e.target.value) },
+          el('option', { value: '' }, p.default !== undefined ? 'Default (' + p.default + ')' : '—'),
+          allowed.map((v) => el('option', { value: v, selected: values[name] === v }, v)));
+      } else if (p.type === 'boolean' || (Array.isArray(p.type) && p.type.includes('boolean'))) {
+        input = el('input', { id, type: 'checkbox', 'data-option': name, checked: !!values[name], onchange: (e) => set(e.target.checked) });
+      } else if (p.type === 'array' || (Array.isArray(p.type) && p.type.includes('array'))) {
+        input = el('input', { id, 'data-option': name, value: (values[name] || []).join(', '), placeholder: 'Comma separated',
+          oninput: (e) => set(e.target.value.split(',').map((s) => s.trim()).filter(Boolean)) });
+      } else if (p.type === 'integer' || p.type === 'number') {
+        input = el('input', { id, type: 'number', 'data-option': name, value: values[name] ?? '', oninput: (e) => set(e.target.value === '' ? '' : Number(e.target.value)) });
+      } else {
+        input = el('input', { id, 'data-option': name, value: values[name] ?? '', placeholder: p.default ?? '', oninput: (e) => set(e.target.value) });
+      }
+      return el('label', { for: id }, label, p.description ? el('span', { class: 'hint small' }, ' ' + p.description) : null, input);
+    });
+  }
+
+  // ---- per-target cards
+  const targetsBox = document.getElementById('targets');
+  let lastReport = { targets: [], problems: [] };
+  function card(acc) {
+    const a = accounts[acc];
+    const c = connectors[a.connector] || { text: { max: 0 }, media: {}, options_schema: {} };
+    const own = state.own[acc];
+    const box = el('section', { class: 'card target', 'data-account-id': acc });
+    const header = el('header', {}, el('strong', {}, a.name), el('span', { class: 'badge' }, c.name || a.connector),
+      a.state !== 'ok' ? el('span', { class: 'badge ' + a.state }, a.state.replace(/_/g, ' ')) : null,
+      el('span', { class: 'grow' }),
+      el('label', { class: 'small' }, el('input', { type: 'checkbox', checked: !!own, 'data-own': acc, onchange: (e) => {
+        if (e.target.checked) state.own[acc] = [{ text: state.text, media: state.media.map((m) => ({ ...m })) }];
+        else if (confirm(`Drop the own text of ${a.name} and use the shared text again?`)) delete state.own[acc];
+        else { e.target.checked = true; return; }
+        render();
+      } }), 'Own text'));
+    box.append(header);
+    if (own) {
+      own.forEach((part, i) => {
+        const pbox = el('div', { class: 'part' });
+        const ta = el('textarea', { rows: 4, 'data-part': i, 'aria-label': `Text of part ${i + 1} for ${a.name}`, oninput: (e) => { part.text = e.target.value; validateSoon(); renderPreviews(); } });
+        ta.value = part.text;
+        const mbox = el('div');
+        const redraw = () => { mbox.replaceChildren(mediaList(part.media, (re) => { if (re) redraw(); validateSoon(); })); };
+        redraw();
+        pbox.append(
+          own.length > 1 ? el('div', { class: 'row' }, el('strong', { class: 'grow small' }, `Part ${i + 1}`),
+            el('button', { type: 'button', class: 'secondary', onclick: () => { own.splice(i, 1); render(); } }, 'Remove part')) : null,
+          ta, el('div', { class: 'counter', 'data-counter': i }), mbox,
+          el('label', { class: 'upload small' }, 'Add image or video', el('input', { type: 'file', accept: 'image/*,video/*', multiple: true, onchange: (e) => {
+            addFiles([...e.target.files], part.media, () => { redraw(); validateSoon(); }, pbox); e.target.value = '';
+          } })));
+        box.append(pbox);
+      });
+      if (c.thread && own.length < c.thread.max_parts) {
+        box.append(el('button', { type: 'button', class: 'secondary', 'data-add-part': acc, onclick: () => { own.push({ text: '', media: [] }); render(); } }, 'Add thread part'));
+      }
+    } else {
+      box.append(el('div', { class: 'counter', 'data-counter': 0 }));
+    }
+    const opts = optionFields(acc, c.options_schema);
+    if (opts.length) box.append(el('details', { open: Object.keys(state.options[acc] || {}).length ? true : null }, el('summary', {}, 'Options'), ...opts));
+    const t = existing[acc];
+    if (t && t.state !== 'cancelled') {
+      box.append(el('p', { class: 'small muted' }, 'State: ', el('span', { class: 'badge ' + t.state }, t.state.replace(/_/g, ' ')),
+        t.url ? el('a', { href: t.url, rel: 'noopener', target: '_blank' }, ' published item') : null,
+        editable.includes(t.state) ? el('button', { type: 'button', class: 'danger', 'data-cancel-target': t.id, onclick: async () => {
+          if (!confirm('Cancel this post for ' + a.name + '?')) return;
+          try { await api('cancel-target', { target_id: t.id }); location.reload(); } catch (err) { flash(problems(err)[0].message, true); }
+        } }, 'Cancel for this account') : null));
+    }
+    box.append(el('div', { class: 'errors', 'data-errors': acc }), el('div', { class: 'preview', 'data-preview': acc }));
+    return box;
+  }
+
+  function renderPreviews() {
+    for (const acc of state.selected) {
+      const box = targetsBox.querySelector(`[data-preview="${CSS.escape(acc)}"]`);
+      if (!box) continue;
+      const parts = state.own[acc] || [{ text: state.text, media: state.media }];
+      box.replaceChildren(el('div', { class: 'muted small' }, 'Preview'), ...parts.map((p) => el('div', { class: 'post' },
+        p.text || el('span', { class: 'muted' }, '(no text)'),
+        p.media.length ? el('div', { class: 'muted small' }, p.media.length + ' attached') : null)));
+    }
+  }
+
+  function render() {
+    chips();
+    targetsBox.replaceChildren(...state.selected.map(card));
+    renderPreviews();
+    applyReport(lastReport);
+    validateSoon();
+  }
+
+  // ---- validation
+  function input() {
+    const body = { text: state.text, media: state.media.map(clean), accounts: [...state.selected], targets: [] };
+    for (const acc of state.selected) {
+      const t = { account: acc };
+      if (state.own[acc]) t.parts = state.own[acc].map((p) => ({ text: p.text, media: p.media.map(clean) }));
+      const o = state.options[acc];
+      if (o && Object.keys(o).length) t.options = o;
+      if (t.parts || t.options) body.targets.push(t);
+    }
+    if (state.postId) body.post_id = state.postId;
+    return body;
+  }
+  function clean(m) { return m.alt ? { id: m.id, alt: m.alt } : { id: m.id }; }
+
+  function applyReport(r) {
+    lastReport = r;
+    const byAcc = {};
+    for (const t of r.targets || []) byAcc[t.account_id] = t;
+    for (const box of targetsBox.querySelectorAll('.target')) {
+      const acc = box.dataset.accountId;
+      const t = byAcc[acc];
+      box.classList.toggle('invalid', !!(t && t.problems.length));
+      box.classList.toggle('valid', !!(t && !t.problems.length));
+      box.querySelectorAll('[data-counter]').forEach((c) => {
+        const n = Number(c.dataset.counter);
+        const count = t && t.counts[n];
+        c.textContent = count ? `${count.length} / ${count.limit}` : '';
+        c.classList.toggle('over', !!(count && count.length > count.limit));
+      });
+      showErrors(box.querySelector('[data-errors]'), { errors: t ? t.problems : [] });
+    }
+    // Problems not tied to one target (time, accounts) go above the buttons.
+    const general = (r.problems || []).filter((p) => !(p.path || '').startsWith('targets['));
+    showErrors('blocking', { errors: general });
+  }
+
+  let timer = null;
+  let seq = 0;
+  function validateSoon() {
+    renderPreviews();
+    clearTimeout(timer);
+    timer = setTimeout(validate, 300);
+  }
+  async function validate() {
+    const n = ++seq;
+    if (!state.selected.length) { applyReport({ targets: [], problems: [] }); return; }
+    const body = input();
+    delete body.post_id;
+    try {
+      const r = await api('validate-post', body);
+      if (n === seq) applyReport(r);
+    } catch (err) {
+      if (n === seq) applyReport({ targets: [], problems: problems(err) });
+    }
+  }
+
+  // ---- saving
+  async function save(op, needsTime) {
+    const body = input();
+    const at = withOffset(when.value);
+    if (at) body.at = at;
+    else if (needsTime) { showErrors('blocking', { errors: [{ code: 'missing_time', message: 'Pick a time to schedule' }] }); return; }
+    if (op === 'publish-now') delete body.at;
+    const buttons = document.querySelectorAll('.actions button');
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const r = await api(op, body);
+      state.postId = r.post.id;
+      flash(op === 'save-draft' ? 'Draft saved' : op === 'publish-now' ? 'Publishing now' : 'Scheduled');
+      history.replaceState(null, '', '/compose/' + r.post.id);
+      setTimeout(() => { location.href = '/calendar'; }, 900);
+    } catch (err) {
+      const list = problems(err);
+      const targets = {};
+      for (const p of list) {
+        const m = /^targets\[([^\]]+)\]/.exec(p.path || '');
+        if (m) (targets[m[1]] = targets[m[1]] || { account_id: m[1], counts: [], problems: [] }).problems.push(p);
+      }
+      applyReport({ targets: Object.values(targets), problems: list });
+      flash('Not saved: ' + list.length + ' problem' + (list.length === 1 ? '' : 's'), true);
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  }
+  document.getElementById('schedule').addEventListener('click', () => save('schedule-post', true));
+  document.getElementById('publish-now').addEventListener('click', () => save('publish-now', false));
+  document.getElementById('save-draft').addEventListener('click', () => save('save-draft', false));
+
+  if (state.postId) {
+    document.querySelector('.actions').append(el('button', { type: 'button', class: 'danger', id: 'cancel-post', onclick: async () => {
+      if (!confirm('Cancel every target of this post that has not started? Published items stay on the platforms.')) return;
+      try { await api('cancel-post', { post_id: state.postId }); location.href = '/calendar'; } catch (err) { flash(problems(err)[0].message, true); }
+    } }, 'Cancel post'));
+  }
+
+  renderSharedMedia();
+  render();
+});

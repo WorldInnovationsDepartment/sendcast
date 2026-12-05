@@ -1,0 +1,7 @@
+{
+  "name": "sendcast-browser-tests",
+  "private": true,
+  "description": "Browser tests of Sendcast's web screens against a test instance",
+  "scripts": { "test": "playwright test" },
+  "devDependencies": { "@playwright/test": "1.65.2" }
+}

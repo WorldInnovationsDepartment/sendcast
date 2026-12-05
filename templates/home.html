@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block page %}home{% endblock %}
+{% block content %}
+<h1>Home</h1>
+<section class="card" id="attention">
+  <h2>Needs attention</h2>
+  {% if targets.is_empty() && accounts.is_empty() %}<p class="muted">Nothing needs attention.</p>{% endif %}
+  <ul class="list">
+  {% for a in accounts %}
+    <li class="row" data-account="{{ a.id }}">
+      <span class="badge {{ a.state }}">{{ a.state_label }}</span>
+      <span class="grow"><strong>{{ a.name }}</strong> <span class="muted">{{ a.connector }}</span><br><span class="muted">{{ a.note }}</span></span>
+      <a class="button" href="/accounts/connect/{{ a.connector }}">Reconnect</a>
+    </li>
+  {% endfor %}
+  {% for t in targets %}
+    <li class="row" data-target="{{ t.target_id }}">
+      <span class="badge {{ t.state }}">{{ t.state_label }}</span>
+      <span class="grow"><strong>{{ t.account_name }}</strong> · {{ t.text }}<br><span class="muted reason">{{ t.reason }}</span></span>
+      <a class="button secondary" href="/compose/{{ t.post_id }}">Open</a>
+      <button data-op="retry-target" data-target-id="{{ t.target_id }}">Retry</button>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+<section class="card">
+  <h2>Coming up</h2>
+  {% if upcoming.is_empty() %}<p class="muted">Nothing scheduled. <a href="/compose">Write a post</a>.</p>{% endif %}
+  <ul class="list">
+  {% for p in upcoming %}
+    <li class="row"><span class="when">{{ p.when }}</span><a class="grow" href="/compose/{{ p.id }}">{{ p.text }}</a><span class="muted">{{ p.targets }}</span></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

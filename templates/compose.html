@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Write{% endblock %}
+{% block page %}compose{% endblock %}
+{% block head %}<script src="/static/composer.js" defer></script>{% endblock %}
+{% block content %}
+<script type="application/json" id="boot">{{ boot|safe }}</script>
+<h1 id="compose-title">Write a post</h1>
+<section class="card">
+  <h2>Accounts</h2>
+  <div class="chips" id="groups"></div>
+  <div class="chips" id="accounts"></div>
+</section>
+<section class="card">
+  <label for="shared-text">Text for every account</label>
+  <textarea id="shared-text" rows="6" placeholder="What do you want to say?"></textarea>
+  <div class="media" id="shared-media"></div>
+  <label class="upload">Add image or video <input type="file" id="shared-upload" accept="image/*,video/*" multiple></label>
+</section>
+<div id="targets"></div>
+<section class="card">
+  <label>When <input type="datetime-local" id="when"> <span class="muted small" id="tz"></span></label>
+  <div class="errors" id="blocking"></div>
+  <div class="actions">
+    <button id="schedule">Schedule</button>
+    <button id="publish-now" class="secondary">Publish now</button>
+    <button id="save-draft" class="secondary">Save draft</button>
+  </div>
+</section>
+{% endblock %}

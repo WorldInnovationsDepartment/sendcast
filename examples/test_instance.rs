@@ -1,0 +1,90 @@
+//! A throwaway instance for the browser tests (`tests/browser`): a temporary data directory, the
+//! fake connector pointed at a local stand-in platform, setup already finished, and optionally
+//! some connected accounts. Prints one JSON line with what the tests need, then serves until killed.
+//!
+//! `cargo run --example test_instance -- [--accounts a,b] [--group Music=a,b] [--failed a]
+//! [--reconnect b] [--fresh]`
+//! `--failed a` adds a post whose target for account `a` failed; `--reconnect b` marks account `b`
+//! as needing reconnection; `--fresh` leaves setup unfinished and prints the one-time setup link.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use sendcast::app::App;
+use sendcast::config::Config;
+use sendcast::connectors::Registry;
+use sendcast::connectors::fake::Fake;
+use sendcast::core::time::SystemClock;
+use sendcast::core::{auth, groups};
+use sendcast::scheduler::Scheduler;
+use serde_json::json;
+
+const PASSWORD: &str = "correct horse battery";
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let fresh = args.iter().any(|a| a == "--fresh");
+
+    let platform = sendcast::testing::fake_platform().await;
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = format!("http://{addr}");
+    let vars = HashMap::from([
+        ("SENDCAST_DATA_DIR".to_string(), dir.path().display().to_string()),
+        ("SENDCAST_LISTEN".to_string(), addr.to_string()),
+        ("SENDCAST_PUBLIC_URL".to_string(), url.clone()),
+        ("SENDCAST_TIME_ZONE".to_string(), "Europe/Kyiv".to_string()),
+    ]);
+    let config = Config::from_map(&vars).unwrap();
+    let registry = Registry::with(vec![Arc::new(Fake::new(&platform.base))]);
+    let app = App::open_with(config, registry, Arc::new(SystemClock)).unwrap();
+
+    let link = auth::setup_link(&app).unwrap().unwrap();
+    let mut out = json!({"url": url, "platform": platform.base, "password": PASSWORD});
+    if fresh {
+        out["setup_link"] = json!(link);
+    } else {
+        let token = link.split("token=").nth(1).unwrap();
+        auth::complete_setup(&app, token, PASSWORD, "Europe/Kyiv").unwrap();
+        let (_, api_token) = auth::create_token(&app, "browser-tests").unwrap();
+        out["token"] = json!(api_token);
+    }
+    let mut ids = HashMap::new();
+    for name in arg("--accounts").unwrap_or_default().split(',').filter(|s| !s.is_empty()) {
+        ids.insert(name.to_string(), sendcast::testing::connect_fake(&app, name).await);
+    }
+    if let Some(spec) = arg("--group") {
+        let (name, members) = spec.split_once('=').unwrap_or((spec.as_str(), ""));
+        let members: Vec<String> = members.split(',').filter_map(|m| ids.get(m).cloned()).collect();
+        groups::create(&app, name, &members).unwrap();
+    }
+    if let Some(name) = arg("--failed") {
+        let id = &ids[&name];
+        let post =
+            sendcast::testing::schedule_simple(&app, &[id], "A post the platform refused", app.now() + 7200)
+                .await;
+        app.store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE targets SET state = 'failed', reason = 'Fake refused the post: the text is not allowed', attempts = 1 WHERE post_id = ?1",
+                    [&post],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        out["failed_post"] = json!(post);
+    }
+    if let Some(name) = arg("--reconnect") {
+        sendcast::core::accounts::mark_reconnect_required(&app, &ids[&name], "Fake refused the saved access")
+            .unwrap();
+    }
+    out["accounts"] = json!(ids);
+    println!("{out}");
+
+    tokio::spawn(Scheduler::new(app.clone()).run());
+    axum::serve(listener, sendcast::server::router(app)).await.unwrap();
+    drop(dir);
+}

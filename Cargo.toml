@@ -1,0 +1,47 @@
+[package]
+name = "sendcast"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Self-hosted post scheduler in one small binary, for people and agents"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+tempfile = "3.27.0"
+anyhow = "1.0.105"
+argon2 = "0.5"
+askama = "0.12"
+async-trait = "0.1.92"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query", "form"] }
+base64 = "0.22"
+bytes = "1.12.2"
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+chrono-tz = "0.10.4"
+futures-util = "0.3.34"
+hex = "0.4.3"
+rand = "0.8"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream", "query", "form"] }
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+serde_yaml_ng = "0.10.0"
+sha2 = "0.10"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "macros", "time", "fs", "net", "signal", "sync", "io-util"] }
+tokio-util = "0.7.20"
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+serde_path_to_error = "0.1.20"
+
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["test-util"] }

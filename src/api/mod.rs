@@ -1,0 +1,346 @@
+//! The HTTP API, generated from the operation registry: `POST /api/v1/<operation>` with a JSON
+//! body, `GET /api/v1/openapi.json`, streamed uploads at `POST /api/v1/media/upload`, and stored
+//! media at `GET /media/<id>` for the signed-in owner.
+//!
+//! Every request needs an API token (`Authorization: Bearer`) or a signed-in session. Requests
+//! with a session that change anything must come from the instance's own pages (Origin check).
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use futures_util::TryStreamExt;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::app::App;
+use crate::core::auth;
+use crate::error::{Error, ErrorKind, Problem};
+
+pub const SESSION_COOKIE: &str = "sendcast_session";
+
+/// Who is calling.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Caller {
+    Token(String),
+    Session(String),
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/api/v1/openapi.json", get(|| async { axum::Json(crate::ops::openapi()) }))
+        .route("/api/v1/media/upload", post(upload))
+        .route("/api/v1/{op}", post(call_op))
+        .route("/media/{id}", get(serve_media))
+        .with_state(app)
+}
+
+/// An error as an HTTP response: the status from its kind, `{"errors": [...]}` as the body.
+pub struct ApiError(pub Error);
+
+impl From<Error> for ApiError {
+    fn from(e: Error) -> Self {
+        ApiError(e)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status =
+            StatusCode::from_u16(self.0.kind.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (status, axum::Json(json!({ "errors": self.0.errors }))).into_response()
+    }
+}
+
+pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| {
+            let (k, v) = kv.trim().split_once('=')?;
+            (k == name).then(|| v.to_string())
+        })
+}
+
+/// Whether a browser request comes from this instance's own pages.
+pub fn same_origin(app: &App, headers: &HeaderMap) -> bool {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(String::from).or_else(|| {
+        // Fall back to the Referer's origin.
+        let r = headers.get(header::REFERER)?.to_str().ok()?;
+        let (scheme, rest) = r.split_once("://")?;
+        Some(format!("{scheme}://{}", rest.split('/').next()?))
+    });
+    let Some(origin) = origin else { return false };
+    if origin == app.config.public_url {
+        return true;
+    }
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    !host.is_empty() && (origin == format!("http://{host}") || origin == format!("https://{host}"))
+}
+
+pub fn authenticate(app: &App, headers: &HeaderMap, method: &Method) -> Result<Caller, Error> {
+    if let Some(v) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        let token = v.strip_prefix("Bearer ").unwrap_or("").trim();
+        return match auth::check_token(app, token)? {
+            Some(id) => Ok(Caller::Token(id)),
+            None => Err(Error::new(
+                ErrorKind::Unauthorized,
+                Problem::new("token_invalid", "The API token is not valid or was revoked").hint(
+                    "Create a new token in Settings, or with `sendcast token create <name>` on the instance.",
+                ),
+            )),
+        };
+    }
+    if let Some(s) = cookie_value(headers, SESSION_COOKIE) {
+        if auth::session_valid(app, &s)? {
+            if method != Method::GET && method != Method::HEAD && !same_origin(app, headers) {
+                return Err(Error::new(
+                    ErrorKind::Unauthorized,
+                    Problem::new(
+                        "cross_site_request",
+                        "This request did not come from Sendcast's own pages and was refused",
+                    ),
+                ));
+            }
+            return Ok(Caller::Session(s));
+        }
+    }
+    Err(Error::new(
+        ErrorKind::Unauthorized,
+        Problem::new("not_authenticated", "Sign in, or send an API token")
+            .hint("Send `Authorization: Bearer <token>`; create a token in Settings or with `sendcast token create <name>`."),
+    ))
+}
+
+async fn call_op(State(app): State<Arc<App>>, Path(name): Path<String>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    if let Err(e) = authenticate(&app, &parts.headers, &parts.method) {
+        return ApiError(e).into_response();
+    }
+    let bytes = match axum::body::to_bytes(body, 4 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(_) => {
+            return ApiError(Error::invalid(vec![
+                Problem::new("body_too_large", "The request body is over 4 MB")
+                    .hint("Upload media with POST /api/v1/media/upload and use its id."),
+            ]))
+            .into_response();
+        }
+    };
+    let input: Value = if bytes.is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_slice(&bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                return ApiError(Error::invalid(vec![Problem::new(
+                    "bad_json",
+                    format!("The body is not JSON: {e}"),
+                )]))
+                .into_response();
+            }
+        }
+    };
+    match crate::ops::call(app, &name, input).await {
+        Ok(v) => axum::Json(v).into_response(),
+        Err(e) => ApiError(e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    name: Option<String>,
+    alt: Option<String>,
+}
+
+async fn upload(State(app): State<Arc<App>>, Query(q): Query<UploadQuery>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    if let Err(e) = authenticate(&app, &parts.headers, &parts.method) {
+        return ApiError(e).into_response();
+    }
+    let len =
+        parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+    let name = q.name.unwrap_or_else(|| "upload".into());
+    let stream = body.into_data_stream().map_err(|e| e.to_string());
+    let result = app.media.ingest(&app.store, &name, len, Box::pin(stream)).await;
+    let result = match (result, q.alt) {
+        (Ok(rec), Some(alt)) if !alt.trim().is_empty() => {
+            app.media.set_alt(&app.store, &rec.id, Some(alt.trim()))
+        }
+        (r, _) => r,
+    };
+    match result {
+        Ok(rec) => axum::Json(rec).into_response(),
+        Err(e) => ApiError(e).into_response(),
+    }
+}
+
+async fn serve_media(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if authenticate(&app, &headers, &Method::GET).is_err() {
+        return (StatusCode::UNAUTHORIZED, "Sign in to see media").into_response();
+    }
+    let Ok(Some((path, mime))) = app.media.file_of(&app.store, &id) else {
+        return (StatusCode::NOT_FOUND, "No such file").into_response();
+    };
+    match crate::media::ChunkReader::open(&path, 256 * 1024).await {
+        Ok(r) => {
+            let len = r.size;
+            Response::builder()
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CONTENT_LENGTH, len)
+                .header(header::CACHE_CONTROL, "private, max-age=86400")
+                .body(Body::from_stream(r.into_stream()))
+                .unwrap()
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "No such file").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{connect_fake, test_app};
+
+    pub async fn serve(app: Arc<App>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let router = router(app);
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        base
+    }
+
+    #[tokio::test]
+    async fn every_operation_has_a_route_and_appears_in_the_document() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let (_, token) = auth::create_token(&app, "t").unwrap();
+        let doc: Value =
+            reqwest::get(format!("{base}/api/v1/openapi.json")).await.unwrap().json().await.unwrap();
+        let http = reqwest::Client::new();
+        for op in crate::ops::registry() {
+            let path = format!("/api/v1/{}", op.name);
+            assert!(doc["paths"][&path]["post"].is_object(), "{} missing from the OpenAPI document", op.name);
+            // The route exists: a wrong body gives a structured error, never 404 or 405.
+            let r = http
+                .post(format!("{base}{path}"))
+                .bearer_auth(&token)
+                .json(&json!({"__nope": 1}))
+                .send()
+                .await
+                .unwrap();
+            assert!(r.status() != 404 && r.status() != 405, "{} has no route ({})", op.name, r.status());
+            let body: Value = r.json().await.unwrap();
+            assert!(body.get("errors").is_some() || body.is_array() || body.is_object(), "{}", op.name);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_token_revoked_token_and_forged_request() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let http = reqwest::Client::new();
+        let r = http.post(format!("{base}/api/v1/list-accounts")).json(&json!({})).send().await.unwrap();
+        assert_eq!(r.status(), 401);
+        let body: Value = r.json().await.unwrap();
+        assert!(body["errors"][0]["hint"].as_str().unwrap().contains("Bearer"));
+
+        let (t, token) = auth::create_token(&app, "agent").unwrap();
+        let ok = http.post(format!("{base}/api/v1/list-accounts")).bearer_auth(&token).send().await.unwrap();
+        assert_eq!(ok.status(), 200);
+        auth::revoke_token(&app, &t.id).unwrap();
+        let r = http.post(format!("{base}/api/v1/list-accounts")).bearer_auth(&token).send().await.unwrap();
+        assert_eq!(r.status(), 401);
+
+        // A signed-in browser tricked by another site.
+        let session = auth::new_session(&app).unwrap();
+        let cookie = format!("{SESSION_COOKIE}={session}");
+        let forged = http
+            .post(format!("{base}/api/v1/create-group"))
+            .header("cookie", &cookie)
+            .header("origin", "https://evil.example")
+            .json(&json!({"name": "Pwned"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forged.status(), 401);
+        assert_eq!(crate::core::groups::list(&app).unwrap().len(), 0);
+        let own = http
+            .post(format!("{base}/api/v1/create-group"))
+            .header("cookie", &cookie)
+            .header("origin", &base)
+            .json(&json!({"name": "Mine"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(own.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn media_needs_sign_in_and_upload_streams() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let (_, token) = auth::create_token(&app, "t").unwrap();
+        let http = reqwest::Client::new();
+        let png = crate::media::tests::sample_png(4, 3);
+        let rec: Value = http
+            .post(format!("{base}/api/v1/media/upload?name=x.jpg&alt=Tiny"))
+            .bearer_auth(&token)
+            .body(png.clone())
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(rec["mime"], "image/png");
+        assert_eq!(rec["alt"], "Tiny");
+        let id = rec["id"].as_str().unwrap();
+        let anon = http.get(format!("{base}/media/{id}")).send().await.unwrap();
+        assert_eq!(anon.status(), 401);
+        let session = auth::new_session(&app).unwrap();
+        let got = http
+            .get(format!("{base}/media/{id}"))
+            .header("cookie", format!("{SESSION_COOKIE}={session}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(got.status(), 200);
+        assert_eq!(got.bytes().await.unwrap().to_vec(), png);
+        auth::sign_out(&app, &session).unwrap();
+        let after = http
+            .get(format!("{base}/media/{id}"))
+            .header("cookie", format!("{SESSION_COOKIE}={session}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(after.status(), 401, "signed out: media is closed");
+    }
+
+    #[tokio::test]
+    async fn same_result_through_api_and_direct_call() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let (_, token) = auth::create_token(&app, "t").unwrap();
+        let acc = connect_fake(&app, "a").await;
+        let input = json!({"text": "x".repeat(210), "accounts": [acc]});
+        let direct = crate::ops::call(app.clone(), "validate-post", input.clone()).await.unwrap();
+        let via_api: Value = reqwest::Client::new()
+            .post(format!("{base}/api/v1/validate-post"))
+            .bearer_auth(&token)
+            .json(&input)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(direct["problems"], via_api["problems"]);
+        assert_eq!(via_api["ok"], false);
+    }
+}

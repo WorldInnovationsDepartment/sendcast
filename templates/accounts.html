@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Accounts{% endblock %}
+{% block page %}accounts{% endblock %}
+{% block content %}
+<h1>Accounts</h1>
+<section class="card">
+  <h2>Connected</h2>
+  {% if accounts.is_empty() %}<p class="muted">No account is connected yet.</p>{% endif %}
+  <ul class="list">
+  {% for a in accounts %}
+    <li class="row wrap" data-account="{{ a.id }}">
+      <span class="badge {{ a.state }}">{{ a.state_label }}</span>
+      <span class="grow"><strong>{{ a.name }}</strong> <span class="muted">{{ a.connector_name }}{% if !a.groups.is_empty() %} · {{ a.groups }}{% endif %}</span>
+        {% if !a.note.is_empty() %}<br><span class="muted">{{ a.note }}</span>{% endif %}</span>
+      <button class="secondary" data-op="check-account" data-account-id="{{ a.id }}">Check</button>
+      {% if a.has_settings %}<a class="button secondary" href="/accounts/{{ a.id }}/settings">Settings</a>{% endif %}
+      <button class="danger" data-op="disconnect-account" data-account-id="{{ a.id }}">Disconnect</button>
+      <span class="result muted"></span>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+<section class="card">
+  <h2>Connect an account</h2>
+  <ul class="list">
+  {% for c in connectors %}
+    <li class="row"><span class="grow"><strong>{{ c.name }}</strong><br><span class="muted">{{ c.summary }}</span></span>
+      <a class="button" href="/accounts/connect/{{ c.id }}" data-connect="{{ c.id }}">Connect</a></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

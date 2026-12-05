@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Sendcast{% endblock %} · Sendcast</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+{% block head %}{% endblock %}
+</head>
+<body data-page="{% block page %}{% endblock %}">
+{% if signed_in %}
+<header class="top">
+  <a class="brand" href="/">Sendcast</a>
+  <nav>
+    <a href="/compose">Write</a>
+    <a href="/calendar">Calendar</a>
+    <a href="/accounts">Accounts</a>
+    <a href="/groups">Groups</a>
+    <a href="/settings">Settings</a>
+  </nav>
+  <form method="post" action="/signout" class="signout"><button type="submit" class="secondary">Sign out</button></form>
+</header>
+{% endif %}
+<main>
+<div id="flash" class="flash" hidden></div>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

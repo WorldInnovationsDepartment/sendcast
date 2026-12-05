@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Connect {{ name }}{% endblock %}
+{% block page %}connect{% endblock %}
+{% block content %}
+<h1>Connect {{ name }}</h1>
+<section class="card" data-connector="{{ id }}">
+  <h2>1. Prepare {{ name }}</h2>
+  <ol class="steps">{% for s in steps %}<li>{{ s }}</li>{% endfor %}</ol>
+  {% if oauth %}
+  <label>Redirect address to register
+    <span class="copy"><input id="redirect-uri" readonly value="{{ redirect_uri }}"><button type="button" data-copy="redirect-uri">Copy</button></span>
+  </label>
+  {% if !scopes.is_empty() %}<p class="muted">Permissions requested: {{ scopes }}</p>{% endif %}
+  {% endif %}
+</section>
+{% if oauth %}
+<section class="card">
+  <h2>2. App keys</h2>
+  {% if has_keys %}<p class="ok">Keys are saved (client ID {{ client_id }}). Enter them again to replace them.</p>{% endif %}
+  <form id="app-keys" data-connector="{{ id }}">
+    <label>{{ client_id_label }} <input name="client_id" required autocomplete="off"></label>
+    <label>{{ client_secret_label }} <input name="client_secret" type="password" required autocomplete="off"></label>
+    <button type="submit">Save keys</button>
+  </form>
+</section>
+<section class="card">
+  <h2>3. Log in to {{ name }}</h2>
+  <p>You will approve Sendcast on {{ name }} and come back here.</p>
+  <button id="start-login" data-connector="{{ id }}" {% if !has_keys %}disabled{% endif %}>Log in with {{ name }}</button>
+  <div class="errors" id="connect-errors"></div>
+</section>
+{% else %}
+<section class="card">
+  <h2>2. Enter the details</h2>
+  <form id="credentials" data-connector="{{ id }}">
+    {% for f in fields %}
+    <label>{{ f.label }}{% if f.required %} *{% endif %}
+      <input name="{{ f.name }}" type="{{ f.input_type }}" {% if f.required %}required{% endif %} autocomplete="off" value="{{ f.default }}">
+      {% if !f.help.is_empty() %}<span class="muted small">{{ f.help }}</span>{% endif %}
+    </label>
+    {% endfor %}
+    <button type="submit">Check and connect</button>
+  </form>
+  <div class="errors" id="connect-errors"></div>
+</section>
+{% endif %}
+{% endblock %}
