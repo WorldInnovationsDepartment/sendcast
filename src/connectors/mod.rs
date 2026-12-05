@@ -40,6 +40,7 @@ pub mod medium;
 pub mod meta;
 pub mod mewe;
 pub mod moltbook;
+pub mod nostr;
 pub mod pinterest;
 pub mod reddit;
 pub mod skool;
@@ -766,6 +767,7 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(kick::Kick::default()),
     || Arc::new(youtube::YouTube::default()),
     || Arc::new(google_business::GoogleBusiness::default()),
+    || Arc::new(nostr::Nostr::default()),
 ];
 
 #[derive(Clone)]
