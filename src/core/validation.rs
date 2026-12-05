@@ -195,6 +195,9 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
     content.options = opts;
 
     let counts = declaration_checks(&connector, &d, &view, &content, &mut problems, &prefix);
+    if !d.media.public_links.is_empty() && !app.media_links().available() {
+        problems.extend(public_link_problems(&d, &content, &prefix));
+    }
     for p in check_options(&d, &content.options) {
         problems.push(p.under(&prefix));
     }
@@ -354,6 +357,27 @@ fn declaration_checks(
         media_checks(d, part, &at, problems);
     }
     counts
+}
+
+/// Problems for media the platform fetches from a public link when the instance has none.
+fn public_link_problems(d: &Descriptor, content: &TargetContent, prefix: &str) -> Vec<Problem> {
+    let mut out = vec![];
+    for (i, part) in content.parts.iter().enumerate() {
+        if part.media.iter().any(|m| d.media.public_links.contains(&m.kind)) {
+            out.push(
+                Problem::new(
+                    "public_address_needed",
+                    format!(
+                        "{} fetches this media from Sendcast's public address, which must be an https address it can reach",
+                        d.name
+                    ),
+                )
+                .at(format!("{prefix}.parts[{i}].media"))
+                .hint("Set SENDCAST_PUBLIC_URL to this instance's https address (docs/configuration.md)."),
+            );
+        }
+    }
+    out
 }
 
 /// The one document type.
@@ -705,6 +729,32 @@ mod tests {
                 .any(|p| p.code == "mixed_media"
                     && p.message.contains("either one document, images or one video")),
             "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn media_fetched_from_a_public_link_needs_an_https_address() {
+        let mut d = crate::connectors::fake::Fake::new("http://x").descriptor();
+        d.name = "Instagram".into();
+        d.media.public_links = vec![MediaKind::Image];
+        let mut image = pdf(1000);
+        image.kind = MediaKind::Image;
+        image.mime = "image/jpeg".into();
+        let content = |media: Vec<MediaFile>| TargetContent {
+            target_id: String::new(),
+            parts: vec![Part { text: "a".into(), media: vec![] }, Part { text: "b".into(), media }],
+            options: Value::Null,
+            publish_at: None,
+            utc_offset_secs: 0,
+        };
+        let p = public_link_problems(&d, &content(vec![image]), "targets[a]");
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(p[0].code, "public_address_needed");
+        assert_eq!(p[0].path.as_deref(), Some("targets[a].parts[1].media"));
+        assert!(p[0].message.starts_with("Instagram fetches"), "{p:?}");
+        assert!(
+            public_link_problems(&d, &content(vec![pdf(10)]), "targets[a]").is_empty(),
+            "documents are uploaded"
         );
     }
 

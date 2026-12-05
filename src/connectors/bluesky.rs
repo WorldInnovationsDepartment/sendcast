@@ -677,6 +677,7 @@ impl Connector for Bluesky {
                 max_documents: 0,
                 max_document_bytes: 0,
                 documents_mix: false,
+                public_links: vec![],
             },
             thread: Some(ThreadRules { max_parts: 25 }),
             processing_timeout_secs: 30 * 60,

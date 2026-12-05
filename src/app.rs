@@ -32,6 +32,11 @@ pub struct App {
 }
 
 impl App {
+    /// Signed public links to stored media under the public address (none unless it is https).
+    pub fn media_links(&self) -> crate::links::MediaLinks {
+        crate::links::MediaLinks::new(&self.config.public_url, self.vault.link_key())
+    }
+
     /// Open the data directory: create it, the database and the key on first start.
     pub fn open(config: Config) -> Result<Arc<App>> {
         Self::open_with(config, Registry::builtin(), Arc::new(SystemClock))

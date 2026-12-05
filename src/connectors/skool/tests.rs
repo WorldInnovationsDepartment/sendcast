@@ -79,6 +79,7 @@ impl ProgressSink for Sink {
 fn cx(part: Part, options: Value) -> (PublishCx, Arc<Mutex<Vec<Value>>>) {
     let saved = Arc::new(Mutex::new(vec![]));
     let cx = PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

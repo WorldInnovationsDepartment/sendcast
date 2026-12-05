@@ -79,6 +79,7 @@ fn image(dir: &std::path::Path, name: &str) -> MediaFile {
 
 fn cx(handle: Option<&str>, chat: i64, part: Part) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

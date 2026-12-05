@@ -187,6 +187,7 @@ impl Connector for Discord {
                 max_documents: FILES_MAX,
                 max_document_bytes: FILE_BYTES,
                 documents_mix: true,
+                public_links: vec![],
             },
             thread: None,
             processing_timeout_secs: 60,

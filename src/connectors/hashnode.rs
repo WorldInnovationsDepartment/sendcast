@@ -338,6 +338,7 @@ impl Connector for Hashnode {
                 max_documents: 0,
                 max_document_bytes: 0,
                 documents_mix: false,
+                public_links: vec![],
             },
             thread: None,
             processing_timeout_secs: 60,

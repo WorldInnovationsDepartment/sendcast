@@ -77,6 +77,7 @@ fn file(
 
 fn cx(text: &str, media: Vec<MediaFile>, options: Value, sink: Arc<Sink>) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

@@ -53,6 +53,7 @@ impl ProgressSink for Sink {
 
 fn cx(text: &str, options: Value) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

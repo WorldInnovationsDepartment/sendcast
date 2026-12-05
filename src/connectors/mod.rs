@@ -141,6 +141,11 @@ pub struct MediaRules {
     /// Whether a document may be combined with images or video in one post or part.
     #[serde(default)]
     pub documents_mix: bool,
+    /// Kinds of media the platform fetches from a public link instead of taking an upload. A
+    /// target with such media is refused unless the instance's public address is https
+    /// (`crate::links`); the connector gets the links from `PublishCx::links`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_links: Vec<MediaKind>,
 }
 
 impl MediaRules {
@@ -158,6 +163,7 @@ impl MediaRules {
             max_documents: 0,
             max_document_bytes: 0,
             documents_mix: false,
+            public_links: vec![],
         }
     }
 }
@@ -564,6 +570,8 @@ pub struct PublishCx {
     pub content: TargetContent,
     pub progress: Value,
     pub sink: Arc<dyn ProgressSink>,
+    /// Signed public links to the target's media, for platforms that fetch files themselves.
+    pub links: crate::links::MediaLinks,
 }
 
 impl PublishCx {

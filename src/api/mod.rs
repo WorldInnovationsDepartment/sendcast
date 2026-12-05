@@ -36,6 +36,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/v1/media/upload", post(upload))
         .route("/api/v1/{op}", post(call_op))
         .route("/media/{id}", get(serve_media))
+        .route(crate::links::ROUTE, get(serve_public_media))
         .with_state(app)
 }
 
@@ -185,7 +186,23 @@ async fn serve_media(State(app): State<Arc<App>>, Path(id): Path<String>, header
     if authenticate(&app, &headers, &Method::GET).is_err() {
         return (StatusCode::UNAUTHORIZED, "Sign in to see media").into_response();
     }
-    let Ok(Some((path, mime))) = app.media.file_of(&app.store, &id) else {
+    send_file(&app, &id, "private, max-age=86400").await
+}
+
+/// A stored file through a signed public link (`crate::links`), for platforms that fetch media.
+/// Anything wrong with the link answers 404, so a link says nothing about which files exist.
+async fn serve_public_media(
+    State(app): State<Arc<App>>,
+    Path((expires, signature, file)): Path<(String, String, String)>,
+) -> Response {
+    let Some(id) = app.media_links().check(&expires, &signature, &file, app.now()) else {
+        return (StatusCode::NOT_FOUND, "No such file").into_response();
+    };
+    send_file(&app, &id, "public, max-age=3600").await
+}
+
+async fn send_file(app: &App, id: &str, cache: &'static str) -> Response {
+    let Ok(Some((path, mime))) = app.media.file_of(&app.store, id) else {
         return (StatusCode::NOT_FOUND, "No such file").into_response();
     };
     match crate::media::ChunkReader::open(&path, 256 * 1024).await {
@@ -194,7 +211,7 @@ async fn serve_media(State(app): State<Arc<App>>, Path(id): Path<String>, header
             Response::builder()
                 .header(header::CONTENT_TYPE, mime)
                 .header(header::CONTENT_LENGTH, len)
-                .header(header::CACHE_CONTROL, "private, max-age=86400")
+                .header(header::CACHE_CONTROL, cache)
                 .body(Body::from_stream(r.into_stream()))
                 .unwrap()
         }
@@ -320,6 +337,46 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after.status(), 401, "signed out: media is closed");
+    }
+
+    #[tokio::test]
+    async fn a_signed_link_serves_one_file_without_sign_in_until_it_expires() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let png = crate::media::tests::sample_png(4, 3);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.png");
+        std::fs::write(&path, &png).unwrap();
+        let rec = app.media.ingest_path(&app.store, &path).await.unwrap();
+        let file = crate::connectors::MediaFile {
+            id: rec.id.clone(),
+            name: "x.png".into(),
+            kind: crate::media::MediaKind::Image,
+            mime: "image/png".into(),
+            size: png.len() as u64,
+            width: None,
+            height: None,
+            duration_ms: None,
+            alt: None,
+            path: None,
+        };
+        // The test instance's public address is http, so it makes no links of its own; sign one
+        // with its key under the test server's address.
+        assert!(!app.media_links().available());
+        let links = crate::links::MediaLinks::new("https://pi.example.net", app.vault.link_key());
+        let url = links.url_at(&file, app.now()).unwrap().replace("https://pi.example.net", &base);
+        assert!(url.ends_with(&format!("/{}.png", rec.id)), "{url}");
+        let http = reqwest::Client::new();
+        let got = http.get(&url).send().await.unwrap();
+        assert_eq!(got.status(), 200);
+        assert_eq!(got.headers()["content-type"], "image/png");
+        assert_eq!(got.bytes().await.unwrap().to_vec(), png);
+
+        let forged = url.replace(&format!("/{}.png", rec.id), "/other.png");
+        assert_eq!(http.get(&forged).send().await.unwrap().status(), 404);
+        let old = links.url_at(&file, app.now() - crate::links::LIFETIME_SECS - 10).unwrap();
+        let old = old.replace("https://pi.example.net", &base);
+        assert_eq!(http.get(&old).send().await.unwrap().status(), 404, "expired");
     }
 
     #[tokio::test]

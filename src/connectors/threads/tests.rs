@@ -88,6 +88,7 @@ fn file(dir: &std::path::Path, name: &str, kind: MediaKind) -> MediaFile {
 
 fn cx(parts: Vec<Part>, options: Value) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

@@ -90,6 +90,7 @@ fn video(dir: &std::path::Path, size: u64) -> MediaFile {
 
 fn cx(text: &str, media: Vec<MediaFile>, options: Value) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

@@ -157,6 +157,7 @@ fn cx(relays: &[&Relay], extra: &[&str], parts: &[&str], options: Value, sink: A
     let mut list: Vec<String> = relays.iter().map(|r| r.url.clone()).collect();
     list.extend(extra.iter().map(|s| s.to_string()));
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

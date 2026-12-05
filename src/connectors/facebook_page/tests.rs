@@ -97,6 +97,7 @@ pub(crate) fn file(dir: &std::path::Path, name: &str, kind: MediaKind, mime: &st
 
 fn cx(part: Part, options: Value) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

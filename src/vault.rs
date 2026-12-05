@@ -19,6 +19,8 @@ const NONCE_LEN: usize = 24;
 #[derive(Clone)]
 pub struct Vault {
     cipher: XChaCha20Poly1305,
+    /// The key public media links are signed with, derived from the secret key.
+    link_key: [u8; 32],
 }
 
 impl std::fmt::Debug for Vault {
@@ -29,7 +31,7 @@ impl std::fmt::Debug for Vault {
 
 impl Vault {
     pub fn from_key(key: &[u8; 32]) -> Vault {
-        Vault { cipher: XChaCha20Poly1305::new(key.into()) }
+        Vault { cipher: XChaCha20Poly1305::new(key.into()), link_key: crate::links::derive_key(key) }
     }
 
     /// The key from the environment value when given, otherwise from `key_path`
@@ -46,6 +48,11 @@ impl Vault {
         rand::thread_rng().fill_bytes(&mut key);
         write_owner_only(key_path, base64::engine::general_purpose::STANDARD.encode(key).as_bytes())?;
         Ok(Vault::from_key(&key))
+    }
+
+    /// The key for signing public media links (`crate::links`).
+    pub fn link_key(&self) -> [u8; 32] {
+        self.link_key
     }
 
     pub fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {

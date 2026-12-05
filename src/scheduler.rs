@@ -399,6 +399,7 @@ async fn attempt(app: &Arc<App>, id: &str, job: Job) -> crate::Result<()> {
             .and_then(|p| serde_json::from_str(&p).ok())
             .unwrap_or_else(|| loaded.progress.clone());
         let mut cx = PublishCx {
+            links: app.media_links(),
             http: app.http.clone(),
             account: accounts::view(app, &loaded.account_id)?,
             secret,

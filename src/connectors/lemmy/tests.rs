@@ -98,6 +98,7 @@ fn account() -> AccountView {
 
 fn cx(s: &Standin, part: Part, options: Value) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: account(),
         secret: json!({"server": s.base, "access_token": "jwt-1"}),

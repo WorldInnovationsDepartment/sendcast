@@ -98,6 +98,7 @@ async fn secret(s: &Standin) -> Value {
 
 async fn cx(s: &Standin, parts: Vec<Part>) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

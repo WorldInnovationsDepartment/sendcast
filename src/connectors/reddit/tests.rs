@@ -134,6 +134,7 @@ fn content(text: &str, media: Vec<MediaFile>, options: Value) -> TargetContent {
 
 fn cx(content: TargetContent, sink: Arc<Sink>) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: account(),
         secret: json!({"access_token": "rd-at", "refresh_token": "rd-rt"}),

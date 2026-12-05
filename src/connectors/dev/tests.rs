@@ -38,6 +38,7 @@ fn fields(s: &Standin) -> Value {
 async fn cx(s: &Standin, text: &str, options: Value) -> PublishCx {
     let acc = Dev.connect_credentials(&http_client(), &fields(s)).await.unwrap().remove(0);
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

@@ -76,6 +76,7 @@ fn file(dir: &std::path::Path, name: &str, kind: MediaKind, mime: &str, size: us
 
 fn cx(text: &str, media: Vec<MediaFile>) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

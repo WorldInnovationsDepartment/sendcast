@@ -439,6 +439,7 @@ impl Connector for LinkedIn {
                 max_documents: 1,
                 max_document_bytes: 100 * MB,
                 documents_mix: false,
+                public_links: vec![],
             },
             thread: None,
             processing_timeout_secs: 30 * 60,

@@ -131,6 +131,7 @@ fn png(dir: &std::path::Path, name: &str, alt: Option<&str>) -> MediaFile {
 async fn cx(s: &Standin, text: &str, media: Vec<MediaFile>, options: Value) -> PublishCx {
     let acc = WordPress.connect_credentials(&http_client(), &fields(s)).await.unwrap().remove(0);
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),
@@ -290,6 +291,7 @@ async fn a_site_without_pretty_permalinks_is_reached_through_rest_route() {
         .await
         .unwrap();
     let mut c = PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "a".into(),
