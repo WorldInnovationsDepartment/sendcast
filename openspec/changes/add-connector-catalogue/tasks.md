@@ -51,7 +51,7 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 - [x] 6.6 Add document carousels to the LinkedIn profile connector with the `document_title` option; verify stand-in tests for the document-post and document-with-video scenarios and update `docs/connectors/linkedin.md`
 - [x] 6.7 Switch the typed options of Lemmy, Hashnode, Listmonk, Skool and Moltbook to platform values, and add documents to Telegram, Discord and Slack; verify each connector's stand-in tests for listing values and for a document attachment
 - [x] 6.8 Show non-blocking connector warnings next to their target in the composer; verify a browser test with the fake connector's warning
-- [ ] 6.9 Document the new operations in `docs/cli.md`, `docs/connectors/authoring.md` and `skills/sendcast/SKILL.md`; verify the skill-file test runs the new commands against a test instance
+- [x] 6.9 Document the new operations in `docs/cli.md`, `docs/connectors/authoring.md` and `skills/sendcast/SKILL.md`; verify the skill-file test runs the new commands against a test instance
 
 ## 7. Meta connectors
 

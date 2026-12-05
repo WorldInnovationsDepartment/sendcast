@@ -12,6 +12,8 @@ Every code sample on this page is compiled and run as a test (`cargo test --doc`
 | Login | `authorize_url` and `complete_login` for a browser login, or `connect_credentials` for entered credentials | The connect screen and `connect-account` |
 | `refresh` and `check` | Renew access, and confirm it still works | The scheduler before expiry, `check-account` |
 | `count`, `normalise_options`, `validate` | Platform rules the declaration cannot express | `validate-post` and every save |
+| `warnings` | Notes that do not block saving (a platform that shows links as plain text) | The composer, next to the target |
+| `choices` | The values of an option that come from the platform for one account | The composer's lists, `list-option-values`, validation |
 | `publish` and `poll` | The publishing steps, saving progress after each one | The scheduler |
 | `nothing_sent`, `published_partly` | Reading saved progress after a restart | Start-up recovery |
 
@@ -245,6 +247,31 @@ fn main() {
     });
 }
 ```
+
+## Values from the platform, account choice and shared apps
+
+Three parts of the declaration cover what many platforms share.
+
+**Options whose values come from the platform.** Boards, subreddits, lists, playlists and communities differ for each account. Mark the option in its type with `#[schemars(extend("x-choices" = "<source>"))]` and implement `choices`, which receives the source, the account's credentials and the target's other options (a subreddit's flairs depend on the subreddit). The composer shows a list, `sendcast list-option-values --account-id … --option …` returns the same `value` and `label` pairs, and validation refuses a value not among them and names the valid ones. When the values cannot be fetched, the typed value is kept with a warning.
+
+When the platform's values are only suggestions, such as the communities an account follows while any community can be posted to, add `"x-choices-open" = true` beside the mark. The composer then offers the values but takes any typed value, validation does not refuse it, and the connector checks the value itself if it can. For an array option, put both marks on the items: `#[schemars(extend("items" = {"type": "string", "x-choices": "tags", "x-choices-open": true}))]`.
+
+```rust
+use sendcast::connectors::Connector;
+use sendcast::connectors::{lemmy::Lemmy, listmonk::Listmonk};
+
+// Lemmy's communities are suggestions; Listmonk's lists are the only values allowed.
+let lemmy = Lemmy.descriptor();
+assert_eq!(lemmy.choice_options(), vec![("community".to_string(), "communities".to_string())]);
+assert!(lemmy.choices_open("community"));
+let listmonk = Listmonk.descriptor();
+assert_eq!(listmonk.choice_options(), vec![("lists".to_string(), "lists".to_string())]);
+assert!(!listmonk.choices_open("lists"));
+```
+
+**Account choice.** When one login can find several accounts (a person's Facebook Pages, YouTube channels or Tumblr blogs), set `choose_accounts: true` and return every account `complete_login` finds. With more than one, Sendcast holds them for 15 minutes, sealed, and shows the choice screen; agents list them with `sendcast list-pending-logins` and save some with `sendcast pick-accounts --pending … --accounts …`. Only the chosen accounts are saved. `testing::Pages` is a stand-in connector that finds several pages.
+
+**Shared apps.** Connectors that use one developer app (Meta's, Google's) set the same `app_family`. The app keys are then saved once for the family, and the keys form names every connector that will use them before they change.
 
 ## What the declaration says about trust
 

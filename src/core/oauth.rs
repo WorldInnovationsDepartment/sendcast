@@ -195,8 +195,9 @@ pub fn purge_pending(app: &App, now: i64) -> Result<usize> {
     app.store.write(|tx| Ok(tx.execute("DELETE FROM pending_logins WHERE expires_at < ?1", [now])?))
 }
 
-/// Hold the found accounts, sealed, until the person chooses.
-fn hold(app: &App, connector_id: &str, found: Vec<NewAccount>) -> Result<PendingLogin> {
+/// Hold the found accounts, sealed, until the person chooses (`pick`) or 15 minutes pass. Called
+/// by `finish` for a connector with `choose_accounts`; public for tests of the choice.
+pub fn hold(app: &App, connector_id: &str, found: Vec<NewAccount>) -> Result<PendingLogin> {
     let now = app.now();
     purge_pending(app, now)?;
     let token = random_token(18);

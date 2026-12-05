@@ -1,6 +1,6 @@
 ---
 name: sendcast
-description: Schedule and publish posts to LinkedIn, X and a git-based website through a Sendcast instance with the `sendcast` command. Use when asked to post, schedule, draft, cross-post, reschedule or cancel social media posts or site articles, to attach images or video to them, or to check why a post did not go out.
+description: Schedule and publish posts to social networks, chat channels, blogs and websites (LinkedIn, X, Mastodon, Bluesky, Telegram, WordPress and more) through a Sendcast instance with the `sendcast` command. Use when asked to post, schedule, draft, cross-post, reschedule or cancel social media posts or site articles, to attach images or video to them, or to check why a post did not go out.
 ---
 
 # Posting with Sendcast
@@ -36,6 +36,23 @@ What each platform accepts (text limit, media, threads, options) is in:
 ```sh
 sendcast list-connectors
 ```
+
+Some options take their values from the platform for each account: a board, a list, a subreddit, a community. `list-connectors` marks them with `x-choices`. List an account's values before using one:
+
+```sh
+sendcast list-option-values --account-id $ACCOUNT --option board
+```
+
+Use a `value` from the answer. A value that is not listed is refused at validation, unless the option is also marked `x-choices-open`: then the list only suggests values. When an option's values depend on another option (a subreddit's flairs), pass it: `--options '{"subreddit": "rust"}'`.
+
+When the person connects an account on a platform where one login finds several accounts (Facebook Pages, YouTube channels, Tumblr blogs), the login waits up to 15 minutes for a choice. Ask the person which ones to keep, then:
+
+```sh
+sendcast list-pending-logins
+sendcast pick-accounts --pending $PENDING --accounts $FOUND
+```
+
+`list-pending-logins` names each found account by `external_id` and name, without credentials. Only the picked accounts are saved.
 
 ### 2. Stage media (optional)
 
