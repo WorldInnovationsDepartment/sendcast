@@ -5,7 +5,7 @@ The Threads connector publishes text posts, an image, a video or a carousel, and
 ## Before you start
 
 1. You need your own Meta app with the Threads use case. Until Meta grants advanced access to `threads_content_publish` through App Review, it can publish only for Threads accounts added as testers of the app.
-2. Meta fetches every image and video from a public `https` address: to post media you must serve Sendcast's media folder to the internet and enter that address in the account's settings ([how](meta.md#the-public-media-address)). Text posts need nothing more.
+2. Meta fetches every image and video from Sendcast's public address through signed links valid for 2 days, so to post media `SENDCAST_PUBLIC_URL` must be an `https` address Meta can reach ([how](meta.md#media-fetched-from-sendcasts-public-address)). Text posts need nothing more.
 3. Threads allows 250 API-published posts and 1,000 replies per account in 24 hours. Meta asks people with private profiles to log in again every 90 days, whatever Sendcast renews.
 
 ## Set up
@@ -14,7 +14,7 @@ The Threads connector publishes text posts, an image, a video or a carousel, and
 2. In the Threads use case settings, add `{redirect_uri}` (shown on Sendcast's connection screen, `<public address>/connect/threads/callback`) as the **Redirect Callback URL**, and as the uninstall and delete callback addresses if Meta asks for them.
 3. Add the permissions `threads_basic`, `threads_content_publish` and `threads_manage_replies`, invite your Threads account as a **Threads tester** (**App roles**), then accept the invitation in Threads (**Settings → Account → Website permissions**).
 4. Copy the **Threads App ID** and **Threads App Secret** from the Threads use case settings (not the Meta App ID) into Sendcast.
-5. Connect, then enter the account's **Public media address** in its settings if you will post images or video.
+5. If you will post images or video, check that `SENDCAST_PUBLIC_URL` is this instance's `https` address, reachable from the internet, then connect.
 
 ## What a post can carry
 
@@ -27,7 +27,7 @@ The Threads connector publishes text posts, an image, a video or a carousel, and
 | Alternative text | Sent as `alt_text` on images | Threads media reference |
 | Thread | Up to 20 parts, each a reply to the previous one | Sendcast's own cap |
 | Option `reply_control` | `everyone`, `accounts_you_follow`, `mentioned_only`, `parent_post_author_only` or `followers_only`; applied to every part | Threads reply management guide |
-| Account setting `media_address` | The public `https` address of Sendcast's media folder | [meta.md](meta.md#the-public-media-address) |
+| Public links | Images and video are fetched by Meta from signed links to Sendcast's public address, valid for 2 days. A part with media is refused with `public_address_needed` unless `SENDCAST_PUBLIC_URL` is `https` | [meta.md](meta.md#media-fetched-from-sendcasts-public-address) |
 
 A part needs text, an image or a video.
 
@@ -35,7 +35,7 @@ A part needs text, an image or a video.
 
 Each part is handled in order, with the token in the `Authorization` header:
 
-1. **Carousel items.** For a part with several files, each file becomes a container: `POST /v1.0/{threads-user-id}/threads` with `is_carousel_item=true`, `media_type` `IMAGE` or `VIDEO`, and `image_url` or `video_url` from the media address. Each id is saved, and Sendcast waits until every item's `GET /{id}?fields=status,error_message` says `FINISHED`.
+1. **Carousel items.** For a part with several files, each file becomes a container: `POST /v1.0/{threads-user-id}/threads` with `is_carousel_item=true`, `media_type` `IMAGE` or `VIDEO`, and `image_url` or `video_url`, a signed link to the file on Sendcast's public address. Each id is saved, and Sendcast waits until every item's `GET /{id}?fields=status,error_message` says `FINISHED`.
 2. **The post's container.** `POST /{threads-user-id}/threads` with `media_type` `TEXT`, `IMAGE`, `VIDEO` or `CAROUSEL` (with `children`), the `text`, `reply_control`, and from the second part on `reply_to_id` with the previous part's id. Its id is saved, and its status read the same way. While a container is `IN_PROGRESS`, the target is `processing` and Sendcast asks again every 30 seconds; `ERROR` or `EXPIRED` fails it with Threads' reason (such as `FAILED_PROCESSING_VIDEO`).
 3. **Publish.** A "posting" mark with the part's number is saved, then `POST /{threads-user-id}/threads_publish` with `creation_id`. The new post's id is saved, then its `permalink` is read for the target's address.
 
@@ -54,7 +54,7 @@ Read: Postiz `libraries/nestjs-libraries/src/integrations/social/threads.provide
 3. **Containers, status, publish.** Both create a container, read `status,error_message` until `FINISHED`, then call `threads_publish`. Postiz sleeps about two seconds between checks; Sendcast lets the scheduler poll.
 4. **Threads as reply chains with `reply_to_id`.** siar replies to the previous part; Postiz replies to the first post for comments. Sendcast replies to the previous part, so the parts read in order.
 5. **`reply_control` on the container.** siar passes `reply_control` on creation, as the documentation says; Sendcast applies it to every part.
-6. **Public addresses.** Both send `image_url` and `video_url` from their own hosting; Sendcast uses the account's media address.
+6. **Public addresses.** Both send `image_url` and `video_url` from their own hosting; Sendcast sends signed links to its own public address, valid for 2 days, and the core refuses media when `SENDCAST_PUBLIC_URL` is not `https`.
 
 ## Checked against Meta's documentation
 

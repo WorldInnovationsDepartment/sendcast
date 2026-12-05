@@ -108,11 +108,6 @@ impl Core {
         serde_json::from_value(cx.content.options.clone()).unwrap_or_default()
     }
 
-    /// Whether a file must be fetched by Meta from the account's media address.
-    pub fn by_address(&self, m: &MediaFile) -> bool {
-        self.login == Login::Instagram || m.kind == MediaKind::Image
-    }
-
     /// Create the container of one file (and send a video's bytes on the Facebook path).
     async fn create(
         &self,
@@ -126,12 +121,6 @@ impl Core {
         let ig = cx.account.external_id.clone();
         if !p.items.contains_key(&f.id) {
             let mut form: Vec<(&str, String)> = vec![];
-            let address = || {
-                meta::media_url(&cx.account.settings, f).ok_or_else(|| {
-                    ConnectorError::invalid(format!("{NAME} fetches {} from a public address, and this account has no public media address", f.name))
-                        .hint(format!("Enter the account's public media address in its settings. Guide: {GUIDE}"))
-                })
-            };
             match f.kind {
                 MediaKind::Video => {
                     if single {
@@ -145,11 +134,11 @@ impl Core {
                     }
                     match self.login {
                         Login::Facebook => form.push(("upload_type", "resumable".into())),
-                        Login::Instagram => form.push(("video_url", address()?)),
+                        Login::Instagram => form.push(("video_url", cx.links.url(f)?)),
                     }
                 }
                 _ => {
-                    form.push(("image_url", address()?));
+                    form.push(("image_url", cx.links.url(f)?));
                     if let Some(alt) = f.alt.as_ref().filter(|a| !a.trim().is_empty()) {
                         form.push(("alt_text", alt.clone()));
                     }
@@ -339,7 +328,7 @@ impl Core {
         Ok(Outcome::Published { id, url: p.url.clone() })
     }
 
-    pub fn validate(&self, account: &AccountView, content: &TargetContent) -> Vec<Problem> {
+    pub fn validate(&self, content: &TargetContent) -> Vec<Problem> {
         let mut out = vec![];
         let Some(part) = content.parts.first() else { return out };
         if part.media.is_empty() {
@@ -412,9 +401,6 @@ impl Core {
                 }
             }
         }
-        out.extend(meta::media_address_problems(NAME, GUIDE, &account.settings, content, |m| {
-            self.by_address(m)
-        }));
         out
     }
 
@@ -468,12 +454,13 @@ pub(crate) fn shared_descriptor() -> Descriptor {
             max_documents: 0,
             max_document_bytes: 0,
             documents_mix: false,
-            public_links: vec![],
+            // Instagram Login: Meta fetches images and video; the Facebook Page path narrows this.
+            public_links: vec![MediaKind::Image, MediaKind::Video],
         },
         thread: None,
         processing_timeout_secs: 20 * 60,
         options_schema: options_schema::<InstagramOptions>(),
-        account_settings: vec![meta::media_address_field(NAME)],
+        account_settings: vec![],
         before_you_start: vec![],
         setup_steps: vec![],
         app_family: None,
@@ -535,7 +522,7 @@ impl Connector for Instagram {
         d.before_you_start = vec![
             "Only Instagram professional accounts (Business or Creator) can be published to; personal accounts are refused.".into(),
             "You need your own Meta app. In development mode it publishes only for Instagram accounts added as testers of the app; publishing for anyone else needs Meta's App Review.".into(),
-            "Meta fetches every image and video from a public https address: you must serve Sendcast's media folder to the internet and enter that address in the account's settings.".into(),
+            "Meta fetches every image and video from Sendcast's public address through signed links valid for 2 days, so SENDCAST_PUBLIC_URL must be an https address Meta can reach.".into(),
             "Instagram allows 100 API-published posts per account in 24 hours (a carousel counts as one), images in JPEG only, and has no text-only posts.".into(),
         ];
         d.setup_steps = vec![
@@ -543,7 +530,7 @@ impl Connector for Instagram {
             "Under API setup with Instagram login → Set up Instagram business login, add {redirect_uri} as a redirect URL.".into(),
             "Add the permissions instagram_business_basic, instagram_business_content_publish and instagram_business_manage_comments, and add your Instagram account as an Instagram tester (App roles) while the app is in development mode.".into(),
             "Copy the Instagram App ID and Instagram App Secret (shown on the same page, not the Meta App ID) into Sendcast.".into(),
-            "Connect, then enter the account's public media address in its settings (see the guide).".into(),
+            "Check that SENDCAST_PUBLIC_URL is this instance's https address, reachable from the internet, then connect.".into(),
         ];
         d.references = vec![
             "Postiz libraries/nestjs-libraries/src/integrations/social/instagram.standalone.provider.ts (read at b4b7d80, 2026-12-06)".into(),
@@ -654,12 +641,8 @@ impl Connector for Instagram {
         self.me(http, secret["access_token"].as_str().unwrap_or_default()).await.map(|_| ())
     }
 
-    fn validate_settings(&self, settings: &Value) -> Vec<Problem> {
-        meta::check_media_address(settings)
-    }
-
-    async fn validate(&self, cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
-        self.core.validate(cx.account, content)
+    async fn validate(&self, _cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
+        self.core.validate(content)
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

@@ -220,6 +220,11 @@ async fn second_connector_of_the_family_does_not_ask_for_keys_again() {
 // ---------------------------------------------------------------------------------------------
 // Publishing
 
+#[test]
+fn media_is_uploaded_directly_not_fetched_from_public_links() {
+    assert!(FacebookPage::default().descriptor().media.public_links.is_empty());
+}
+
 #[tokio::test]
 async fn three_images_make_one_post_whose_address_is_recorded() {
     let s = facebook(1).await;

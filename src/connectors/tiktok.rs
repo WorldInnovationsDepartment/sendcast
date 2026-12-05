@@ -1,6 +1,6 @@
 //! TikTok: a browser login with the person's own app (Login Kit and the Content Posting API with
 //! Direct Post), privacy levels read from TikTok's creator info for each account, videos sent in
-//! pieces, photo posts pulled from a public address, and a status poll until TikTok reports the
+//! pieces, photo posts pulled from signed public links, and a status poll until TikTok reports the
 //! outcome. Guide: `docs/connectors/tiktok.md`.
 
 use async_trait::async_trait;
@@ -111,9 +111,6 @@ struct Creator {
 pub struct TikTok {
     www: String,
     api: String,
-    /// Where TikTok can pull a staged file from, by media id (photo posts). Sendcast does not
-    /// serve media publicly yet, so this is only set by tests.
-    photo_address: Option<String>,
 }
 
 impl Default for TikTok {
@@ -125,17 +122,7 @@ impl Default for TikTok {
 impl TikTok {
     /// A connector talking to stand-ins instead of TikTok (tests).
     pub fn new(www: &str, api: &str) -> TikTok {
-        TikTok {
-            www: www.trim_end_matches('/').into(),
-            api: api.trim_end_matches('/').into(),
-            photo_address: None,
-        }
-    }
-
-    /// Photos are offered to TikTok at `<base>/<media id>`, on a prefix verified with TikTok.
-    pub fn with_photo_address(mut self, base: &str) -> TikTok {
-        self.photo_address = Some(base.trim_end_matches('/').into());
-        self
+        TikTok { www: www.trim_end_matches('/').into(), api: api.trim_end_matches('/').into() }
     }
 
     /// Call the Content Posting or user API and unwrap TikTok's `{data, error}` answer.
@@ -197,14 +184,6 @@ impl TikTok {
         Ok(token)
     }
 
-    fn photo_urls(&self, media: &[MediaFile]) -> Result<Vec<String>, ConnectorError> {
-        let base = self.photo_address.as_ref().ok_or_else(|| {
-            ConnectorError::invalid(PHOTOS_NEED_ADDRESS)
-                .hint(format!("See {}#before-you-start", guide_url(GUIDE)))
-        })?;
-        Ok(media.iter().map(|m| format!("{base}/{}", m.id)).collect())
-    }
-
     async fn start(&self, cx: &mut PublishCx, progress: &mut Progress) -> Result<(), ConnectorError> {
         let access = access(&cx.secret)?;
         // TikTok asks for the latest creator info before every post; it also says when the
@@ -253,7 +232,7 @@ impl TikTok {
         } else {
             let images: Vec<MediaFile> =
                 part.media.iter().filter(|m| m.kind == MediaKind::Image).cloned().collect();
-            let urls = self.photo_urls(&images)?;
+            let urls = images.iter().map(|m| cx.links.url(m)).collect::<Result<Vec<_>, _>>()?;
             let mut post_info = json!({
                 "description": part.text,
                 "privacy_level": o.privacy_level,
@@ -362,8 +341,6 @@ impl TikTok {
     }
 }
 
-const PHOTOS_NEED_ADDRESS: &str = "TikTok takes photo posts only from a public address it pulls from, and this Sendcast does not serve media publicly yet; post a video instead";
-
 /// `(piece size, number of pieces)` for a video of `size` bytes: one piece up to 64 MB, otherwise
 /// 10 MB pieces with the remainder added to the last.
 fn plan(size: u64) -> (u64, u64) {
@@ -427,7 +404,10 @@ fn classify(code: &str, message: String, status: u16, retry_after: Option<u64>) 
             guide_url(GUIDE)
         )),
         "url_ownership_unverified" => ConnectorError::invalid(message)
-            .hint("Verify the address prefix photos are pulled from in your TikTok app (URL properties)."),
+            .hint(format!(
+                "Verify Sendcast's public address (the prefix <SENDCAST_PUBLIC_URL>/public/media/ or its domain) in your TikTok app under URL properties. See {}#set-up",
+                guide_url(GUIDE)
+            )),
         _ if status >= 500 || code.contains("internal") => ConnectorError::temporary(message),
         _ => ConnectorError::invalid(message),
     };
@@ -466,7 +446,8 @@ impl Connector for TikTok {
                 max_documents: 0,
                 max_document_bytes: 0,
                 documents_mix: false,
-                public_links: vec![],
+                // Photos are pulled from signed links; video stays a FILE_UPLOAD.
+                public_links: vec![MediaKind::Image],
             },
             thread: None,
             processing_timeout_secs: 60 * 60,
@@ -476,12 +457,13 @@ impl Connector for TikTok {
                 "TikTok must audit your app before its posts can be public. Until then every post is visible only to you (\"Only me\"), the TikTok account must be private when posting, and at most 5 accounts can post through the app in 24 hours. Sendcast shows the privacy levels TikTok offers, so an unaudited app shows only \"Only me\".".into(),
                 "TikTok reviews the app itself (Login Kit and the Content Posting API with Direct Post) before accounts other than its testers can log in; the review asks for a description and a demo video and can take several days.".into(),
                 "TikTok limits posting: about 15 posts a day per account through the API, shared by every app, and 6 post requests a minute. When TikTok says the limit is reached, Sendcast tries again later.".into(),
-                "Photo posts are pulled by TikTok from a public address on a domain you verified. This Sendcast does not serve media publicly yet, so only videos can be published for now.".into(),
+                "TikTok pulls the photos of a photo post from Sendcast's public address through signed links valid for 2 days, so SENDCAST_PUBLIC_URL must be an https address TikTok can reach, and its domain or URL prefix must be verified in your TikTok app. Videos are uploaded directly and need neither.".into(),
             ],
             setup_steps: vec![
                 "Open https://developers.tiktok.com/apps, choose Connect an app, and fill in the app details (icon, category, terms of service and privacy policy addresses).".into(),
                 "Add the products Login Kit and Content Posting API, turn on Direct Post in the Content Posting API settings, and add the scopes user.info.basic, user.info.profile and video.publish.".into(),
                 "Under Login Kit add {redirect_uri} as a redirect URI (TikTok needs an https address).".into(),
+                "For photo posts, open URL properties in the app (Content Posting API) and verify Sendcast's public address: the URL prefix <SENDCAST_PUBLIC_URL>/public/media/ or its whole domain, following TikTok's verification steps.".into(),
                 "Submit the app for review. Once it is approved, copy the Client key and Client secret into Sendcast and connect. To make posts public, apply for TikTok's Content Posting API audit.".into(),
             ],
             app_family: None,
@@ -671,9 +653,6 @@ impl Connector for TikTok {
             return problems;
         }
         let video = part.media.iter().find(|m| m.kind == MediaKind::Video);
-        if video.is_none() && self.photo_address.is_none() {
-            problems.push(Problem::new("photos_not_available", PHOTOS_NEED_ADDRESS).at("parts[0].media"));
-        }
         if o.branded_content == Some(true) && o.privacy_level == SELF_ONLY {
             problems.push(
                 Problem::new(

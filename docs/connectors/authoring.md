@@ -123,6 +123,7 @@ impl Connector for Notes {
                 max_documents: 0,
                 max_document_bytes: 0,
                 documents_mix: false,
+                public_links: vec![],
             },
             thread: None,
             processing_timeout_secs: 60,
@@ -235,6 +236,7 @@ fn main() {
             },
             progress: json!({}),
             sink: Arc::new(NoSink),
+            links: Default::default(),
         };
         assert!(Notes.nothing_sent(&cx.progress));
         let out = Notes.publish(&mut cx).await.unwrap();
@@ -272,6 +274,14 @@ assert!(!listmonk.choices_open("lists"));
 **Account choice.** When one login can find several accounts (a person's Facebook Pages, YouTube channels or Tumblr blogs), set `choose_accounts: true` and return every account `complete_login` finds. With more than one, Sendcast holds them for 15 minutes, sealed, and shows the choice screen; agents list them with `sendcast list-pending-logins` and save some with `sendcast pick-accounts --pending … --accounts …`. Only the chosen accounts are saved. `testing::Pages` is a stand-in connector that finds several pages.
 
 **Shared apps.** Connectors that use one developer app (Meta's, Google's) set the same `app_family`. The app keys are then saved once for the family, and the keys form names every connector that will use them before they change.
+
+## Media the platform fetches from an address
+
+Some platforms (Instagram, Threads, TikTok photo posts, Google Business Profile) take no upload: they fetch each file from a public https address. For those:
+
+1. List the kinds in `MediaRules.public_links`, for example `vec![MediaKind::Image]`. Validation then refuses such media on the connector's targets while `SENDCAST_PUBLIC_URL` is not https, so `publish` never starts without an address.
+2. In `publish`, call `cx.links.url(file)?`. It gives a link that serves only that file, without signing in, for two days (`src/links.rs`).
+3. In tests, build the context with `links: MediaLinks::for_tests("https://sendcast.example")` and check that the platform received a link starting with `https://sendcast.example/public/media/`.
 
 ## What the declaration says about trust
 

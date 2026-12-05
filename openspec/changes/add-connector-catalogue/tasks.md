@@ -52,27 +52,27 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 - [x] 6.7 Switch the typed options of Lemmy, Hashnode, Listmonk, Skool and Moltbook to platform values, and add documents to Telegram, Discord and Slack; verify each connector's stand-in tests for listing values and for a document attachment
 - [x] 6.8 Show non-blocking connector warnings next to their target in the composer; verify a browser test with the fake connector's warning
 - [x] 6.9 Document the new operations in `docs/cli.md`, `docs/connectors/authoring.md` and `skills/sendcast/SKILL.md`; verify the skill-file test runs the new commands against a test instance
-- [ ] 6.10 Add signed public media links (`src/links.rs`, `MediaRules.public_links`, `PublishCx.links`, the `/public/media/...` route, refusal without an https public address) and move Instagram, Threads, TikTok photo posts and Google Business Profile images onto them; verify the link, expiry, forgery and validation tests and each connector's stand-in tests
+- [x] 6.10 Add signed public media links (`src/links.rs`, `MediaRules.public_links`, `PublishCx.links`, the `/public/media/...` route, refusal without an https public address) and move Instagram, Threads, TikTok photo posts and Google Business Profile images onto them; verify the link, expiry, forgery and validation tests and each connector's stand-in tests
 
 ## 7. Meta connectors
 
 - [x] 7.1 Confirm the Meta app setup, permissions, Graph API version, token exchange and renewal for each connector, including whether Instagram Login shares the Meta app, and write `docs/connectors/meta.md` plus `facebook-page.md`, `instagram.md` (both logins) and `threads.md` with index rows; verify the guide and index tests pass
 - [x] 7.2 Add the shared Meta client (version pin, token exchange, renewal, container polling, error mapping); verify unit tests for the error mapping and the renewal scenario
 - [x] 7.3 Implement the Facebook Page connector (login, Page choice, text, images, feed video and reel, link, first comment); verify stand-in tests for every Facebook scenario in `specs/meta-connectors/spec.md`
-- [ ] 7.4 Implement the two Instagram connectors (professional account check, feed post, carousel, reel, first comment, processing failure); verify stand-in tests for every Instagram scenario for both logins
-- [ ] 7.5 Implement the Threads connector (login, text, media, carousel, threads with `partial`, reply control, renewal); verify stand-in tests for every Threads scenario
+- [x] 7.4 Implement the two Instagram connectors (professional account check, feed post, carousel, reel, first comment, processing failure); verify stand-in tests for every Instagram scenario for both logins
+- [x] 7.5 Implement the Threads connector (login, text, media, carousel, threads with `partial`, reply control, renewal); verify stand-in tests for every Threads scenario
 
 ## 8. Google connectors
 
 - [x] 8.1 Confirm the Google project setup, scopes, offline access, the testing-mode seven-day limit, the YouTube audit and Business Profile API access, and write `docs/connectors/google.md`, `youtube.md` and `google-business.md` with index rows; verify the guide and index tests pass
 - [x] 8.2 Add the shared Google client (refresh, resumable upload with saved offset); verify unit tests for the testing-mode refresh refusal and for resuming from the last confirmed byte
 - [x] 8.3 Implement the YouTube connector (channel choice, resumable upload, title, description, tags, privacy, category, made-for-kids, thumbnail, playlist values, audit warning); verify stand-in tests for every YouTube scenario including a restart mid-upload
-- [ ] 8.4 Implement the Google Business Profile connector (location choice, local post, image, call to action); verify stand-in tests for every Google Business Profile scenario
+- [x] 8.4 Implement the Google Business Profile connector (location choice, local post, image, call to action); verify stand-in tests for every Google Business Profile scenario
 
 ## 9. Other OAuth connectors
 
 - [x] 9.1 Confirm LinkedIn Company Page (including that the Community Management API needs its own app) and write `docs/connectors/linkedin-page.md` with its index row; implement Page choice and publishing of text, images, video and document carousels with the profile connector's recovery rules; verify stand-in tests for every scenario in `specs/linkedin-page-connector/spec.md`
-- [ ] 9.2 Confirm TikTok and write `docs/connectors/tiktok.md` with its index row; implement login and renewal, privacy levels from the creator info as platform values, video upload in pieces, photo posts, creator options, processing poll and daily-limit errors; verify stand-in tests for every scenario in `specs/tiktok-connector/spec.md`
+- [x] 9.2 Confirm TikTok and write `docs/connectors/tiktok.md` with its index row; implement login and renewal, privacy levels from the creator info as platform values, video upload in pieces, photo posts, creator options, processing poll and daily-limit errors; verify stand-in tests for every scenario in `specs/tiktok-connector/spec.md`
 - [x] 9.3 Confirm Pinterest and write `docs/connectors/pinterest.md` with its index row; implement login and renewal, board values, image, carousel and video pins with processing wait; verify stand-in tests for every scenario in `specs/pinterest-connector/spec.md`
 - [x] 9.4 Confirm Reddit and write `docs/connectors/reddit.md` with its index row; implement login, subreddit and flair values, text, link and image posts, required-flair check; verify stand-in tests for every Reddit scenario
 - [x] 9.5 Confirm Tumblr and write `docs/connectors/tumblr.md` with its index row; implement login, blog choice, text, image and video posts with tags; verify stand-in tests for every Tumblr scenario

@@ -1,20 +1,21 @@
-# TikTok: post videos to your TikTok account
+# TikTok: post videos and photo posts to your TikTok account
 
-The TikTok connector publishes a video with a caption to your TikTok account, with TikTok's privacy choice and creator settings, through your own TikTok developer app. The privacy levels come from TikTok for each account, so the composer offers only what TikTok allows right now.
+The TikTok connector publishes a video with a caption, or a photo post of up to 35 images, to your TikTok account, with TikTok's privacy choice and creator settings, through your own TikTok developer app. The privacy levels come from TikTok for each account, so the composer offers only what TikTok allows right now.
 
 ## Before you start
 
 1. TikTok must audit your app before its posts can be public. Until then every post is visible only to you ("Only me"), the TikTok account must be private when posting, and at most 5 accounts can post through the app in 24 hours. Sendcast shows the privacy levels TikTok offers, so an unaudited app shows only "Only me".
 2. TikTok reviews the app itself (Login Kit and the Content Posting API with Direct Post) before accounts other than its testers can log in; the review asks for a description and a demo video and can take several days.
 3. TikTok limits posting: about 15 posts a day per account through the API, shared by every app, and 6 post requests a minute. When TikTok says the limit is reached, Sendcast tries again later.
-4. Photo posts are pulled by TikTok from a public address on a domain you verified. This Sendcast does not serve media publicly yet, so only videos can be published for now.
+4. TikTok pulls the photos of a photo post from Sendcast's public address through signed links valid for 2 days, so `SENDCAST_PUBLIC_URL` must be an https address TikTok can reach, and its domain or URL prefix must be verified in your TikTok app. Videos are uploaded directly and need neither.
 
 ## Set up
 
 1. Open https://developers.tiktok.com/apps, choose **Connect an app**, and fill in the app details (icon, category, terms of service and privacy policy addresses).
 2. Add the products **Login Kit** and **Content Posting API**, turn on **Direct Post** in the Content Posting API settings, and add the scopes `user.info.basic`, `user.info.profile` and `video.publish`.
 3. Under **Login Kit** add `{redirect_uri}` as a redirect URI (TikTok needs an https address). Sendcast shows the exact address on the connection screen: `<your Sendcast address>/connect/tiktok/callback`.
-4. Submit the app for review. Once it is approved, copy the **Client key** and **Client secret** into Sendcast and connect. To make posts public, apply for TikTok's Content Posting API audit.
+4. For photo posts, open **URL properties** in the app (Content Posting API) and verify Sendcast's public address: the URL prefix `<SENDCAST_PUBLIC_URL>/public/media/` or its whole domain, following TikTok's verification steps. Without it TikTok refuses photo posts with `url_ownership_unverified`. Skip this step if you post only videos.
+5. Submit the app for review. Once it is approved, copy the **Client key** and **Client secret** into Sendcast and connect. To make posts public, apply for TikTok's Content Posting API audit.
 
 The login goes to `https://www.tiktok.com/v2/auth/authorize/` with your client key and the three scopes. Sendcast exchanges the code at `https://open.tiktokapis.com/v2/oauth/token/` and reads your name, username and avatar with `GET /v2/user/info/`. If you did not allow `video.publish`, the connection fails and says so.
 
@@ -24,7 +25,7 @@ Access lasts about 2 hours and is renewed with the refresh token, which TikTok r
 
 | | Limit in Sendcast | Source |
 |---|---|---|
-| Media | Required: one video, or (once Sendcast serves media publicly) up to 35 images | Direct Post and photo post references |
+| Media | Required: one video, or up to 35 images for a photo post. Photos are pulled by TikTok from signed links to Sendcast's public address (valid for 2 days), so a photo target is refused with `public_address_needed` unless `SENDCAST_PUBLIC_URL` is https; videos are uploaded | Direct Post and photo post references |
 | Text | Up to 2,200 characters, counted in UTF-16 units; it is the video's caption | Direct Post (`title`, 2,200 UTF-16 runes) |
 | Video | 1; MP4, WebM or MOV; up to 4 GB; up to 10 minutes, and no longer than the account's own maximum from TikTok's creator info | Media transfer guide; creator info |
 | Images | JPEG or WebP, up to 20 MB each | Media transfer guide |
@@ -48,7 +49,7 @@ A target without media is refused with "TikTok needs a video or images". A targe
 
 **Errors.** TikTok answers `{"data": …, "error": {"code", "message"}}`; each error carries TikTok's code and message. `access_token_invalid` and `scope_not_authorized` are credentials errors. `rate_limit_exceeded`, `spam_risk_too_many_posts`, `spam_risk_too_many_pending_share`, `reached_active_user_cap` and server errors are temporary; the daily limits wait at least an hour. `unaudited_client_can_only_post_to_private_accounts` fails with a pointer to the audit. Other codes, such as `privacy_level_option_mismatch` or `spam_risk_text`, fail the target.
 
-**Photo posts.** TikTok's photo posts have no file upload: TikTok pulls each photo from an address on a domain or prefix you verified (`PULL_FROM_URL`). Sendcast's media addresses need a signed-in person, so TikTok cannot fetch them. The connector has the photo request ready (`POST /v2/post/publish/content/init/`, `media_type: PHOTO`) and tested, but refuses photo targets at validation until Sendcast can serve media publicly.
+**Photo posts.** TikTok's photo posts have no file upload: TikTok pulls each photo from an address on a domain or prefix you verified (`PULL_FROM_URL`). Sendcast sends `POST /v2/post/publish/content/init/` with `media_type: PHOTO` and, in `photo_images`, one signed link per image: `<SENDCAST_PUBLIC_URL>/public/media/<expiry>/<signature>/<media id>.<ext>`. A link names one file and stops working after 2 days, which covers TikTok pulling the photos while it processes the post. The post is then followed with the same status poll as a video; TikTok publishes it on its own, so once the request is sent it is not sent again. `url_ownership_unverified` means the prefix or domain is not verified yet (step 4 of "Set up").
 
 ## Decisions taken from Postiz and siar
 
@@ -60,7 +61,7 @@ Read: Postiz `libraries/nestjs-libraries/src/integrations/social/tiktok.provider
 4. **Privacy from the creator info.** siar checks the target's privacy against `privacy_level_options` before posting; Postiz defaults to `PUBLIC_TO_EVERYONE`. TikTok's guidelines forbid a default, so Sendcast requires the choice and offers TikTok's list.
 5. **Interactions start off.** Postiz sends `disable_comment` and the others from yes/no settings; Sendcast sends them off unless turned on, and keeps a setting off when the creator turned it off, as TikTok's guidelines ask.
 6. **The public post id.** Postiz reads `publicaly_available_post_id` from the raw body because JavaScript rounds large integers; Sendcast reads it as a 64-bit integer, which needs no workaround. Both fall back to the profile address while there is none.
-7. **Photo posts.** Both references pull photos from public addresses (siar checks the address is public first). Sendcast cannot offer one yet, so it refuses photo targets; see "How publishing works".
+7. **Photo posts.** Both references pull photos from public addresses (siar checks the address is public first). Sendcast gives TikTok signed links to its own public address, valid for 2 days, and the core refuses photo targets when `SENDCAST_PUBLIC_URL` is not https; see "How publishing works".
 8. **Error codes.** Postiz's list of TikTok codes (`spam_risk_*`, `reached_active_user_cap`, `unaudited_client_can_only_post_to_private_accounts`, `url_ownership_unverified`) matches TikTok's references. Postiz treats `spam_risk_too_many_posts` as a failure; the Sendcast spec makes it temporary, so it is retried.
 9. **No PKCE.** Neither reference uses PKCE for TikTok's web login, and TikTok's web login page does not describe it.
 
@@ -88,3 +89,4 @@ The documentation did not confirm:
 4. **The app review steps** (description, demo video, review time) in "Before you start" item 2 and "Set up". They come from TikTok's developer portal as commonly described, not from a page read on this date.
 5. **That `video.publish` alone allows Direct Post** without `video.upload`. Both references also request `video.upload` and `video.list`; Sendcast asks only for what it uses.
 6. **`user.info.profile` for the username.** The username is used for post addresses; without it the address falls back to the publish id.
+7. **Where URL properties are verified.** The photo post reference says the photo addresses must be on a verified domain or URL prefix; the name and place of the **URL properties** page in the developer portal (step 4 of "Set up") and its verification steps come from the references and TikTok's portal as commonly described, not from a page read on this date.

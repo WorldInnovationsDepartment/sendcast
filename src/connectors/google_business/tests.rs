@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::core::oauth::{Callback, Completed, Started};
-use crate::core::validation::{Candidate, PartInput, validate_targets};
+use crate::core::validation::{Candidate, MediaRef, PartInput, validate_targets};
+use crate::media::MediaKind;
 use crate::testing::{Reply, Standin};
 
 async fn google_standin() -> Standin {
@@ -64,9 +65,12 @@ impl ProgressSink for Saved {
     }
 }
 
+/// The public address the test links are made under.
+const LINKS: &str = "https://sendcast.example";
+
 fn cx(text: &str, options: Value) -> PublishCx {
     PublishCx {
-        links: Default::default(),
+        links: crate::links::MediaLinks::for_tests(LINKS),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),
@@ -186,12 +190,31 @@ async fn an_account_without_locations_is_refused() {
 // Validation
 
 async fn report(s: &Standin, text: &str, options: Value) -> crate::core::validation::TargetReport {
+    report_with(s, text, options, 0).await
+}
+
+/// Validate a target with `images` attached PNG images, on an instance whose public address is
+/// the test default (plain http).
+async fn report_with(
+    s: &Standin,
+    text: &str,
+    options: Value,
+    images: usize,
+) -> crate::core::validation::TargetReport {
     let (app, _d) = crate::testing::test_app_using(vec![Arc::new(connector(s))]).await;
     let mut found =
         connector(s).complete_login(&http_client(), &keys(), "https://me/cb", "c", "v").await.unwrap();
     found.truncate(1);
     let acc = crate::core::accounts::save_new(&app, "google_business", found).unwrap()[0].id.clone();
-    let shared = PartInput { text: text.into(), media: vec![] };
+    let dir = tempfile::tempdir().unwrap();
+    let mut media = vec![];
+    for i in 0..images {
+        let path = dir.path().join(format!("{i}.png"));
+        std::fs::write(&path, crate::media::tests::sample_png(4 + i as u32, 3)).unwrap();
+        let m = app.media.ingest_path(&app.store, &path).await.unwrap();
+        media.push(MediaRef { id: m.id, alt: None });
+    }
+    let shared = PartInput { text: text.into(), media };
     let c = Candidate { account_id: acc, target_id: None, own: None, options };
     validate_targets(&app, &shared, &[c], None).await.remove(0)
 }
@@ -213,11 +236,34 @@ async fn text_limits_and_addresses_are_checked() {
     let s = google_standin().await;
     let r = report(&s, &"a".repeat(1501), json!({})).await;
     assert!(r.problems.iter().any(|p| p.code == "text_too_long"), "{:?}", r.problems);
-    let r = report(&s, "Hi", json!({"image_url": "http://insecure.example/a.jpg"})).await;
+    let r = report(
+        &s,
+        "Hi",
+        json!({"call_to_action": "order", "call_to_action_url": "http://cafe.example/order"}),
+    )
+    .await;
     let p = r.problems.iter().find(|p| p.code == "bad_option").expect("https required");
-    assert!(p.path.as_deref().unwrap().ends_with("options.image_url"));
+    assert!(p.path.as_deref().unwrap().ends_with("options.call_to_action_url"));
     let r = report(&s, "", json!({})).await;
     assert!(r.problems.iter().any(|p| p.code == "empty_text"), "{:?}", r.problems);
+}
+
+#[test]
+fn the_optional_image_is_attached_and_fetched_from_a_public_link() {
+    let m = GoogleBusiness::default().descriptor().media;
+    assert_eq!((m.kinds, m.max_images, m.max_videos), (vec![MediaKind::Image], 1, 0));
+    assert_eq!(m.image_types, ["image/jpeg", "image/png"]);
+    assert_eq!(m.public_links, vec![MediaKind::Image]);
+}
+
+#[tokio::test]
+async fn an_image_needs_an_https_public_address_and_only_one_is_taken() {
+    let s = google_standin().await;
+    // The test instance's public address is plain http, so no link can be given to Google.
+    let r = report_with(&s, "New menu", json!({}), 1).await;
+    assert!(r.problems.iter().any(|p| p.code == "public_address_needed"), "{:?}", r.problems);
+    let r = report_with(&s, "New menu", json!({}), 2).await;
+    assert!(r.problems.iter().any(|p| p.code == "too_many_images"), "{:?}", r.problems);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -227,10 +273,26 @@ async fn text_limits_and_addresses_are_checked() {
 async fn a_local_post_carries_its_image_and_button() {
     let s = google_standin().await;
     let c = connector(&s);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("menu.jpg");
+    std::fs::write(&path, [1u8; 10]).unwrap();
+    let image = MediaFile {
+        id: "med_menu".into(),
+        name: "menu.jpg".into(),
+        kind: MediaKind::Image,
+        mime: "image/jpeg".into(),
+        size: 10,
+        width: None,
+        height: None,
+        duration_ms: None,
+        alt: None,
+        path: Some(path),
+    };
     let mut cx = cx(
         "New menu this week",
-        json!({"call_to_action": "order", "call_to_action_url": "https://cafe.example/order", "image_url": "https://cafe.example/menu.jpg", "language": "uk"}),
+        json!({"call_to_action": "order", "call_to_action_url": "https://cafe.example/order", "language": "uk"}),
     );
+    cx.content.parts[0].media = vec![image.clone()];
     let out = c.publish(&mut cx).await.unwrap();
     assert_eq!(
         out,
@@ -241,14 +303,19 @@ async fn a_local_post_carries_its_image_and_button() {
     );
     let req = &s.calls("POST", "/v4/accounts/1/locations/11/localPosts")[0];
     assert_eq!(req.headers["authorization"], "Bearer ya29.b");
+    let mut body = req.json();
+    let source = body["media"][0]["sourceUrl"].as_str().unwrap().to_string();
+    assert!(source.starts_with(&format!("{LINKS}/public/media/")), "{source}");
+    assert!(source.ends_with(&format!("/{}.jpg", image.id)), "{source}");
+    body["media"][0]["sourceUrl"] = json!("<link>");
     assert_eq!(
-        req.json(),
+        body,
         json!({
             "languageCode": "uk",
             "summary": "New menu this week",
             "topicType": "STANDARD",
             "callToAction": {"actionType": "ORDER", "url": "https://cafe.example/order"},
-            "media": [{"mediaFormat": "PHOTO", "sourceUrl": "https://cafe.example/menu.jpg"}],
+            "media": [{"mediaFormat": "PHOTO", "sourceUrl": "<link>"}],
         })
     );
     // A retry publishes nothing new.

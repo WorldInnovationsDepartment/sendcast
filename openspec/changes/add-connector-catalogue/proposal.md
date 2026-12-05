@@ -62,7 +62,7 @@ These capabilities are defined by the `bootstrap-sendcast` change, which must be
 
 ## Impact
 
-- Code: `src/connectors/` gains one module per connector (or per platform family); `src/connectors/mod.rs` gains the contract additions; `src/core/accounts.rs` and `src/core/oauth.rs` gain shared app keys and the account choice; `src/media.rs` gains the document kind; a new migration adds pending login choices and the document kind.
+- Code: `src/connectors/` gains one module per connector (or per platform family); `src/connectors/mod.rs` gains the contract additions; `src/core/accounts.rs` and `src/core/oauth.rs` gain shared app keys and the account choice; `src/media.rs` gains the document kind; `src/links.rs` gives signed public links to media for platforms that fetch files; a new migration adds pending login choices and the document kind.
 - Dependencies: Nostr needs Schnorr signing over secp256k1 (a pure-Rust crate) and a websocket client. The memory measurement must still pass with them.
 - Documentation: `docs/connectors/` gains an index, two shared setup pages (Meta, Google) and one guide per connector. Each built-in connector's declaration points to its guide.
 - Footprint: binary size grows with each connector. The memory budget in `resource-footprint` is unchanged and is re-measured after each group of connectors.

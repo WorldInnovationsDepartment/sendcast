@@ -59,7 +59,7 @@ Descriptor {
 ```
  platform_apps.connector  -->  holds the family id
 
-  family "meta"    : facebook_page, instagram_facebook, instagram, threads
+  family "meta"    : facebook_page, instagram_facebook   (Instagram Login and Threads have keys of their own)
   family "google"  : youtube, google_business
   family = own id  : every other connector (linkedin, x, linkedin_page, ...)
 ```
@@ -68,7 +68,7 @@ Descriptor {
 - Existing rows (`linkedin`, `x`) are already keyed by their own id, so nothing is migrated.
 - The redirect address stays per connector (`/connect/<id>/callback`). The Meta and Google setup pages list every redirect address of the family, so one app setup covers all of its connectors.
 - LinkedIn Company Page gets its own family. LinkedIn requires the Community Management API to be the only product on its app, so it cannot share the profile connector's app. Its first task confirms this against LinkedIn's current docs.
-- Instagram with Instagram Login uses a separate Instagram app id and secret from the Meta app dashboard, unlike Instagram through a Facebook Page. Its first task confirms whether it shares the family or stands alone, and the guide follows that result.
+- Instagram with Instagram Login uses a separate Instagram app id and secret from the Meta app dashboard, unlike Instagram through a Facebook Page, and Threads has its own Threads app id and secret. Meta's documentation confirmed both (task 7.1), so the `meta` family holds only the two Facebook Login connectors.
 - Alternative considered: copy the keys into each connector's row. Rotating a secret would then mean finding every copy.
 
 ### 3. Options whose values come from the platform
@@ -84,6 +84,7 @@ Descriptor {
 
 - A new trait method `async fn choices(&self, cx: &ValidateCx, source: &str) -> Result<Vec<Choice>, ConnectorError>`, default empty.
 - An option marks its source with an `x-choices` keyword in its schema. The composer shows such an option as a list filled from the platform; a free value is still accepted when the list cannot be fetched, and validation reports it then.
+- An option whose platform accepts values beyond the account's list also carries `x-choices-open`: the composer shows the values as suggestions beside a free input, and validation does not check against the list. Used for Lemmy and Moltbook communities, Hashnode tags and Reddit subreddits.
 - Values are fetched when asked for and not stored. These lists change rarely, but stale stored lists would cause confusing failures; the cost is one request when the composer opens a target.
 - Used by: Pinterest (board), Reddit (subreddit, flair), YouTube (playlist), Hashnode (tags), Lemmy (community), Skool (group, category), Whop (forum), MeWe (group), Listmonk (lists), Moltbook (community), TikTok (privacy levels allowed for the account), Facebook and LinkedIn Page (none: the account is the page).
 - Alternative considered: Postiz-style free-form "custom fields" per provider. That bypasses the declaration and the shared validation.
@@ -181,6 +182,18 @@ Each connector guide has these sections, in this order:
 - Each connector's first task: read its official documentation and the Postiz and siar code for it, write the guide's sections 5 and 6, then write the connector and its stand-in tests.
 - The memory measurement runs after each wave.
 
+### 10. Signed public links for media the platform fetches
+
+```
+ connector --- cx.links.url(file) ---> https://<public address>/public/media/<expires>/<signature>/<id>.<ext>
+ platform  --- GET, no sign-in ------> served while signature and expiry hold (HMAC-SHA256 of id and expiry)
+```
+
+- Instagram, Threads, TikTok photo posts and Google Business Profile take media only as a public https address. `MediaRules.public_links` lists the kinds a connector hands over this way; `PublishCx.links` makes the links.
+- The signing key is derived from the instance's secret key, so it needs no file of its own. A link names one file and lasts two days, long enough for platforms that fetch while processing (TikTok) and for retries.
+- Links exist only when `SENDCAST_PUBLIC_URL` is https; otherwise validation refuses such media on those targets, before anything is sent.
+- Alternative considered: an address the person hosts for each account. It moves the hard part to the person and leaves the media folder open without expiry.
+
 ## Risks / Trade-offs
 
 - [Unverified connectors may fail on first real use] → The label tells people before they connect; errors carry the platform's own message; each guide names the reference that worked in production so a fix has a known-good comparison.
@@ -202,4 +215,4 @@ Each connector guide has these sections, in this order:
 
 ## Open Questions
 
-- Whether Instagram with Instagram Login shares the Meta family is confirmed in its first task (decision 2).
+- None open. Instagram Login and Threads were found to need their own app keys (decision 2).

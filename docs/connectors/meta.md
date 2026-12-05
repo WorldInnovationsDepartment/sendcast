@@ -65,15 +65,14 @@ Sendcast pins the versions in one place, `src/connectors/meta.rs`:
 
 The login exchanges each short-lived token for a long-lived one at once (`fb_exchange_token`, `ig_exchange_token`, `th_exchange_token`). Sendcast tells its scheduler that a 60-day token expires 10 days early, so it is renewed when it is about 50 days old. A refused renewal marks the account "reconnect" with Meta's reason.
 
-## The public media address
+## Media fetched from Sendcast's public address
 
-Instagram and Threads do not take file uploads for images: Meta downloads each image (and, for Instagram Login and Threads, each video) from a public `https` address at the moment of publishing. Sendcast runs on your own machine and does not publish its files to the internet itself, so these connectors build each file's address from a setting you give each account:
+Instagram and Threads do not take file uploads for images: Meta downloads each image (and, for Instagram Login and Threads, each video) from a public `https` address while it prepares the post. Sendcast gives Meta a signed link to the file on its own public address:
 
-1. Serve Sendcast's media folder (`<data folder>/media`) read-only over `https`, for example with Caddy's `file_server` behind your domain or Tailscale Funnel, without directory listings. File names are the SHA-256 of their content, so addresses cannot be guessed.
-2. The server must send the file's real type (`image/jpeg`, `video/mp4`). Files in the folder have no extension; Go-based servers such as Caddy detect the type from the file's first bytes.
-3. In Sendcast, open the account's settings and enter the folder's public address as **Public media address**, such as `https://files.example.com/sendcast-media`. Sendcast then gives Meta `https://files.example.com/sendcast-media/<file name>`.
+1. A link looks like `<SENDCAST_PUBLIC_URL>/public/media/<expiry>/<signature>/<media id>.<ext>`. It names one file, carries its type in the extension, and stops working after 2 days; the signature is made with a key derived from the instance's secret key, so links cannot be made for other files or extended.
+2. `SENDCAST_PUBLIC_URL` must therefore be the `https` address of this instance, reachable by Meta from the internet (for example your domain behind a reverse proxy, or Tailscale Funnel). Only the `/public/media/…` links need to be reachable; nothing else is served without signing in.
 
-Without the setting, validation refuses posts that need it and says why. Facebook Page needs no address: it uploads every file directly. Instagram through a Facebook Page uploads video directly and needs the address only for images. Threads text posts need nothing.
+When `SENDCAST_PUBLIC_URL` is not `https`, validation refuses posts with media Meta must fetch (`public_address_needed`) and says to set it. Facebook Page needs no public address: it uploads every file directly. Instagram through a Facebook Page uploads video directly and needs it only for images. Threads text posts need nothing.
 
 ## Errors
 

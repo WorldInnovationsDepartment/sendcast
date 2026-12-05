@@ -88,9 +88,12 @@ fn video(dir: &std::path::Path, size: u64) -> MediaFile {
     }
 }
 
+/// The public address the test links are made under.
+const LINKS: &str = "https://sendcast.example";
+
 fn cx(text: &str, media: Vec<MediaFile>, options: Value) -> PublishCx {
     PublishCx {
-        links: Default::default(),
+        links: crate::links::MediaLinks::for_tests(LINKS),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),
@@ -444,12 +447,12 @@ async fn processing_failure_fails_with_tiktoks_reason() {
 }
 
 #[tokio::test]
-async fn photo_post_is_pulled_from_the_verified_address() {
+async fn photo_post_is_pulled_from_signed_public_links() {
     let s = tiktok(&["SELF_ONLY"]).await;
     s.on("POST", "/v2/post/publish/status/fetch/", |_| {
         ok(json!({"status": "PUBLISH_COMPLETE", "publicaly_available_post_id": [42]}))
     });
-    let c = connector(&s).with_photo_address("https://media.example.com/m");
+    let c = connector(&s);
     let dir = tempfile::tempdir().unwrap();
     let imgs: Vec<MediaFile> = (1..=3)
         .map(|i| {
@@ -470,20 +473,19 @@ async fn photo_post_is_pulled_from_the_verified_address() {
         })
         .collect();
     let options = json!({"privacy_level": "SELF_ONLY", "title": "Trip", "auto_add_music": true});
-    let mut cx = cx("Three days in the mountains", imgs, options);
+    let mut cx = cx("Three days in the mountains", imgs.clone(), options);
     assert!(matches!(c.publish(&mut cx).await.unwrap(), Outcome::Processing { .. }));
     let b = s.calls("POST", "/v2/post/publish/content/init/")[0].json();
     assert_eq!(b["media_type"], "PHOTO");
     assert_eq!(b["post_mode"], "DIRECT_POST");
     assert_eq!(b["source_info"]["source"], "PULL_FROM_URL");
-    assert_eq!(
-        b["source_info"]["photo_images"],
-        json!([
-            "https://media.example.com/m/med_1",
-            "https://media.example.com/m/med_2",
-            "https://media.example.com/m/med_3"
-        ])
-    );
+    let urls = b["source_info"]["photo_images"].as_array().unwrap();
+    assert_eq!(urls.len(), 3);
+    for (url, img) in urls.iter().zip(&imgs) {
+        let url = url.as_str().unwrap();
+        assert!(url.starts_with(&format!("{LINKS}/public/media/")), "{url}");
+        assert!(url.ends_with(&format!("/{}.jpg", img.id)), "{url}");
+    }
     assert_eq!(b["post_info"]["title"], "Trip");
     assert_eq!(b["post_info"]["description"], "Three days in the mountains");
     assert!(b["post_info"].get("disable_duet").is_none());
@@ -499,7 +501,7 @@ async fn photo_post_is_pulled_from_the_verified_address() {
 }
 
 #[tokio::test]
-async fn photo_posts_are_refused_while_sendcast_cannot_serve_media() {
+async fn photo_posts_are_fetched_from_public_links_and_need_one() {
     let s = tiktok(&["SELF_ONLY"]).await;
     let c = connector(&s);
     let dir = tempfile::tempdir().unwrap();
@@ -517,11 +519,16 @@ async fn photo_posts_are_refused_while_sendcast_cannot_serve_media() {
         alt: None,
         path: Some(path),
     };
+    // Photos come from public links (the core refuses them without an https public address,
+    // `public_address_needed`); video is uploaded.
+    assert_eq!(c.descriptor().media.public_links, vec![MediaKind::Image]);
     let mut cx = cx("Hi", vec![img], json!({"privacy_level": "SELF_ONLY"}));
     let account = cx.account.clone();
     let vcx = ValidateCx { http: &cx.http, account: &account, secret: None };
     let problems = c.validate(&vcx, &cx.content).await;
-    assert!(problems.iter().any(|p| p.code == "photos_not_available"), "{problems:?}");
+    assert!(problems.is_empty(), "photo posts are supported: {problems:?}");
+    // Without a public address no link can be made, so nothing is sent.
+    cx.links = Default::default();
     let e = c.publish(&mut cx).await.unwrap_err();
     assert_eq!(e.class, ErrorClass::Invalid);
     assert!(s.calls("POST", "/v2/post/publish/content/init/").is_empty());

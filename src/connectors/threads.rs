@@ -1,7 +1,7 @@
 //! Threads (design decisions 2 and 6): a Threads login with the Threads app id and secret of the
 //! person's Meta app, long-lived tokens renewed about ten days before they expire, then posts
 //! through containers: text, an image, a video or a carousel, hand-written threads as reply chains,
-//! and who may reply. Meta fetches media from the account's public media address.
+//! and who may reply. Meta fetches media through signed public links (`crate::links`).
 //! Guide: `docs/connectors/threads.md`; app setup: `docs/connectors/meta.md`.
 
 use std::collections::BTreeMap;
@@ -126,16 +126,6 @@ impl Threads {
         .await
     }
 
-    fn address(cx: &PublishCx, f: &MediaFile) -> Result<String, ConnectorError> {
-        meta::media_url(&cx.account.settings, f).ok_or_else(|| {
-            ConnectorError::invalid(format!(
-                "{NAME} fetches {} from a public address, and this account has no public media address",
-                f.name
-            ))
-            .hint(format!("Enter the account's public media address in its settings. Guide: {GUIDE}"))
-        })
-    }
-
     async fn create(&self, cx: &PublishCx, form: Vec<(&str, String)>) -> Result<String, ConnectorError> {
         let token = Self::token(cx)?;
         let r = meta::send(
@@ -183,11 +173,11 @@ impl Threads {
                 match f.kind {
                     MediaKind::Video => {
                         form.push(("media_type", "VIDEO".into()));
-                        form.push(("video_url", Self::address(cx, f)?));
+                        form.push(("video_url", cx.links.url(f)?));
                     }
                     _ => {
                         form.push(("media_type", "IMAGE".into()));
-                        form.push(("image_url", Self::address(cx, f)?));
+                        form.push(("image_url", cx.links.url(f)?));
                         if let Some(alt) = f.alt.as_ref().filter(|a| !a.trim().is_empty()) {
                             form.push(("alt_text", alt.clone()));
                         }
@@ -221,11 +211,11 @@ impl Threads {
                 }
                 (false, Some(f)) if f.kind == MediaKind::Video => {
                     form.push(("media_type", "VIDEO".into()));
-                    form.push(("video_url", Self::address(cx, f)?));
+                    form.push(("video_url", cx.links.url(f)?));
                 }
                 (false, Some(f)) => {
                     form.push(("media_type", "IMAGE".into()));
-                    form.push(("image_url", Self::address(cx, f)?));
+                    form.push(("image_url", cx.links.url(f)?));
                     if let Some(alt) = f.alt.as_ref().filter(|a| !a.trim().is_empty()) {
                         form.push(("alt_text", alt.clone()));
                     }
@@ -339,15 +329,15 @@ impl Connector for Threads {
                 max_documents: 0,
                 max_document_bytes: 0,
                 documents_mix: false,
-                public_links: vec![],
+                public_links: vec![MediaKind::Image, MediaKind::Video],
             },
             thread: Some(ThreadRules { max_parts: 20 }),
             processing_timeout_secs: 20 * 60,
             options_schema: options_schema::<ThreadsOptions>(),
-            account_settings: vec![meta::media_address_field(NAME)],
+            account_settings: vec![],
             before_you_start: vec![
                 "You need your own Meta app with the Threads use case. Until Meta grants advanced access to threads_content_publish through App Review, it can publish only for Threads accounts added as testers of the app.".into(),
-                "Meta fetches every image and video from a public https address: to post media you must serve Sendcast's media folder to the internet and enter that address in the account's settings. Text posts need nothing more.".into(),
+                "Meta fetches every image and video from Sendcast's public address through signed links valid for 2 days, so to post media SENDCAST_PUBLIC_URL must be an https address Meta can reach. Text posts need nothing more.".into(),
                 "Threads allows 250 API-published posts and 1,000 replies per account in 24 hours. Meta asks people with private profiles to log in again every 90 days, whatever Sendcast renews.".into(),
             ],
             setup_steps: vec![
@@ -355,7 +345,7 @@ impl Connector for Threads {
                 "In the Threads use case settings, add {redirect_uri} as the Redirect Callback URL (and as the uninstall and delete callback addresses if Meta asks for them).".into(),
                 "Add the permissions threads_basic, threads_content_publish and threads_manage_replies, and invite your Threads account as a Threads tester (App roles), then accept the invitation in Threads (Settings → Account → Website permissions).".into(),
                 "Copy the Threads App ID and Threads App Secret from the Threads use case settings (not the Meta App ID) into Sendcast.".into(),
-                "Connect, then enter the account's public media address in its settings if you will post images or video.".into(),
+                "If you will post images or video, check that SENDCAST_PUBLIC_URL is this instance's https address, reachable from the internet, then connect.".into(),
             ],
             app_family: None,
             choose_accounts: false,
@@ -459,15 +449,11 @@ impl Connector for Threads {
         self.me(http, secret["access_token"].as_str().unwrap_or_default()).await.map(|_| ())
     }
 
-    fn validate_settings(&self, settings: &Value) -> Vec<Problem> {
-        meta::check_media_address(settings)
-    }
-
     fn count(&self, text: &str, _account: &AccountView) -> Count {
         Count { length: threads_length(text), limit: TEXT_MAX }
     }
 
-    async fn validate(&self, cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
+    async fn validate(&self, _cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
         let mut out = vec![];
         for (i, part) in content.parts.iter().enumerate() {
             if part.media.is_empty() && part.text.trim().is_empty() {
@@ -477,7 +463,6 @@ impl Connector for Threads {
                 );
             }
         }
-        out.extend(meta::media_address_problems(NAME, GUIDE, &cx.account.settings, content, |_| true));
         out
     }
 

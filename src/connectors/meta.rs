@@ -6,7 +6,6 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::error::Problem;
 
 /// The Facebook and Instagram Graph API version every Meta connector calls (checked 2026-12-06).
 pub const GRAPH_VERSION: &str = "v27.0";
@@ -23,8 +22,6 @@ pub const RENEW_EARLY_SECS: i64 = 10 * 86_400;
 const READ_CHUNK: usize = 1024 * 1024;
 /// Wait asked for when Meta reports a rate limit without saying how long.
 const RATE_LIMIT_WAIT_SECS: u64 = 15 * 60;
-/// The account setting naming the public address of Sendcast's media folder.
-pub const MEDIA_ADDRESS: &str = "media_address";
 
 /// The renewal time Sendcast records for a 60-day token: ten days before Meta's expiry.
 pub fn renew_by(expires_in: Option<i64>) -> Option<i64> {
@@ -305,70 +302,6 @@ pub async fn rupload(
             .body(reqwest::Body::wrap_stream(reader.into_stream())),
     )
     .await
-}
-
-/// The public address Meta fetches a file from, for platforms that only take media by address
-/// (Instagram Login, Threads, and images on Instagram through a Facebook Page): the account's
-/// media address followed by the file's name in Sendcast's media folder.
-pub fn media_url(settings: &Value, f: &MediaFile) -> Option<String> {
-    let base = settings[MEDIA_ADDRESS].as_str().map(str::trim).filter(|s| !s.is_empty())?;
-    let name = f.path.as_ref()?.file_name()?.to_str()?;
-    Some(format!("{}/{name}", base.trim_end_matches('/')))
-}
-
-/// The account setting for the media address.
-pub fn media_address_field(platform: &str) -> Field {
-    Field::new(
-        MEDIA_ADDRESS,
-        "Public media address",
-        FieldKind::Url,
-        false,
-        &format!(
-            "An https address where Sendcast's media folder is served to the internet, such as https://files.example.com/sendcast-media. {platform} fetches images and video from there; see the guide."
-        ),
-    )
-}
-
-/// Check the media address when the settings are saved.
-pub fn check_media_address(settings: &Value) -> Vec<Problem> {
-    match settings[MEDIA_ADDRESS].as_str().map(str::trim) {
-        None | Some("") => vec![],
-        Some(a) if a.starts_with("https://") && reqwest::Url::parse(a).is_ok() => vec![],
-        Some(_) => vec![
-            Problem::new("bad_media_address", "The public media address must be an https address")
-                .at(MEDIA_ADDRESS),
-        ],
-    }
-}
-
-/// A validation problem for each file that needs a media address when the account has none.
-pub fn media_address_problems(
-    platform: &str,
-    guide: &str,
-    settings: &Value,
-    content: &TargetContent,
-    needs: impl Fn(&MediaFile) -> bool,
-) -> Vec<Problem> {
-    let has = settings[MEDIA_ADDRESS].as_str().is_some_and(|s| !s.trim().is_empty());
-    if has {
-        return vec![];
-    }
-    let mut out = vec![];
-    for (i, p) in content.parts.iter().enumerate() {
-        for (j, m) in p.media.iter().enumerate() {
-            if needs(m) {
-                out.push(
-                    Problem::new(
-                        "media_address_missing",
-                        format!("{platform} fetches {} from a public address, and this account has no public media address", m.name),
-                    )
-                    .at(format!("parts[{i}].media[{j}]"))
-                    .hint(format!("Serve Sendcast's media folder over https and enter its address in the account's settings. Guide: {guide}")),
-                );
-            }
-        }
-    }
-    out
 }
 
 /// Follow the cursor of a Graph list (`paging.cursors.after`) while a next page exists.
@@ -679,26 +612,5 @@ mod tests {
         assert_eq!(renew_by(Some(5_184_000)), Some(5_184_000 - 864_000));
         assert_eq!(renew_by(Some(3600)), Some(3600));
         assert_eq!(renew_by(None), None);
-    }
-
-    #[test]
-    fn media_address_builds_the_file_s_public_address() {
-        let f = MediaFile {
-            id: "med_1".into(),
-            name: "a.jpg".into(),
-            kind: crate::media::MediaKind::Image,
-            mime: "image/jpeg".into(),
-            size: 1,
-            width: None,
-            height: None,
-            duration_ms: None,
-            alt: None,
-            path: Some("/data/media/ab12".into()),
-        };
-        let s = json!({"media_address": "https://files.example.com/media/"});
-        assert_eq!(media_url(&s, &f).as_deref(), Some("https://files.example.com/media/ab12"));
-        assert_eq!(media_url(&json!({}), &f), None);
-        assert!(check_media_address(&json!({"media_address": "http://x"}))[0].code == "bad_media_address");
-        assert!(check_media_address(&json!({"media_address": "https://files.example.com"})).is_empty());
     }
 }

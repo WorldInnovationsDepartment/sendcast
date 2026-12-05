@@ -1,7 +1,7 @@
 //! Instagram through a Facebook Page (design decisions 2, 4 and 6): a Facebook Login with the Meta
 //! app's own keys (the `meta` family, shared with Facebook Page), one account per professional
 //! Instagram account linked to a chosen Page, published with that Page's token. Video goes to
-//! rupload.facebook.com; images are fetched by Meta from the account's media address. The
+//! rupload.facebook.com; images are fetched by Meta through signed public links. The
 //! publishing steps are shared with Instagram Login (`instagram.rs`).
 //! Guide: `docs/connectors/instagram.md`.
 
@@ -53,10 +53,12 @@ impl Connector for InstagramFacebook {
             client_id_label: "App ID".into(),
             client_secret_label: "App Secret".into(),
         });
+        // Video goes through rupload, so only images are fetched from a public link.
+        d.media.public_links = vec![MediaKind::Image];
         d.before_you_start = vec![
             "Only Instagram professional accounts (Business or Creator) linked to a Facebook Page you manage can be published to; personal accounts are refused.".into(),
             "You need your own Meta app. In development mode it publishes only for people with a role on the app; publishing for anyone else needs Meta's App Review. If you got your Page role through a Business portfolio, Meta also asks for ads_management and ads_read.".into(),
-            "Meta fetches images from a public https address: to post images you must serve Sendcast's media folder to the internet and enter that address in the account's settings. Video is uploaded directly.".into(),
+            "Meta fetches images from Sendcast's public address through signed links valid for 2 days, so to post images SENDCAST_PUBLIC_URL must be an https address Meta can reach. Video is uploaded directly.".into(),
             "Instagram allows 100 API-published posts per account in 24 hours (a carousel counts as one), images in JPEG only, and has no text-only posts.".into(),
         ];
         d.setup_steps = vec![
@@ -64,7 +66,7 @@ impl Connector for InstagramFacebook {
             "In Facebook Login for Business → Settings, add {redirect_uri} to Valid OAuth Redirect URIs.".into(),
             "Add the permissions instagram_basic, instagram_content_publish, instagram_manage_comments, pages_show_list and pages_read_engagement.".into(),
             "Copy the App ID and App Secret (App settings → Basic) into Sendcast; Sendcast does not ask again if you entered them for Facebook Page.".into(),
-            "Connect, choose the Pages linked to your Instagram accounts, then enter each account's public media address in its settings (see the guide).".into(),
+            "Check that SENDCAST_PUBLIC_URL is this instance's https address, reachable from the internet, then connect and choose the Pages linked to your Instagram accounts.".into(),
         ];
         d.app_family = Some(meta::FAMILY.into());
         d.choose_accounts = true;
@@ -155,12 +157,8 @@ impl Connector for InstagramFacebook {
         .map(|_| ())
     }
 
-    fn validate_settings(&self, settings: &Value) -> Vec<Problem> {
-        meta::check_media_address(settings)
-    }
-
-    async fn validate(&self, cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
-        self.core.validate(cx.account, content)
+    async fn validate(&self, _cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
+        self.core.validate(content)
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

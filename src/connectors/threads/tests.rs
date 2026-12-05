@@ -86,16 +86,25 @@ fn file(dir: &std::path::Path, name: &str, kind: MediaKind) -> MediaFile {
     }
 }
 
+/// The public address the test links are made under.
+const LINKS: &str = "https://sendcast.example";
+
+/// Whether `url` is a signed public link to `f`.
+fn is_link_to(url: &str, f: &MediaFile) -> bool {
+    let ext = crate::links::extension(&f.mime);
+    url.starts_with(&format!("{LINKS}/public/media/")) && url.ends_with(&format!("/{}.{ext}", f.id))
+}
+
 fn cx(parts: Vec<Part>, options: Value) -> PublishCx {
     PublishCx {
-        links: Default::default(),
+        links: crate::links::MediaLinks::for_tests(LINKS),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),
             external_id: "4242".into(),
             name: "Studio".into(),
             handle: Some("studio".into()),
-            settings: json!({"media_address": "https://files.example.com/m"}),
+            settings: json!({}),
         },
         secret: json!({"access_token": "long-th", "user_id": "4242"}),
         app: None,
@@ -191,19 +200,17 @@ async fn text_post_with_reply_control() {
 }
 
 #[tokio::test]
-async fn image_and_carousel_are_fetched_from_the_media_address() {
+async fn image_and_carousel_are_fetched_from_public_links() {
     let s = threads().await;
     let dir = tempfile::tempdir().unwrap();
     let c = connector(&s);
     let mut one = file(dir.path(), "a.jpg", MediaKind::Image);
     one.alt = Some("A view".into());
-    let mut cx1 = cx(vec![Part { text: "One".into(), media: vec![one] }], json!({}));
+    let mut cx1 = cx(vec![Part { text: "One".into(), media: vec![one.clone()] }], json!({}));
     c.publish(&mut cx1).await.unwrap();
     let f = &creates(&s)[0];
-    assert_eq!(
-        (f["media_type"].as_str(), f["image_url"].as_str()),
-        ("IMAGE", "https://files.example.com/m/a.jpg")
-    );
+    assert_eq!(f["media_type"], "IMAGE");
+    assert!(is_link_to(&f["image_url"], &one), "{}", f["image_url"]);
     assert_eq!(f["alt_text"], "A view");
     s.clear_log();
     let media = vec![
@@ -211,17 +218,24 @@ async fn image_and_carousel_are_fetched_from_the_media_address() {
         file(dir.path(), "c.png", MediaKind::Image),
         file(dir.path(), "d.mp4", MediaKind::Video),
     ];
+    let video = media[2].clone();
     let mut cx2 = cx(vec![Part { text: "Three".into(), media }], json!({}));
     c.publish(&mut cx2).await.unwrap();
     let f = creates(&s);
     assert_eq!(f.len(), 4);
     assert!(f[..3].iter().all(|x| x["is_carousel_item"] == "true"));
-    assert_eq!(
-        (f[2]["media_type"].as_str(), f[2]["video_url"].as_str()),
-        ("VIDEO", "https://files.example.com/m/d.mp4")
-    );
+    assert_eq!(f[2]["media_type"], "VIDEO");
+    assert!(is_link_to(&f[2]["video_url"], &video), "{}", f[2]["video_url"]);
     assert_eq!((f[3]["media_type"].as_str(), f[3]["children"].as_str()), ("CAROUSEL", "t2,t3,t4"));
     assert_eq!(f[3]["text"], "Three");
+}
+
+#[test]
+fn images_and_video_are_fetched_from_public_links() {
+    // The core refuses such media unless SENDCAST_PUBLIC_URL is https (`public_address_needed`).
+    let d = Threads::default().descriptor();
+    assert_eq!(d.media.public_links, vec![MediaKind::Image, MediaKind::Video]);
+    assert!(d.account_settings.is_empty(), "no media address setting any more");
 }
 
 #[tokio::test]

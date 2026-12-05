@@ -42,7 +42,7 @@ The system SHALL NOT include a connector for VKontakte, Odnoklassniki, Dzen, Rut
 A connector SHALL be able to declare a developer app family. Connectors of one family SHALL use one set of app keys; a connector without a family SHALL use keys of its own.
 
 #### Scenario: Family listed
-- **WHEN** the Facebook Page and Threads declarations are read
+- **WHEN** the Facebook Page and Instagram through a Facebook Page declarations are read
 - **THEN** both name the same app family
 
 ### Requirement: An option can take its values from the platform
@@ -59,6 +59,10 @@ A connector SHALL be able to mark an option whose allowed values come from the p
 #### Scenario: Platform unreachable
 - **WHEN** the values cannot be fetched
 - **THEN** a value entered by hand is kept, and validation reports that it could not be checked
+
+#### Scenario: Values that only suggest
+- **WHEN** a connector marks an option's platform values as suggestions, because the platform accepts values beyond the account's list (a Lemmy community on another server, a subreddit the account has not joined)
+- **THEN** the composer offers the values and also accepts a typed one, and validation does not refuse a value outside the list
 
 ### Requirement: A connector can ask the person to choose among found accounts
 A connector SHALL be able to declare that a login which finds several accounts is followed by a choice of which accounts to save.

@@ -11,6 +11,14 @@ use crate::media::MediaKind;
 use crate::testing::{Reply, Standin};
 
 pub(crate) const V: &str = "/v27.0";
+/// The public address the test links are made under.
+pub(crate) const LINKS: &str = "https://sendcast.example";
+
+/// Whether `url` is a signed public link to `f`.
+pub(crate) fn is_link_to(url: &str, f: &MediaFile) -> bool {
+    let ext = crate::links::extension(&f.mime);
+    url.starts_with(&format!("{LINKS}/public/media/")) && url.ends_with(&format!("/{}.{ext}", f.id))
+}
 
 /// Container routes: every container is created and finished; `media_publish` returns `M900`.
 pub(crate) fn container_routes(s: &Standin) {
@@ -104,14 +112,14 @@ pub(crate) fn file(dir: &std::path::Path, name: &str, kind: MediaKind, size: usi
 
 pub(crate) fn cx(media: Vec<MediaFile>, options: Value, secret: Value) -> PublishCx {
     PublishCx {
-        links: Default::default(),
+        links: crate::links::MediaLinks::for_tests(LINKS),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),
             external_id: "1789".into(),
             name: "Studio".into(),
             handle: Some("studio".into()),
-            settings: json!({"media_address": "https://files.example.com/m"}),
+            settings: json!({}),
         },
         secret,
         app: None,
@@ -214,22 +222,12 @@ async fn text_only_fails_validation() {
     assert!(p[0].message.contains("Instagram needs at least one image or video"));
 }
 
-#[tokio::test]
-async fn media_without_a_public_address_fails_validation() {
-    let s = instagram().await;
-    let http = http_client();
-    let account = AccountView {
-        id: "a".into(),
-        external_id: "1".into(),
-        name: "S".into(),
-        handle: None,
-        settings: json!({}),
-    };
-    let vcx = ValidateCx { http: &http, account: &account, secret: None };
-    let dir = tempfile::tempdir().unwrap();
-    let p =
-        connector(&s).validate(&vcx, &content(vec![file(dir.path(), "a.jpg", MediaKind::Image, 10)])).await;
-    assert_eq!(p[0].code, "media_address_missing");
+#[test]
+fn images_and_video_are_fetched_from_public_links() {
+    // The core refuses such media unless SENDCAST_PUBLIC_URL is https (`public_address_needed`).
+    let d = Instagram::default().descriptor();
+    assert_eq!(d.media.public_links, vec![MediaKind::Image, MediaKind::Video]);
+    assert!(d.account_settings.is_empty(), "no media address setting any more");
 }
 
 #[tokio::test]
@@ -239,14 +237,14 @@ async fn one_image_is_a_feed_post_with_a_first_comment() {
     let mut img = file(dir.path(), "a.jpg", MediaKind::Image, 100);
     img.alt = Some("A cat".into());
     let c = connector(&s);
-    let mut cx = ig_cx(vec![img], json!({"first_comment": "#more #tags"}));
+    let mut cx = ig_cx(vec![img.clone()], json!({"first_comment": "#more #tags"}));
     let out = c.publish(&mut cx).await.unwrap();
     assert_eq!(
         out,
         Outcome::Published { id: "M900".into(), url: Some("https://www.instagram.com/p/M900/".into()) }
     );
     let create = s.calls("POST", &format!("{V}/1789/media"))[0].form();
-    assert_eq!(create["image_url"], "https://files.example.com/m/a.jpg");
+    assert!(is_link_to(&create["image_url"], &img), "{}", create["image_url"]);
     assert_eq!((create["caption"].as_str(), create["alt_text"].as_str()), ("Caption #one", "A cat"));
     assert!(!create.contains_key("is_carousel_item"));
     assert_eq!(s.calls("POST", &format!("{V}/1789/media_publish"))[0].form()["creation_id"], "c1");
@@ -254,16 +252,16 @@ async fn one_image_is_a_feed_post_with_a_first_comment() {
 }
 
 #[tokio::test]
-async fn one_video_is_a_reel_fetched_from_the_media_address() {
+async fn one_video_is_a_reel_fetched_from_a_public_link() {
     let s = instagram().await;
     let dir = tempfile::tempdir().unwrap();
     let c = connector(&s);
-    let mut cx =
-        ig_cx(vec![file(dir.path(), "v.mp4", MediaKind::Video, 100)], json!({"share_to_feed": false}));
+    let video = file(dir.path(), "v.mp4", MediaKind::Video, 100);
+    let mut cx = ig_cx(vec![video.clone()], json!({"share_to_feed": false}));
     assert!(matches!(c.publish(&mut cx).await.unwrap(), Outcome::Published { .. }));
     let create = s.calls("POST", &format!("{V}/1789/media"))[0].form();
     assert_eq!(create["media_type"], "REELS");
-    assert_eq!(create["video_url"], "https://files.example.com/m/v.mp4");
+    assert!(is_link_to(&create["video_url"], &video), "{}", create["video_url"]);
     assert_eq!(create["share_to_feed"], "false");
     assert!(
         s.calls("POST", &format!("/ig-api-upload{V}/{{}}")).is_empty(),
@@ -350,7 +348,7 @@ async fn too_many_hashtags_fail_validation() {
         external_id: "1".into(),
         name: "S".into(),
         handle: None,
-        settings: json!({"media_address": "https://f.example"}),
+        settings: json!({}),
     };
     let vcx = ValidateCx { http: &http, account: &account, secret: None };
     let dir = tempfile::tempdir().unwrap();

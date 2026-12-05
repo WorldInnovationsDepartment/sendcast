@@ -8,8 +8,8 @@ Two connectors publish to Instagram professional accounts (Business or Creator).
 | Needs a Facebook Page | Yes, linked to the Instagram account | No |
 | Keys | The Meta app's App ID and App Secret, shared with Facebook Page | The Instagram App ID and Instagram App Secret of the same Meta app |
 | API host | `graph.facebook.com` with the Page token | `graph.instagram.com` with the Instagram user token |
-| Video | Uploaded directly to `rupload.facebook.com` | Fetched by Meta from your public media address |
-| Images | Fetched by Meta from your public media address | Fetched by Meta from your public media address |
+| Video | Uploaded directly to `rupload.facebook.com` | Fetched by Meta from a signed link to Sendcast's public address |
+| Images | Fetched by Meta from a signed link to Sendcast's public address | Fetched by Meta from a signed link to Sendcast's public address |
 | Access | Page token, does not expire | 60-day token, renewed by Sendcast at about 50 days |
 
 Both are set up in one Meta app: see [the shared Meta setup](meta.md).
@@ -18,7 +18,7 @@ Both are set up in one Meta app: see [the shared Meta setup](meta.md).
 
 1. Only Instagram professional accounts (Business or Creator) can be published to; personal accounts are refused. Through a Facebook Page, the account must also be linked to a Page you manage.
 2. You need your own Meta app. In development mode it publishes only for people with a role on the app (Instagram Login: accounts added as Instagram testers); publishing for anyone else needs Meta's App Review. Through a Facebook Page, if you got your Page role through a Business portfolio, Meta also asks for `ads_management` and `ads_read`.
-3. Meta fetches images (and, with Instagram Login, video) from a public `https` address: you must serve Sendcast's media folder to the internet and enter that address in the account's settings ([how](meta.md#the-public-media-address)). Through a Facebook Page, video is uploaded directly.
+3. Meta fetches images (and, with Instagram Login, video) from Sendcast's public address through signed links valid for 2 days, so `SENDCAST_PUBLIC_URL` must be an `https` address Meta can reach ([how](meta.md#media-fetched-from-sendcasts-public-address)). Through a Facebook Page, video is uploaded directly.
 4. Instagram allows 100 API-published posts per account in 24 hours (a carousel counts as one), takes images in JPEG only, and has no text-only posts.
 
 ## Set up
@@ -35,7 +35,7 @@ Both are set up in one Meta app: see [the shared Meta setup](meta.md).
 4. Copy the keys into Sendcast:
    1. Through a Facebook Page: the **App ID** and **App Secret** (**App settings → Basic**). Sendcast does not ask again if you entered them for Facebook Page.
    2. With Instagram Login: the **Instagram App ID** and **Instagram App Secret** shown on the Instagram login page (not the Meta App ID).
-5. Connect, then enter each account's **Public media address** in its settings:
+5. Check that `SENDCAST_PUBLIC_URL` is this instance's `https` address, reachable from the internet, then connect:
    1. Through a Facebook Page: Facebook asks which Pages to share; choose the Pages linked to your Instagram accounts, then choose which accounts to save in Sendcast.
    2. With Instagram Login: log in with the Instagram account itself.
 
@@ -53,17 +53,17 @@ A login that finds no professional account fails and says to switch the account 
 | Alternative text | On images, up to 1,000 characters (`alt_text`) | IG User Media reference |
 | Option `share_to_feed` | For a reel: also show it in the main feed (default) or only in the Reels tab | IG User Media reference |
 | Option `first_comment` | A comment added by the account right after publishing | IG Media comments endpoint |
-| Account setting `media_address` | The public `https` address of Sendcast's media folder | [meta.md](meta.md#the-public-media-address) |
+| Public links | Images (and, with Instagram Login, video) are fetched by Meta from signed links to Sendcast's public address, valid for 2 days. A target with such media is refused with `public_address_needed` unless `SENDCAST_PUBLIC_URL` is `https` | [meta.md](meta.md#media-fetched-from-sendcasts-public-address) |
 
 ## How publishing works
 
 Requests carry the token in the `Authorization` header. Containers stay invisible until they are published, and Meta deletes unpublished ones after 24 hours.
 
 1. **Containers.** For each file not yet in progress, `POST /v27.0/{ig-user-id}/media`:
-   1. An image: `image_url` (the media address and the file's name), `alt_text`.
+   1. An image: `image_url` (a signed link to the file on Sendcast's public address), `alt_text`.
    2. A single video: `media_type=REELS`, `share_to_feed`; a video in a carousel: `media_type=VIDEO`.
    3. In a carousel each item gets `is_carousel_item=true`; a single item gets the `caption`.
-   4. Video through a Facebook Page: `upload_type=resumable`, then the file is streamed to `rupload.facebook.com/ig-api-upload/v27.0/{container-id}` with `offset` and `file_size`. With Instagram Login: `video_url`.
+   4. Video through a Facebook Page: `upload_type=resumable`, then the file is streamed to `rupload.facebook.com/ig-api-upload/v27.0/{container-id}` with `offset` and `file_size`. With Instagram Login: `video_url`, a signed link like `image_url`.
 
    Each container id, and each finished upload, is saved before the next step.
 2. **Processing.** Sendcast reads `GET /{container-id}?fields=status_code,status` for every container. While any is `IN_PROGRESS`, the target is `processing` and Sendcast asks again every 30 seconds. `ERROR` or `EXPIRED` fails the target with Meta's reason, and nothing is published.
@@ -79,7 +79,7 @@ Read: Postiz `libraries/nestjs-libraries/src/integrations/social/instagram.provi
 1. **Two logins, separate keys for Instagram Login.** Postiz configures `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` for Instagram Login and `FACEBOOK_APP_ID` for the Facebook path; siar does the same. This matches Meta's documentation, so only the Facebook path shares the `meta` family.
 2. **Accounts from the Pages' `instagram_business_account`.** Both read `/me/accounts` with that field and use the Page token. Postiz also reads Business portfolio Pages; Sendcast does not (no `business_management`).
 3. **Containers, status, then `media_publish`.** Both create containers, poll `status_code` and publish; Postiz waits a few seconds between checks, Sendcast lets the scheduler poll every 30 seconds.
-4. **Public addresses for media.** Both pass `image_url` and `video_url` from their own public file hosting; siar refuses files without one. Sendcast has no hosting of its own, so it takes the address from the account's media address setting, and uploads video to `rupload.facebook.com` on the Facebook path, where Meta documents resumable upload.
+4. **Public addresses for media.** Both pass `image_url` and `video_url` from their own public file hosting; siar refuses files without one. Sendcast serves the file itself through a signed link on its own public address, valid for 2 days, and the core refuses such media when `SENDCAST_PUBLIC_URL` is not `https`. On the Facebook path it uploads video to `rupload.facebook.com`, where Meta documents resumable upload.
 5. **Single videos as reels.** Postiz publishes a single video as `REELS`, as Meta requires now.
 6. **Carousel size.** Postiz allows 20 items, as Meta now does. Sendcast keeps 10, the number in the connector catalogue's specification.
 7. **Errors.** Postiz maps about 40 `2207xxx` subcodes to its own messages. Sendcast keeps Meta's `error_user_msg` and classifies by code ([meta.md](meta.md#errors)); 2207042 and 2207051 (publishing limits) are retried later.
@@ -102,4 +102,4 @@ The documentation did not confirm these facts:
 2. **The carousel size.** Meta's pages now say up to 20 items; Sendcast declares 10 from the connector catalogue's specification.
 3. **`instagram_manage_comments` and `instagram_business_manage_comments` for the first comment**, and `POST /{media-id}/comments`, are from the comment moderation pages, not the pages listed above.
 4. **The `account_type` field** used to refuse a personal account at Instagram Login is from the IG User reference; Meta's login is meant for professional accounts and may refuse personal ones itself.
-5. **Whether Meta accepts a file served without an extension.** Meta documents only that the address must be public; Sendcast relies on the server sending the right `Content-Type`.
+5. **What Meta needs from the file's address beyond being public.** Meta documents only that the address must be public; Sendcast's links end in the file's extension and are served with the file's type.

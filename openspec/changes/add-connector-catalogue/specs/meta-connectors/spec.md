@@ -7,11 +7,11 @@ Lets a person publish to the Facebook Pages they manage, to Instagram profession
 ## ADDED Requirements
 
 ### Requirement: One Meta app serves every Meta connector
-The Facebook Page, Instagram through a Facebook Page and Threads connectors SHALL use the app keys of one Meta app, entered once. The Instagram with Instagram Login connector SHALL use the same app when the platform allows it and its own keys otherwise, as recorded in its guide.
+The Facebook Page and Instagram through a Facebook Page connectors SHALL use the app keys of one Meta app, entered once. The Instagram with Instagram Login and Threads connectors SHALL use their own keys, because Meta issues them a separate app id and secret, as recorded in their guides.
 
 #### Scenario: Second connector of the family
-- **WHEN** the Meta app keys were entered while connecting a Facebook Page, and the person then connects Threads
-- **THEN** Sendcast does not ask for app keys again and shows the Threads redirect address to add to the same app
+- **WHEN** the Meta app keys were entered while connecting a Facebook Page, and the person then connects Instagram through a Facebook Page
+- **THEN** Sendcast does not ask for app keys again and shows that connector's redirect address to add to the same app
 
 ### Requirement: Connect Facebook Pages
 The Facebook Page connector SHALL connect through a browser login, list the Pages the person manages, and save the Pages they choose, each with its own long-lived Page access.

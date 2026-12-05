@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::connectors::instagram::tests::{V, container_routes, content, cx, file};
+use crate::connectors::instagram::tests::{V, container_routes, content, cx, file, is_link_to};
 use crate::media::MediaKind;
 use crate::testing::{Reply, Standin};
 
@@ -85,14 +85,15 @@ async fn text_only_fails_validation() {
     let vcx = ValidateCx { http: &http, account: &account, secret: None };
     let p = connector(&s).validate(&vcx, &content(vec![])).await;
     assert_eq!(p[0].code, "media_required");
-    // A video needs no media address on this path; an image does.
-    let dir = tempfile::tempdir().unwrap();
-    let p =
-        connector(&s).validate(&vcx, &content(vec![file(dir.path(), "v.mp4", MediaKind::Video, 10)])).await;
-    assert!(p.is_empty(), "{p:?}");
-    let p =
-        connector(&s).validate(&vcx, &content(vec![file(dir.path(), "a.jpg", MediaKind::Image, 10)])).await;
-    assert_eq!(p[0].code, "media_address_missing");
+}
+
+#[test]
+fn only_images_are_fetched_from_public_links() {
+    // Video goes through rupload, so only images need SENDCAST_PUBLIC_URL to be https; the core
+    // refuses them otherwise (`public_address_needed`).
+    let d = InstagramFacebook::default().descriptor();
+    assert_eq!(d.media.public_links, vec![MediaKind::Image]);
+    assert!(d.account_settings.is_empty(), "no media address setting any more");
 }
 
 #[tokio::test]
@@ -128,11 +129,12 @@ async fn carousel_of_four_images_and_a_video_is_published_once_after_processing(
         (1..=4).map(|i| file(dir.path(), &format!("{i}.jpg"), MediaKind::Image, 100)).collect();
     media.push(file(dir.path(), "v.mp4", MediaKind::Video, 1000));
     let c = connector(&s);
+    let first = media[0].clone();
     let mut cx = page_cx(media, json!({}));
     assert_eq!(c.publish(&mut cx).await.unwrap(), Outcome::Processing { poll_after_secs: 30 });
     assert!(matches!(c.poll(&mut cx).await.unwrap(), Outcome::Published { .. }));
     let creates: Vec<_> = s.calls("POST", &format!("{V}/1789/media")).iter().map(|r| r.form()).collect();
-    assert_eq!(creates[0]["image_url"], "https://files.example.com/m/1.jpg");
+    assert!(is_link_to(&creates[0]["image_url"], &first), "{}", creates[0]["image_url"]);
     assert_eq!(
         (creates[4]["media_type"].as_str(), creates[4]["upload_type"].as_str()),
         ("VIDEO", "resumable")

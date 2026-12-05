@@ -6,7 +6,7 @@ Sendcast reads its settings from environment variables when it starts. Every var
 |---|---|---|
 | `SENDCAST_DATA_DIR` | `$XDG_DATA_HOME/sendcast`, else `~/.local/share/sendcast` | Folder for the database, the secret key and media |
 | `SENDCAST_LISTEN` | `127.0.0.1:8484` | Address and port to listen on. The default accepts connections from this machine only |
-| `SENDCAST_PUBLIC_URL` | `http://<listen address>` | The one address people use to reach the instance. Redirect addresses for platform logins and cookie settings come from it. Use an `https` address whenever the instance is reached from another device |
+| `SENDCAST_PUBLIC_URL` | `http://<listen address>` | The one address people use to reach the instance. Redirect addresses for platform logins and cookie settings come from it. Use an `https` address whenever the instance is reached from another device. Instagram, Threads, TikTok photo posts and Google Business Profile fetch media from it through signed links that last two days, so for those it must be an `https` address the platform can reach |
 | `SENDCAST_TIME_ZONE` | `UTC` | IANA time zone the composer shows times in until setup stores one, for example `Europe/Kyiv` |
 | `SENDCAST_GRACE_HOURS` | `12` | On start, scheduled posts missed by less than this are still published; older ones need attention |
 | `SENDCAST_STORAGE_LIMIT_MB` | `10240` | Upper bound for stored media. Uploads beyond it are refused |

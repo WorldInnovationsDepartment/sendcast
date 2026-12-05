@@ -1,6 +1,6 @@
 //! Google Business Profile (task 8.4): a browser login through the person's own Google project
 //! (app family `google`, shared with YouTube), a choice of the locations the person manages, then
-//! one local post per target with text, an optional image address and an optional call-to-action
+//! one local post per target with text, an optional attached image (fetched by Google through a signed public link) and an optional call-to-action
 //! button. Guide: `docs/connectors/google-business.md`.
 
 use async_trait::async_trait;
@@ -59,10 +59,6 @@ pub struct GoogleBusinessOptions {
     /// The address the button opens (https). Needed for every button except call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_to_action_url: Option<String>,
-    /// The public https address of a JPEG or PNG image for the post. Google fetches the image
-    /// itself and takes no uploaded file for posts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_url: Option<String>,
     /// The language of the post, such as `en` or `uk` (default `en`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -227,7 +223,17 @@ impl Connector for GoogleBusiness {
                 client_secret_label: "Client secret".into(),
             }),
             text: TextRules { max: SUMMARY_MAX, counting: Counting::Chars, required: true },
-            media: MediaRules::none(),
+            media: MediaRules {
+                kinds: vec![MediaKind::Image],
+                max_images: 1,
+                // Google does not document a size limit for post images; 5 MB is the limit of its
+                // profile photo guidelines.
+                max_image_bytes: 5 * 1024 * 1024,
+                image_types: vec!["image/jpeg".into(), "image/png".into()],
+                // Google fetches the image itself and takes no uploaded file for posts.
+                public_links: vec![MediaKind::Image],
+                ..MediaRules::none()
+            },
             thread: None,
             processing_timeout_secs: 60,
             options_schema: options_schema::<GoogleBusinessOptions>(),
@@ -236,7 +242,7 @@ impl Connector for GoogleBusiness {
                 "Google grants Business Profile API access on request only: your Google project's quota is 0 until Google approves the \"Application for Basic API Access\" form. Google asks for a business profile verified and active for 60 days or more, with a website, and approval can take days or weeks.".into(),
                 "Google Business Profile and YouTube share one Google Cloud project of your own. Its keys are entered once; the second Google connector only needs its redirect address added to the same project (see docs/connectors/google.md).".into(),
                 "A project whose OAuth consent screen is left in testing mode loses access seven days after each login, and the account then shows \"reconnect\". Publish the app on the consent screen to avoid this.".into(),
-                "Google takes images for posts only from a public https address it fetches itself, so a post's image is given as an address (the image_url option), not as an uploaded file.".into(),
+                "Google fetches a post's image itself, from Sendcast's public address through signed links valid for 2 days, so to post images SENDCAST_PUBLIC_URL must be an https address Google can reach. Text-only posts need nothing more.".into(),
             ],
             setup_steps: vec![
                 "Set up the shared Google project once, following docs/connectors/google.md: a project, its OAuth consent screen and an OAuth client of type Web application. Skip this if you did it for YouTube.".into(),
@@ -366,14 +372,6 @@ impl Connector for GoogleBusiness {
             ),
             _ => {}
         }
-        if let Some(img) = o["image_url"].as_str().map(str::trim).filter(|u| !u.is_empty())
-            && !is_https(img)
-        {
-            problems.push(
-                Problem::new("bad_option", "image_url must be a public https address Google can fetch")
-                    .at("options.image_url"),
-            );
-        }
         problems
     }
 
@@ -401,8 +399,8 @@ impl Connector for GoogleBusiness {
             }
             body["callToAction"] = c;
         }
-        if let Some(img) = opts.image_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-            body["media"] = json!([{"mediaFormat": "PHOTO", "sourceUrl": img}]);
+        if let Some(f) = cx.content.parts.first().and_then(|p| p.media.first()) {
+            body["media"] = json!([{"mediaFormat": "PHOTO", "sourceUrl": cx.links.url(f)?}]);
         }
         progress.posting = true;
         cx.save_progress(progress.value())?;
