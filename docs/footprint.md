@@ -8,6 +8,7 @@ Sendcast is built to run all day on a small machine (a Raspberry Pi) next to oth
 |---|---|---|---|---|
 | 2026-12-05 | 0.1.0 | x86_64-apple-darwin | 7,540,944 bytes (7.2 MiB) | `cargo build --release`; opt-level `s`, LTO, one codegen unit, stripped. Fake connector and stub connectors included; LinkedIn, X and git-site not yet implemented |
 | 2026-12-06 | 0.1.0 (62f3dab) | aarch64-apple-darwin | 9,492,272 bytes (9.1 MiB) | Same profile. 17 connectors: LinkedIn, X, git site, and groups 2 to 5 of add-connector-catalogue (Telegram, Discord, Slack, Bluesky, Farcaster, Mastodon, Lemmy, WordPress, DEV, Hashnode, Medium, Listmonk, Skool, Moltbook) |
+| 2026-12-06 | 0.1.0 (7f190fc) | aarch64-apple-darwin | 10,927,632 bytes (10.4 MiB) | Same profile. All 34 connectors of add-connector-catalogue, Nostr included. Nostr alone added 316,720 bytes (+3.4%: `k256` with Schnorr only, `tokio-tungstenite` without its own TLS, reusing reqwest's rustls) |
 
 The binary holds everything the instance serves: templates, the stylesheet and both scripts are compiled in, and SQLite is bundled. Nothing else needs installing.
 
@@ -23,6 +24,7 @@ Measured by `scripts/measure-memory.sh`, which CI runs on every push to `main` a
 |---|---|---|---|---|---|
 | 2026-12-05 | e257b1f | GitHub Actions `ubuntu-latest` (x86_64, Ubuntu 26.04) | 12.3 MB | 0 s | 25.7 MB |
 | 2026-12-06 | 62f3dab | MacBook (arm64, macOS 26.3), other builds running | 5.4 MB | 0 s | 27.0 MB (sampled with `ps`; no `/proc` on macOS) |
+| 2026-12-06 | 7f190fc, all 34 connectors | MacBook (arm64, macOS 26.3) | 6.8 MB | 0 s | 25.3 MB (sampled with `ps`) |
 | Budget | | | 40 MB | negligible | 96 MB |
 
 Source: https://github.com/WorldInnovationsDepartment/sendcast/actions/runs/47562586710 (job `memory`).

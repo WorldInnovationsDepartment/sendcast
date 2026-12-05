@@ -80,13 +80,13 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 - [x] 9.7 Confirm Whop and write `docs/connectors/whop.md` with its index row; implement login, forum values from the account's companies and forum posts with images; verify stand-in tests for every Whop scenario
 - [x] 9.8 Confirm MeWe and write `docs/connectors/mewe.md` (key approval noted in "Before you start") with its index row; implement MeWe's browser login with the app id and API key as app keys, the pending-approval case, and timeline and group posts with images; verify stand-in tests for every MeWe scenario
 - [x] 9.9 Confirm Twitch and Kick and write `docs/connectors/twitch.md` and `kick.md` (chat messages stated first) with index rows; implement login and renewal, chat messages and Twitch announcements; verify stand-in tests for every scenario in `specs/streaming-connectors/spec.md`
-- [ ] 9.10 Run the memory measurement with every connector so far registered; verify it stays within budget and record the numbers in `docs/footprint.md`
+- [x] 9.10 Run the memory measurement with every connector so far registered; verify it stays within budget and record the numbers in `docs/footprint.md`
 
 ## 10. Nostr
 
 - [x] 10.1 Confirm Nostr (event format, signing, relay messages) and write `docs/connectors/nostr.md` with its index row; verify the guide and index tests pass
 - [x] 10.2 Add the signing and websocket dependencies and implement key import (`nsec` and hex), local signing, sending to every relay with per-relay results, threads and media links; verify stand-in tests against a local relay for every Nostr scenario and a test that the key never appears in requests or logs
-- [ ] 10.3 Run the memory measurement and record the binary size with Nostr added; verify both stay within the budget in `resource-footprint`
+- [x] 10.3 Run the memory measurement and record the binary size with Nostr added; verify both stay within the budget in `resource-footprint`
 
 ## 11. Integration
 
