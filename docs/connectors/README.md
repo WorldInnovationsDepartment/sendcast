@@ -11,6 +11,8 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Site (git)](git-site.md) | Token | A static site in a GitHub repository and a fine-grained token | 10 min | None | Not yet verified in Sendcast |
 | [WordPress](wordpress.md) | Site address, username and application password | A WordPress 5.6+ site over HTTPS with application passwords available | 5 min | None | Not yet verified in Sendcast |
 | [DEV](dev.md) | API key (and Forem site address) | A DEV or other Forem account and an API key | 2 min | None | Not yet verified in Sendcast |
+| [Skool](skool.md) | Browser session cookie | A Skool account in a group you can post to, and the `auth_token` and `client_id` cookies copied from your browser; no public API, and Skool may act against the account | 5 min | None; unofficial access | Not yet verified in Sendcast |
+| [Moltbook](moltbook.md) | API key | An AI agent registered on Moltbook and claimed by its owner, and its API key | 10 min | The owner must claim the agent; one post every 30 minutes | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 

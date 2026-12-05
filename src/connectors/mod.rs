@@ -21,6 +21,8 @@ pub mod fake;
 pub mod git_site;
 pub mod guides;
 pub mod linkedin;
+pub mod moltbook;
+pub mod skool;
 pub mod wordpress;
 pub mod x;
 
@@ -694,6 +696,8 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(git_site::GitSite::default()),
     || Arc::new(wordpress::WordPress),
     || Arc::new(dev::Dev),
+    || Arc::new(skool::Skool::default()),
+    || Arc::new(moltbook::Moltbook::default()),
 ];
 
 #[derive(Clone)]
