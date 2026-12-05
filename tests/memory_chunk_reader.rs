@@ -27,7 +27,7 @@ async fn reading_a_200_mb_file_keeps_memory_flat() {
     let mut peak = before;
     while let Some(chunk) = reader.next_chunk().await.unwrap() {
         total += chunk.len() as u64;
-        if total % (32 * 1024 * 1024) == 0 {
+        if total.is_multiple_of(32 * 1024 * 1024) {
             peak = peak.max(rss_kib());
         }
     }

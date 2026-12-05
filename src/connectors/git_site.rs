@@ -958,12 +958,10 @@ impl Connector for GitSite {
             o.insert("slug".into(), json!(slugify(&title)));
         }
         let date_missing = o.get("date").is_none_or(|s| s.as_str().is_none_or(|s| s.trim().is_empty()));
-        if date_missing {
-            if let Some(at) = content.publish_at {
-                let local = at + content.utc_offset_secs as i64;
-                if let Some(t) = chrono::DateTime::from_timestamp(local, 0) {
-                    o.insert("date".into(), json!(t.format("%Y-%m-%d").to_string()));
-                }
+        if date_missing && let Some(at) = content.publish_at {
+            let local = at + content.utc_offset_secs as i64;
+            if let Some(t) = chrono::DateTime::from_timestamp(local, 0) {
+                o.insert("date".into(), json!(t.format("%Y-%m-%d").to_string()));
             }
         }
     }
@@ -1011,18 +1009,20 @@ impl Connector for GitSite {
                 );
             }
         }
-        if !article.update {
-            if let Some(secret) = cx.secret {
-                if let Ok(site) = Site::from_secret(secret) {
-                    let gh = self.host(cx.http, &site);
-                    if let Ok(Some(_)) = gh.file_sha(&article.path, &site.branch).await {
-                        problems.push(
-                            Problem::new("article_exists", format!("{} already exists in {}", article.path, site.repository))
-                                .at("options.slug")
-                                .hint("Change the slug, or set the option `update` to true to replace that article."),
-                        );
-                    }
-                }
+        if !article.update
+            && let Some(secret) = cx.secret
+            && let Ok(site) = Site::from_secret(secret)
+        {
+            let gh = self.host(cx.http, &site);
+            if let Ok(Some(_)) = gh.file_sha(&article.path, &site.branch).await {
+                problems.push(
+                    Problem::new(
+                        "article_exists",
+                        format!("{} already exists in {}", article.path, site.repository),
+                    )
+                    .at("options.slug")
+                    .hint("Change the slug, or set the option `update` to true to replace that article."),
+                );
             }
         }
         problems

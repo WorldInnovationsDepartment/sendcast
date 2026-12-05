@@ -538,10 +538,10 @@ impl Registry {
     /// stand-in address (for demos and browser tests).
     pub fn builtin() -> Registry {
         let mut connectors: Vec<Arc<dyn Connector>> = BUILTIN.iter().map(|f| f()).collect();
-        if let Ok(base) = std::env::var("SENDCAST_FAKE_CONNECTOR") {
-            if !base.is_empty() {
-                connectors.push(Arc::new(fake::Fake::new(&base)));
-            }
+        if let Ok(base) = std::env::var("SENDCAST_FAKE_CONNECTOR")
+            && !base.is_empty()
+        {
+            connectors.push(Arc::new(fake::Fake::new(&base)));
         }
         Registry { connectors }
     }

@@ -35,7 +35,7 @@ async fn every_command_in_the_skill_file_runs_as_written() {
     let router = sendcast::server::router(app.clone());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let (_, token) = sendcast::core::auth::create_token(&app, "skill").unwrap();
-    sendcast::core::groups::create(&app, "Music", &[account.clone()]).unwrap();
+    sendcast::core::groups::create(&app, "Music", std::slice::from_ref(&account)).unwrap();
 
     let work = tempfile::tempdir().unwrap();
     std::fs::write(work.path().join("cover.png"), png()).unwrap();

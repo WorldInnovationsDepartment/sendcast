@@ -86,15 +86,15 @@ fn check_name(app: &App, name: &str, except: Option<&str>) -> Result<String> {
         })
         .optional()?)
     })?;
-    if let Some((id, existing)) = clash {
-        if Some(id.as_str()) != except {
-            return Err(Error::new(
-                ErrorKind::Conflict,
-                Problem::new("group_exists", format!("A group called '{existing}' already exists ({id})"))
-                    .at("name")
-                    .hint("Choose another name, or add the accounts to the existing group."),
-            ));
-        }
+    if let Some((id, existing)) = clash
+        && Some(id.as_str()) != except
+    {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            Problem::new("group_exists", format!("A group called '{existing}' already exists ({id})"))
+                .at("name")
+                .hint("Choose another name, or add the accounts to the existing group."),
+        ));
     }
     Ok(name.to_string())
 }
@@ -226,8 +226,8 @@ mod tests {
     async fn account_in_two_groups() {
         let (app, _d) = test_app().await;
         let a = connect_fake(&app, "a").await;
-        create(&app, "Personal", &[a.clone()]).unwrap();
-        create(&app, "Launches", &[a.clone()]).unwrap();
+        create(&app, "Personal", std::slice::from_ref(&a)).unwrap();
+        create(&app, "Launches", std::slice::from_ref(&a)).unwrap();
         assert_eq!(accounts::get(&app, &a).unwrap().groups, vec!["Launches", "Personal"]);
     }
 
@@ -236,9 +236,9 @@ mod tests {
         let (app, _d) = test_app().await;
         let a = connect_fake(&app, "a").await;
         let b = connect_fake(&app, "b").await;
-        create(&app, "Personal", &[a.clone()]).unwrap();
+        create(&app, "Personal", std::slice::from_ref(&a)).unwrap();
         let post = crate::testing::schedule_to_group(&app, "Personal", "hi").await;
-        set_members(&app, "Personal", &[b.clone()], &[], None).unwrap();
+        set_members(&app, "Personal", std::slice::from_ref(&b), &[], None).unwrap();
         let n: i64 = app
             .store
             .read(|c| {
@@ -258,7 +258,7 @@ mod tests {
         let (app, _d) = test_app().await;
         let a = connect_fake(&app, "a").await;
         let b = connect_fake(&app, "b").await;
-        create(&app, "Music", &[a.clone()]).unwrap();
+        create(&app, "Music", std::slice::from_ref(&a)).unwrap();
         let in_music = crate::testing::schedule_simple(&app, &[&a, &b], "both", app.now() + 60).await;
         let other = crate::testing::schedule_simple(&app, &[&b], "only b", app.now() + 60).await;
         let f = crate::core::posts::ListFilter { group: Some("Music".into()), ..Default::default() };
@@ -272,7 +272,7 @@ mod tests {
     async fn delete_keeps_accounts_and_posts() {
         let (app, _d) = test_app().await;
         let a = connect_fake(&app, "a").await;
-        create(&app, "Personal", &[a.clone()]).unwrap();
+        create(&app, "Personal", std::slice::from_ref(&a)).unwrap();
         let post = crate::testing::schedule_to_group(&app, "Personal", "hi").await;
         delete(&app, "Personal").unwrap();
         assert!(accounts::get(&app, &a).is_ok());

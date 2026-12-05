@@ -341,16 +341,16 @@ fn media_checks(d: &Descriptor, part: &Part, at: &dyn Fn(&str) -> String, proble
                 .at(here.clone()),
             );
         }
-        if let (MediaKind::Video, Some(limit), Some(ms)) = (m.kind, rules.max_video_secs, m.duration_ms) {
-            if ms > limit as u64 * 1000 {
-                problems.push(
-                    Problem::new(
-                        "video_too_long",
-                        format!("{} lasts {} s; {name} takes up to {limit} s", m.name, ms.div_ceil(1000)),
-                    )
-                    .at(here),
-                );
-            }
+        if let (MediaKind::Video, Some(limit), Some(ms)) = (m.kind, rules.max_video_secs, m.duration_ms)
+            && ms > limit as u64 * 1000
+        {
+            problems.push(
+                Problem::new(
+                    "video_too_long",
+                    format!("{} lasts {} s; {name} takes up to {limit} s", m.name, ms.div_ceil(1000)),
+                )
+                .at(here),
+            );
         }
     }
 }

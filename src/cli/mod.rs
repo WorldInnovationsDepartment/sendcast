@@ -367,20 +367,19 @@ async fn wake_local_instance(app: &Arc<App>) {
 }
 
 fn http_error(status: u16, body: &str) -> Error {
-    if let Ok(v) = serde_json::from_str::<Value>(body) {
-        if let Some(errs) =
+    if let Ok(v) = serde_json::from_str::<Value>(body)
+        && let Some(errs) =
             v.get("errors").and_then(|e| serde_json::from_value::<Vec<Problem>>(e.clone()).ok())
-        {
-            let kind = match status {
-                401 | 403 => ErrorKind::Unauthorized,
-                404 => ErrorKind::NotFound,
-                409 => ErrorKind::Conflict,
-                422 | 400 => ErrorKind::Invalid,
-                429 => ErrorKind::TooMany,
-                _ => ErrorKind::Internal,
-            };
-            return Error { kind, errors: errs };
-        }
+    {
+        let kind = match status {
+            401 | 403 => ErrorKind::Unauthorized,
+            404 => ErrorKind::NotFound,
+            409 => ErrorKind::Conflict,
+            422 | 400 => ErrorKind::Invalid,
+            429 => ErrorKind::TooMany,
+            _ => ErrorKind::Internal,
+        };
+        return Error { kind, errors: errs };
     }
     Error::internal(format!("the instance answered {status}: {}", body.chars().take(300).collect::<String>()))
 }
@@ -392,31 +391,27 @@ async fn run_remote(url: &str, token: &str, op: &Op, input: Value) -> Result<Val
             .with_hint("Check SENDCAST_URL and that the instance is running.")
     };
     // A local file staged on a remote instance is streamed up.
-    if op.name == "stage-media" {
-        if let Some(path) = input.get("path").and_then(Value::as_str) {
-            let path = PathBuf::from(path);
-            let reader = crate::media::ChunkReader::open(&path, 1024 * 1024).await.map_err(|e| {
-                invalid("file_unreadable", Some("path"), format!("Cannot read {}: {e}", path.display()), None)
-            })?;
-            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let mut req = http
-                .post(format!("{url}/api/v1/media/upload"))
-                .query(&[("name", name.as_str())])
-                .bearer_auth(token)
-                .header("content-length", reader.size)
-                .body(reqwest::Body::wrap_stream(reader.into_stream()));
-            if let Some(alt) = input.get("alt").and_then(Value::as_str) {
-                req = req.query(&[("alt", alt)]);
-            }
-            let resp = req.send().await.map_err(unreachable)?;
-            let status = resp.status().as_u16();
-            let text = resp.text().await.map_err(unreachable)?;
-            return if status == 200 {
-                Ok(serde_json::from_str(&text)?)
-            } else {
-                Err(http_error(status, &text))
-            };
+    if op.name == "stage-media"
+        && let Some(path) = input.get("path").and_then(Value::as_str)
+    {
+        let path = PathBuf::from(path);
+        let reader = crate::media::ChunkReader::open(&path, 1024 * 1024).await.map_err(|e| {
+            invalid("file_unreadable", Some("path"), format!("Cannot read {}: {e}", path.display()), None)
+        })?;
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let mut req = http
+            .post(format!("{url}/api/v1/media/upload"))
+            .query(&[("name", name.as_str())])
+            .bearer_auth(token)
+            .header("content-length", reader.size)
+            .body(reqwest::Body::wrap_stream(reader.into_stream()));
+        if let Some(alt) = input.get("alt").and_then(Value::as_str) {
+            req = req.query(&[("alt", alt)]);
         }
+        let resp = req.send().await.map_err(unreachable)?;
+        let status = resp.status().as_u16();
+        let text = resp.text().await.map_err(unreachable)?;
+        return if status == 200 { Ok(serde_json::from_str(&text)?) } else { Err(http_error(status, &text)) };
     }
     let resp = http
         .post(format!("{url}/api/v1/{}", op.name))

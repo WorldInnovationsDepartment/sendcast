@@ -97,19 +97,19 @@ pub fn authenticate(app: &App, headers: &HeaderMap, method: &Method) -> Result<C
             )),
         };
     }
-    if let Some(s) = cookie_value(headers, SESSION_COOKIE) {
-        if auth::session_valid(app, &s)? {
-            if method != Method::GET && method != Method::HEAD && !same_origin(app, headers) {
-                return Err(Error::new(
-                    ErrorKind::Unauthorized,
-                    Problem::new(
-                        "cross_site_request",
-                        "This request did not come from Sendcast's own pages and was refused",
-                    ),
-                ));
-            }
-            return Ok(Caller::Session(s));
+    if let Some(s) = cookie_value(headers, SESSION_COOKIE)
+        && auth::session_valid(app, &s)?
+    {
+        if method != Method::GET && method != Method::HEAD && !same_origin(app, headers) {
+            return Err(Error::new(
+                ErrorKind::Unauthorized,
+                Problem::new(
+                    "cross_site_request",
+                    "This request did not come from Sendcast's own pages and was refused",
+                ),
+            ));
         }
+        return Ok(Caller::Session(s));
     }
     Err(Error::new(
         ErrorKind::Unauthorized,

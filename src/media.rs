@@ -264,8 +264,8 @@ fn walk_boxes(
                             u32::from_be_bytes(b[16..20].try_into().unwrap()) as u64,
                         )
                     };
-                    if timescale > 0 {
-                        info.duration_ms = Some(duration.saturating_mul(1000) / timescale);
+                    if let Some(ms) = duration.saturating_mul(1000).checked_div(timescale) {
+                        info.duration_ms = Some(ms);
                     }
                 }
             }
@@ -424,10 +424,10 @@ impl MediaStore {
         E: std::fmt::Display,
     {
         let used = self.used(store)?;
-        if let Some(len) = declared_len {
-            if used + len > self.limit {
-                return Err(self.full_error(used, Some(len)));
-            }
+        if let Some(len) = declared_len
+            && used + len > self.limit
+        {
+            return Err(self.full_error(used, Some(len)));
         }
         let tmp_dir = self.dir.join("tmp");
         tokio::fs::create_dir_all(&tmp_dir).await?;

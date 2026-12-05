@@ -383,10 +383,10 @@ pub fn list(app: &App, f: &ListFilter) -> Result<Vec<Post>> {
     let mut posts = vec![];
     for id in ids {
         let p = get(app, &id)?;
-        if let Some(ga) = &group_accounts {
-            if !p.targets.iter().any(|t| ga.contains(&t.account_id)) {
-                continue;
-            }
+        if let Some(ga) = &group_accounts
+            && !p.targets.iter().any(|t| ga.contains(&t.account_id))
+        {
+            continue;
         }
         posts.push(p);
     }
@@ -609,14 +609,14 @@ pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mod
     if !matches!(mode, Mode::Draft(_)) && !problems.is_empty() {
         return Err(Error::invalid(problems));
     }
-    if let Mode::Schedule(at) = mode {
-        if at < now - 60 {
-            return Err(Error::invalid(vec![
-                Problem::new("time_in_past", format!("{} has already passed", to_rfc3339(at)))
-                    .at("at")
-                    .hint("Choose a later time, or use `publish-now`."),
-            ]));
-        }
+    if let Mode::Schedule(at) = mode
+        && at < now - 60
+    {
+        return Err(Error::invalid(vec![
+            Problem::new("time_in_past", format!("{} has already passed", to_rfc3339(at)))
+                .at("at")
+                .hint("Choose a later time, or use `publish-now`."),
+        ]));
     }
 
     let (state, due_at) = match mode {
