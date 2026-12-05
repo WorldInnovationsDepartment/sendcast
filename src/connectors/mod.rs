@@ -30,16 +30,19 @@ pub mod instagram;
 pub mod instagram_facebook;
 pub mod lemmy;
 pub mod linkedin;
+pub mod linkedin_page;
 pub mod listmonk;
 pub mod mastodon;
 pub mod medium;
 pub mod meta;
 pub mod moltbook;
+pub mod pinterest;
 pub mod reddit;
 pub mod skool;
 pub mod slack;
 pub mod telegram;
 pub mod threads;
+pub mod tiktok;
 pub mod tumblr;
 pub mod wordpress;
 pub mod x;
@@ -747,6 +750,9 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(instagram_facebook::InstagramFacebook::default()),
     || Arc::new(instagram::Instagram::default()),
     || Arc::new(threads::Threads::default()),
+    || Arc::new(linkedin_page::LinkedInPage::default()),
+    || Arc::new(tiktok::TikTok::default()),
+    || Arc::new(pinterest::Pinterest::default()),
 ];
 
 #[derive(Clone)]
