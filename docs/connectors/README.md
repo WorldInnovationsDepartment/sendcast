@@ -20,6 +20,10 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 | [Mastodon](mastodon.md) | Server address and access token | An account on any Mastodon server and an access token from its Development settings | 5 min | None | Not yet verified in Sendcast |
 | [Lemmy](lemmy.md) | Server address, username or email and password | An account on any Lemmy server that may post in the community | 5 min | None | Not yet verified in Sendcast |
+| [Whop](whop.md) | Browser login with your own app | A Whop company you own or manage with a Forum app, and a Whop developer app | 10 min | None | Not yet verified in Sendcast |
+| [MeWe](mewe.md) | Browser login with the app id and API key MeWe issues | Approval into the MeWe Developer Program, then a Standalone app's app id and API key | 15 min, after MeWe's approval | MeWe must approve you first; approval is not guaranteed | Not yet verified in Sendcast |
+| [Twitch](twitch.md) | Browser login with your own app | A Twitch app (two-factor authentication needed); sends chat messages and announcements, not posts | 10 min | None | Not yet verified in Sendcast |
+| [Kick](kick.md) | Browser login with your own app | A Kick app (two-factor authentication needed); sends chat messages, not posts | 10 min | None | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 
