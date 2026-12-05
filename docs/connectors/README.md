@@ -23,6 +23,9 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Hashnode](hashnode.md) | Token | A Hashnode blog with a Pro plan and a personal access token | 5 min | None; the API needs a Pro plan | Not yet verified in Sendcast |
 | [Medium](medium.md) | Token | An integration token you already hold; Medium no longer issues new ones | 5 min | None; no new integrations or tokens | Not yet verified in Sendcast |
 | [Listmonk](listmonk.md) | Address, API user and token | Your own Listmonk instance and an API user that may manage campaigns | 10 min | None | Not yet verified in Sendcast |
+| [Reddit](reddit.md) | Browser login with your own app | A Reddit app approved for API access, and an account that has joined the subreddits | 20 min, plus Reddit's approval | Reddit must approve new apps (Responsible Builder Policy); subreddit rules apply | Not yet verified in Sendcast |
+| [Tumblr](tumblr.md) | Browser login with your own app | A Tumblr app registered under your account | 10 min | None | Not yet verified in Sendcast |
+| [Dribbble](dribbble.md) | Browser login with your own app | A Dribbble app with upload access, and an account that can upload shots | 10 min, plus Dribbble's answer | Dribbble must grant the app upload access | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 

@@ -18,6 +18,7 @@ pub mod banned;
 pub mod bluesky;
 pub mod dev;
 pub mod discord;
+pub mod dribbble;
 pub mod errors;
 pub mod fake;
 pub mod farcaster;
@@ -30,9 +31,11 @@ pub mod listmonk;
 pub mod mastodon;
 pub mod medium;
 pub mod moltbook;
+pub mod reddit;
 pub mod skool;
 pub mod slack;
 pub mod telegram;
+pub mod tumblr;
 pub mod wordpress;
 pub mod x;
 
@@ -732,6 +735,9 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(hashnode::Hashnode::default()),
     || Arc::new(medium::Medium::default()),
     || Arc::new(listmonk::Listmonk),
+    || Arc::new(reddit::Reddit::default()),
+    || Arc::new(tumblr::Tumblr::default()),
+    || Arc::new(dribbble::Dribbble::default()),
 ];
 
 #[derive(Clone)]
