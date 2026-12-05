@@ -107,7 +107,7 @@
 
 ## 14. End-to-end check on the author's instance
 
-- [ ] 14.1 Install the ARM release on the Raspberry Pi as a systemd service, publish it with Tailscale Serve and complete the first-run setup; verify the setup screen opens from another device on the private network and idle memory on the Pi is within the budget
+- [x] 14.1 Install the ARM release on the Raspberry Pi as a systemd service, publish it with Tailscale Serve and complete the first-run setup; verify the setup screen opens from another device on the private network and idle memory on the Pi is within the budget
 - [ ] 14.2 Connect the LinkedIn account, the X account and the site repository, and create the groups; verify each account reports `ok`
 - [ ] 14.3 From the composer, schedule one post to a group with a different text on X; verify every target is published at its time with its own content
 - [ ] 14.4 From the Hermes agent with the CLI and the skill file, stage an image, validate and schedule a post; verify it is published and the agent's transcript contains no token

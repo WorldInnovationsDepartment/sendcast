@@ -25,7 +25,7 @@ Measured by `scripts/measure-memory.sh`, which CI runs on every push to `main` a
 
 Source: https://github.com/WorldInnovationsDepartment/sendcast/actions/runs/47562586710 (job `memory`).
 
-On the author's Raspberry Pi (aarch64, Debian 13) the installed service used 5.1 MB right after start, with no posts.
+On the author's Raspberry Pi (aarch64, Debian 13) the installed service used 5.1 MB right after start with no posts, and 7.7 MB (7,900 KB RSS) after setup, two connected accounts and two published posts, 12 minutes after start (2026-12-05, 7d2f898).
 
 What keeps memory flat today, checked by tests:
 

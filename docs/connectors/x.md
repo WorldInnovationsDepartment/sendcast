@@ -114,9 +114,13 @@ The first real posts (below) settle them.
 
 ## First real posts (task 11.6)
 
-Not yet run. This needs your X app with posting access. Publish four things to your account and record the results here:
+Published from the author's instance on a Raspberry Pi (aarch64, Debian 13, Sendcast 7d2f898), reached through Tailscale Serve.
 
-1. One text post.
-2. One three-part thread.
-3. One image post with alternative text.
-4. One video post.
+| Date | Post | Result |
+|---|---|---|
+| 2026-12-05 | Text post | Published: https://x.com/DanyloVorvul/status/2129315570591899972 |
+| | Three-part thread | Not yet run |
+| | Image post with alternative text | Not yet run |
+| | Video post | Not yet run |
+
+The PKCE login with the author's own app (confidential client, Read and write, pay-per-use credits) worked as described above.

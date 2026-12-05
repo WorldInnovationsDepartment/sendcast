@@ -73,4 +73,12 @@ The first real posts (below) settle them.
 
 ## First real posts (task 10.5)
 
-Not yet run. This needs your LinkedIn app: publish one text post, one image post and one video post to your profile and record the results here.
+Published from the author's instance on a Raspberry Pi (aarch64, Debian 13, Sendcast 7d2f898), reached through Tailscale Serve.
+
+| Date | Post | Result |
+|---|---|---|
+| 2026-12-05 | Text post | Published: https://www.linkedin.com/feed/update/urn:li:share:7535081260172578817/ |
+| | Image post | Not yet run |
+| | Video post | Not yet run |
+
+The login with the author's own app (both products added) worked as described above; LinkedIn issued no refresh token, as expected for a personal app.
