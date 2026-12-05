@@ -1,0 +1,15 @@
+# The release image: the prebuilt static binaries, one per architecture, on an empty base.
+# The release workflow puts them in dist/ as sendcast-amd64 and sendcast-arm64.
+FROM alpine:3 AS certs
+RUN apk add --no-cache ca-certificates
+
+FROM scratch
+ARG TARGETARCH
+COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY dist/sendcast-${TARGETARCH} /sendcast
+ENV SENDCAST_DATA_DIR=/data \
+    SENDCAST_LISTEN=0.0.0.0:8484
+VOLUME /data
+EXPOSE 8484
+ENTRYPOINT ["/sendcast"]
+CMD ["serve"]
