@@ -75,6 +75,8 @@ window.sendcast = { api, upload, el, showErrors, flash, problems };
 function formData(form) {
   const out = {};
   for (const [k, v] of new FormData(form).entries()) out[k] = v;
+  // A checkbox is a yes/no setting: send it as a boolean, unchecked included.
+  form.querySelectorAll('input[type=checkbox][name]').forEach((c) => { out[c.name] = c.checked; });
   return out;
 }
 

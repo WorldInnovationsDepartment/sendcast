@@ -8,6 +8,7 @@
     {% for f in fields %}
     <label>{{ f.label }}
       {% if f.input_type == "textarea" %}<textarea name="{{ f.name }}" rows="8">{{ f.value }}</textarea>
+      {% else if f.input_type == "checkbox" %}<input name="{{ f.name }}" type="checkbox" value="true"{% if f.value == "true" %} checked{% endif %}>
       {% else %}<input name="{{ f.name }}" type="{{ f.input_type }}" value="{{ f.value }}">{% endif %}
       {% if !f.help.is_empty() %}<span class="muted small">{{ f.help }}</span>{% endif %}
     </label>

@@ -83,11 +83,11 @@
 
 ## 11. X connector
 
-- [ ] 11.1 Confirm the login scopes, the post and media upload endpoints, the counting rules and the current access levels against X's current documentation, and write `docs/connectors/x.md` with the setup steps for a person's own app; verify the document cites the pages it was checked against with the date
-- [ ] 11.2 Implement the descriptor, the login with PKCE and refresh with replaced refresh tokens saved in one transaction; verify stand-in tests for the connect, cannot-post and renewed-twice scenarios
-- [ ] 11.3 Implement X's weighted length counting with the long-posts account flag; verify the published test vectors for the counting rules pass, including the link scenario
-- [ ] 11.4 Implement single posts and hand-written threads with per-part validation, saved progress per part, the `partial` state and continue-on-retry; verify stand-in tests for each scenario under the thread requirements
-- [ ] 11.5 Implement image and video upload (chunked upload, status poll) for posts and thread parts; verify stand-in tests for the four-images, video and five-images scenarios
+- [x] 11.1 Confirm the login scopes, the post and media upload endpoints, the counting rules and the current access levels against X's current documentation, and write `docs/connectors/x.md` with the setup steps for a person's own app; verify the document cites the pages it was checked against with the date
+- [x] 11.2 Implement the descriptor, the login with PKCE and refresh with replaced refresh tokens saved in one transaction; verify stand-in tests for the connect, cannot-post and renewed-twice scenarios
+- [x] 11.3 Implement X's weighted length counting with the long-posts account flag; verify the published test vectors for the counting rules pass, including the link scenario
+- [x] 11.4 Implement single posts and hand-written threads with per-part validation, saved progress per part, the `partial` state and continue-on-retry; verify stand-in tests for each scenario under the thread requirements
+- [x] 11.5 Implement image and video upload (chunked upload, status poll) for posts and thread parts; verify stand-in tests for the four-images, video and five-images scenarios
 - [ ] 11.6 Publish one post, one three-part thread, one image post and one video post to a real X account and record the results in `docs/connectors/x.md`
 
 ## 12. git-site connector
@@ -101,7 +101,7 @@
 
 ## 13. Footprint and releases
 
-- [ ] 13.1 Write the memory measurement script (1,000 posts idle for 10 minutes; a 500 MB video uploaded and published to a stand-in) and run it in CI on Linux; verify it fails when the budget in `specs/resource-footprint/spec.md` is exceeded and publish the numbers in `docs/footprint.md`
+- [x] 13.1 Write the memory measurement script (1,000 posts idle for 10 minutes; a 500 MB video uploaded and published to a stand-in) and run it in CI on Linux; verify it fails when the budget in `specs/resource-footprint/spec.md` is exceeded and publish the numbers in `docs/footprint.md`
 - [ ] 13.2 Add release builds for 64-bit ARM Linux and x86-64 Linux (static), macOS ARM, and a two-architecture container image; verify a tagged release produces all artifacts
 - [ ] 13.3 Add the install script, the systemd unit and the Tailscale Serve steps to `docs/install.md`, and expand `README.md` with a five-minute quick start; verify a fresh Linux machine reaches the setup screen by following the quick start alone
 

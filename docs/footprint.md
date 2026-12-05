@@ -16,7 +16,16 @@ The ARM Linux size is recorded here once release builds exist (task 13.2).
 
 ## Memory
 
-Measured by the memory script (task 13.1); not yet recorded.
+Measured by `scripts/measure-memory.sh`, which CI runs on every push to `main` and before each release. The script starts a stand-in platform and a release build, completes setup, stores 1,000 scheduled posts, leaves the instance idle for 600 s, then uploads a 500 MB video and publishes it. Resident memory is read from `/proc` (`VmHWM` for the peak); the job fails when a budget is exceeded.
+
+| Date | Commit | Machine | Idle RSS, 1,000 posts, after 600 s | CPU time while idle | Peak RSS, 500 MB video uploaded and published |
+|---|---|---|---|---|---|
+| 2026-12-05 | e257b1f | GitHub Actions `ubuntu-latest` (x86_64, Ubuntu 26.04) | 12.3 MB | 0 s | 25.7 MB |
+| Budget | | | 40 MB | negligible | 96 MB |
+
+Source: https://github.com/WorldInnovationsDepartment/sendcast/actions/runs/47562586710 (job `memory`).
+
+On the author's Raspberry Pi (aarch64, Debian 13) the installed service used 5.1 MB right after start, with no posts.
 
 What keeps memory flat today, checked by tests:
 

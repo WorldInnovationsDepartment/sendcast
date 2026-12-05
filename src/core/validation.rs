@@ -58,6 +58,9 @@ pub struct TargetReport {
     /// Text the composer can insert for each attached file (site articles).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inserts: Vec<crate::connectors::Snippet>,
+    /// Notes that do not stop publishing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Problem>,
 }
 
 impl TargetReport {
@@ -136,6 +139,7 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
                 counts: vec![],
                 options: c.options.clone(),
                 inserts: vec![],
+                warnings: vec![],
                 problems: vec![
                     Problem::new(
                         "unknown_account",
@@ -155,6 +159,7 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
             counts: vec![],
             options: c.options.clone(),
             inserts: vec![],
+            warnings: vec![],
             problems: vec![
                 Problem::new(
                     "unknown_connector",
@@ -204,6 +209,7 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
     }
 
     let inserts = connector.insert_snippets(&view, &content);
+    let warnings = connector.warnings(&view, &content).into_iter().map(|w| w.under(&prefix)).collect();
     TargetReport {
         account_id: account.id,
         account_name: account.name,
@@ -212,6 +218,7 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
         options: content.options,
         problems,
         inserts,
+        warnings,
     }
 }
 

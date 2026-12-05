@@ -14,8 +14,8 @@ IDLE_SECS=${IDLE_SECS:-600}
 POSTS=${POSTS:-1000}
 VIDEO_MB=${VIDEO_MB:-500}
 PORT=${PORT:-18484}
-IDLE_BUDGET_MB=40
-PEAK_BUDGET_MB=96
+IDLE_BUDGET_MB=${IDLE_BUDGET_MB:-40}
+PEAK_BUDGET_MB=${PEAK_BUDGET_MB:-96}
 
 cd "$(dirname "$0")/.."
 cargo build --release --locked --bin sendcast --example fake_platform >&2

@@ -34,7 +34,8 @@ button:disabled { opacity: .5; cursor: default; }
 .small { font-size: .85rem; font-weight: 400; }
 .hint { color: var(--muted); }
 .error, .errors li { color: var(--bad); }
-.errors ul { margin: 6px 0; padding-left: 18px; }
+.errors ul, .warnings ul { margin: 6px 0; padding-left: 18px; }
+.warnings li { color: var(--warn); }
 .ok { color: var(--good); }
 .flash { position: sticky; top: 0; z-index: 5; padding: 10px; border-radius: 8px; margin-bottom: 10px; background: #e8f5ee; color: var(--good); }
 .flash.bad { background: #fbeaea; color: var(--bad); }

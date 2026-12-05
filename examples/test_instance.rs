@@ -3,10 +3,10 @@
 //! some connected accounts. Prints one JSON line with what the tests need, then serves until killed.
 //!
 //! `cargo run --example test_instance -- [--accounts a,b] [--group Music=a,b] [--failed a]
-//! [--reconnect b] [--site] [--fresh]`
+//! [--reconnect b] [--site] [--x] [--fresh]`
 //! `--failed a` adds a post whose target for account `a` failed; `--reconnect b` marks account `b`
 //! as needing reconnection; `--site` connects a site account (`site`) backed by a GitHub
-//! stand-in; `--fresh` leaves setup unfinished and prints the one-time setup link.
+//! stand-in; `--x` connects an X account (`x`, handle `danylo`) with no long posts; `--fresh` leaves setup unfinished and prints the one-time setup link.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,9 +41,11 @@ async fn main() {
     ]);
     let config = Config::from_map(&vars).unwrap();
     let github = sendcast::testing::github_site().await;
+    let x_platform = sendcast::testing::Standin::start().await;
     let registry = Registry::with(vec![
         Arc::new(Fake::new(&platform.base)),
         Arc::new(sendcast::connectors::git_site::GitSite::new(&github.base)),
+        Arc::new(sendcast::connectors::x::X::new(&x_platform.base, &x_platform.base)),
     ]);
     let app = App::open_with(config, registry, Arc::new(SystemClock)).unwrap();
 
@@ -72,6 +74,20 @@ async fn main() {
             .unwrap();
         let saved = sendcast::core::accounts::save_new(&app, "git_site", new).unwrap();
         ids.insert("site".to_string(), saved[0].id.clone());
+    }
+    if args.iter().any(|a| a == "--x") {
+        let new = sendcast::connectors::NewAccount {
+            external_id: "1500".into(),
+            name: "Danylo on X".into(),
+            handle: Some("danylo".into()),
+            picture: None,
+            secret: json!({"access_token": "x-at", "refresh_token": "x-rt"}),
+            expires_in: Some(7200),
+            has_refresh: true,
+            settings: json!({"long_posts": false}),
+        };
+        let saved = sendcast::core::accounts::save_new(&app, "x", vec![new]).unwrap();
+        ids.insert("x".to_string(), saved[0].id.clone());
     }
     if let Some(spec) = arg("--group") {
         let (name, members) = spec.split_once('=').unwrap_or((spec.as_str(), ""));

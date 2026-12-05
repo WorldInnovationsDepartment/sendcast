@@ -512,6 +512,12 @@ pub trait Connector: Send + Sync + 'static {
         Count { length: text.chars().count(), limit: self.descriptor().text.max }
     }
 
+    /// Notes that do not stop publishing (a higher price for posts with links). Paths are relative
+    /// to the target, like problems.
+    fn warnings(&self, _account: &AccountView, _content: &TargetContent) -> Vec<Problem> {
+        vec![]
+    }
+
     /// Fill defaults into the options (a slug from the title) before validation and publishing.
     fn normalise_options(&self, _options: &mut Value, _content: &TargetContent) {}
 

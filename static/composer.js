@@ -210,6 +210,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } }, 'Cancel for this account') : null));
     }
     box.append(el('div', { class: 'inserts row', 'data-inserts': acc }));
+    box.append(el('div', { class: 'warnings small', 'data-warnings': acc }));
     box.append(el('div', { class: 'errors', 'data-errors': acc }), el('div', { class: 'preview', 'data-preview': acc }));
     return box;
   }
@@ -264,6 +265,7 @@ document.addEventListener('DOMContentLoaded', () => {
         c.classList.toggle('over', !!(count && count.length > count.limit));
       });
       showErrors(box.querySelector('[data-errors]'), { errors: t ? t.problems : [] });
+      showErrors(box.querySelector('[data-warnings]'), { errors: (t && t.warnings) || [] });
       insertButtons(acc, box.querySelector('[data-inserts]'), (t && t.inserts) || []);
     }
     // Problems not tied to one target (time, accounts) go above the buttons.
