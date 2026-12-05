@@ -31,9 +31,9 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 - [x] 4.1 Add the shared article handling (required title, markdown body, conversion to HTML where the platform needs it); verify unit tests for headings, lists, links and code blocks
 - [x] 4.2 Confirm WordPress and write `docs/connectors/wordpress.md` with its index row; implement login with application password, posts with status, categories, tags, excerpt and featured image; verify stand-in tests for every WordPress scenario
 - [x] 4.3 Confirm DEV and write `docs/connectors/dev.md` with its index row; implement API key login with Forem address, articles with tags (at most 4), canonical address, series and draft; verify stand-in tests for every DEV scenario
-- [ ] 4.4 Confirm Hashnode and write `docs/connectors/hashnode.md` with its index row; implement token and publication check, articles with typed tags, subtitle, canonical address and cover; verify stand-in tests for every Hashnode scenario
-- [ ] 4.5 Confirm Medium and write `docs/connectors/medium.md` (no new tokens noted in "Before you start") with its index row; implement token login and stories with tags, canonical address, status and publication; verify stand-in tests for every Medium scenario
-- [ ] 4.6 Confirm Listmonk and write `docs/connectors/listmonk.md` with its index row; implement login, campaigns with subject and typed lists, sent or draft; verify stand-in tests for every Listmonk scenario
+- [x] 4.4 Confirm Hashnode and write `docs/connectors/hashnode.md` with its index row; implement token and publication check, articles with typed tags, subtitle, canonical address and cover; verify stand-in tests for every Hashnode scenario
+- [x] 4.5 Confirm Medium and write `docs/connectors/medium.md` (no new tokens noted in "Before you start") with its index row; implement token login and stories with tags, canonical address, status and publication; verify stand-in tests for every Medium scenario
+- [x] 4.6 Confirm Listmonk and write `docs/connectors/listmonk.md` with its index row; implement login, campaigns with subject and typed lists, sent or draft; verify stand-in tests for every Listmonk scenario
 
 ## 5. Community connectors (credentials)
 
