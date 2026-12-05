@@ -286,6 +286,21 @@ impl MediaFile {
             .await
             .map_err(|e| ConnectorError::unknown(format!("reading {}: {e}", self.name)))
     }
+
+    /// A reader of `len` bytes from `start`, for platforms that take a file in given parts.
+    pub async fn range_reader(
+        &self,
+        chunk: usize,
+        start: u64,
+        len: u64,
+    ) -> Result<ChunkReader, ConnectorError> {
+        let path = self.path.as_ref().ok_or_else(|| {
+            ConnectorError::invalid(format!("the file of {} is no longer stored", self.name))
+        })?;
+        ChunkReader::open_range(path, chunk, start, len)
+            .await
+            .map_err(|e| ConnectorError::unknown(format!("reading {}: {e}", self.name)))
+    }
 }
 
 /// One post of a target: the whole content, or one part of a thread.
@@ -441,6 +456,12 @@ pub trait Connector: Send + Sync + 'static {
         _code_verifier: &str,
     ) -> Result<Vec<NewAccount>, ConnectorError> {
         Err(ConnectorError::invalid("this connector does not use a browser login"))
+    }
+
+    /// OAuth: what the person can do about an error the platform put in the redirect address
+    /// (`error`, `error_description`), such as a product missing from their app.
+    fn login_error_hint(&self, _error: &str, _description: &str) -> Option<String> {
+        None
     }
 
     /// Credentials: check what the person entered and return the accounts it covers.

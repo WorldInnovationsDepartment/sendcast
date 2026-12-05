@@ -1,0 +1,76 @@
+# LinkedIn: post to your personal profile
+
+The LinkedIn connector posts text, images and video to your own LinkedIn profile, through a LinkedIn developer app you create. Company Pages need a separately approved LinkedIn product and are not supported in this version.
+
+## Set up your app
+
+1. Open https://www.linkedin.com/developers/apps and choose **Create app**. LinkedIn asks for a Company Page to associate the app with. Any page you administer works, including a small one made for this. A page admin must verify the app (**Settings → Verify**) before products can be added.
+2. On the **Products** tab add **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn**. Both are self-serve and granted at once.
+3. On the **Auth** tab add Sendcast's redirect address under **Authorized redirect URLs for your app**. Sendcast shows the exact address in **Accounts → Connect → LinkedIn**; it is `<SENDCAST_PUBLIC_URL>/connect/linkedin/callback`.
+4. Copy the **Client ID** and the **Primary Client Secret** from the Auth tab into Sendcast, then choose **Start login** and approve.
+
+Sendcast asks for `openid`, `profile` and `w_member_social`, nothing more. If the app lacks **Share on LinkedIn**, LinkedIn refuses the login and Sendcast says which product to add.
+
+Access lasts 60 days. LinkedIn gives refresh tokens only to approved partner apps, so for a personal app the account shows **reconnect soon** a week before access ends; reconnecting takes one click. If LinkedIn does issue a refresh token, Sendcast uses it and the account renews itself.
+
+## What a post can carry
+
+| | Limit in Sendcast | Source |
+|---|---|---|
+| Text | 3,000 characters | Not stated in the current docs; the limit Postiz and LinkedIn's own composer use. LinkedIn's "text too long" answer is shown as is if it differs |
+| Images | 1 to 20 per post, JPEG, PNG or GIF, up to 10 MB each | 2 to 20 for a multi-image post (multiImage API). The 10 MB cap is Sendcast's own until the first real posts confirm LinkedIn's |
+| Video | 1 per post, MP4, 3 s to 30 min, up to 500 MB | The Videos API page gives both 500 MB and 5 GB; the lower is used |
+| Images and video together | Refused at validation | A post carries either images or one video |
+
+Each image's alternative text is sent as `altText`. Text is sent in LinkedIn's "little" text format: `\ | { } @ [ ] ( ) < > # * _ ~` are escaped, and `#word` becomes a clickable hashtag (a tag of digits only, like `#1`, stays plain text).
+
+Options per target: `visibility` (`public`, the default, or `connections`) and `video_title`.
+
+## How publishing works
+
+1. **Images:** each is registered (`POST /rest/images?action=initializeUpload`), then sent with one `PUT` to the address LinkedIn returns, streamed from disk. A personal token cannot ask whether an image is processed, so the post is created one polling interval (5 s) later; the target is `processing` meanwhile.
+2. **Video:** registered with its size (`POST /rest/videos?action=initializeUpload`). LinkedIn answers with the byte ranges to send; each range is sent with a `PUT` and its `ETag` is saved before the next one. After the last part, the upload is finalised with the ETags in order. The target is `processing` while Sendcast polls `GET /rest/videos/{urn}` every 10 s: `AVAILABLE` creates the post; `PROCESSING_FAILED` fails the target with LinkedIn's `processingFailureReason`.
+3. **Post:** `POST /rest/posts` with the author `urn:li:person:<id>`, the text, the visibility and the media. LinkedIn returns the post's id in the `x-restli-id` header. The target records it and its address, `https://www.linkedin.com/feed/update/<id>/`.
+
+Uploads are invisible on LinkedIn until a post refers to them. A restart in the middle of an upload therefore continues from the next part instead of stopping. Only once the post request has been sent does a restart put the target in `needs_attention`, so nothing is posted twice.
+
+Every request carries `LinkedIn-Version: 202611` and `X-Restli-Protocol-Version: 2.0.0`.
+
+## Decisions taken from Postiz and siar
+
+LinkedIn's current docs left four details open. Both projects publish to LinkedIn in production, so their behaviour settled them:
+
+1. **The member id from `/v2/userinfo` (`sub`) is the person id for posting.** Both build the author as `urn:li:person:{sub}`.
+2. **Images go up in one `PUT` of the whole file** to `uploadUrl`. Postiz notes that splitting an image corrupts it. **Videos go in the parts LinkedIn dictates**, with the ETag of each part passed to `finalizeUpload` (siar reads the `firstByte`/`lastByte` ranges; Postiz uses 2 MB parts).
+3. **Images uploaded with a personal token cannot be polled**, so the post waits a short grace period (Postiz).
+4. **The 3,000-character limit** (Postiz).
+
+Only behaviour was studied; no code was copied.
+
+## Checked against LinkedIn's documentation
+
+Checked on 2026-12-05.
+
+| Fact | Page |
+|---|---|
+| Authorization code flow, `/oauth/v2/authorization` and `/oauth/v2/accessToken`, 60-day access tokens | https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow |
+| Refresh tokens only for approved partners | https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens |
+| OpenID Connect: `openid` `profile`, `/v2/userinfo` with `sub`, `name`, `picture` | https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2 |
+| Share on LinkedIn, `w_member_social` | https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin |
+| Posts API, `x-restli-id`, `commentary`, `content.media.altText` | https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api |
+| Version header `LinkedIn-Version: YYYYMM` | https://learn.microsoft.com/en-us/linkedin/marketing/versioning |
+| Images API, `initializeUpload` | https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api |
+| Multi-image posts, 2 to 20 images | https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/multiimage-post-api |
+| Videos API: initialise, upload parts, finalise with `uploadedPartIds`, `status`, `processingFailureReason`, 3 s to 30 min, MP4 | https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api |
+
+Not confirmed by the docs:
+
+1. The image upload method: the Vector Asset API page that describes it returned 404.
+2. The text limit.
+3. The video size limit: the Videos API page gives both 500 MB and 5 GB.
+
+The first real posts (below) settle them.
+
+## First real posts (task 10.5)
+
+Not yet run. This needs your LinkedIn app: publish one text post, one image post and one video post to your profile and record the results here.

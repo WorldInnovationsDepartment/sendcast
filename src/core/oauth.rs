@@ -132,7 +132,9 @@ pub async fn complete(app: &App, connector_id: &str, cb: &Callback) -> Result<Ve
     })?;
     if let Some(err) = &cb.error {
         let desc = cb.error_description.clone().unwrap_or_default();
-        return Err(login_error(app, connector_id, ConnectorError::invalid(format!("{err}: {desc}"))));
+        let mut e = ConnectorError::invalid(format!("{err}: {desc}"));
+        e.hint = c.login_error_hint(err, &desc);
+        return Err(login_error(app, connector_id, e));
     }
     let Some(verifier) = verifier else {
         return Err(Error::invalid(vec![
@@ -162,7 +164,10 @@ pub fn login_error(app: &App, connector_id: &str, e: ConnectorError) -> Error {
         d.as_ref().and_then(|d| d.oauth.as_ref()).map(|o| o.developer_portal.clone()).unwrap_or_default();
     let lower = e.message.to_lowercase();
     let redirect = app.redirect_uri(connector_id);
-    let (code, hint) = if lower.contains("redirect") {
+    let (code, hint) = if let Some(h) = e.hint.clone().filter(|_| e.class != ErrorClass::Temporary) {
+        // The connector knows what this refusal means (a product missing from the app).
+        ("login_failed", h)
+    } else if lower.contains("redirect") {
         (
             "redirect_mismatch",
             format!(

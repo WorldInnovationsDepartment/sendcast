@@ -297,18 +297,34 @@ pub struct ChunkReader {
     file: tokio::fs::File,
     chunk: usize,
     pub size: u64,
+    /// Bytes left to read when only a range of the file is read.
+    left: Option<u64>,
 }
 
 impl ChunkReader {
     pub async fn open(path: &Path, chunk: usize) -> std::io::Result<ChunkReader> {
         let file = tokio::fs::File::open(path).await?;
         let size = file.metadata().await?.len();
-        Ok(ChunkReader { file, chunk: chunk.clamp(64 * 1024, 8 * 1024 * 1024), size })
+        Ok(ChunkReader { file, chunk: chunk.clamp(64 * 1024, 8 * 1024 * 1024), size, left: None })
+    }
+
+    /// Read only `len` bytes starting at `start` (one part of an upload in parts).
+    pub async fn open_range(path: &Path, chunk: usize, start: u64, len: u64) -> std::io::Result<ChunkReader> {
+        use tokio::io::AsyncSeekExt;
+        let mut r = ChunkReader::open(path, chunk).await?;
+        r.file.seek(std::io::SeekFrom::Start(start)).await?;
+        r.left = Some(len.min(r.size.saturating_sub(start)));
+        Ok(r)
     }
 
     /// The next chunk, or `None` at the end.
     pub async fn next_chunk(&mut self) -> std::io::Result<Option<Bytes>> {
-        let mut buf = vec![0u8; self.chunk];
+        let want = match self.left {
+            Some(0) => return Ok(None),
+            Some(left) => (left as usize).min(self.chunk),
+            None => self.chunk,
+        };
+        let mut buf = vec![0u8; want];
         let mut n = 0;
         while n < buf.len() {
             let r = self.file.read(&mut buf[n..]).await?;
@@ -321,6 +337,9 @@ impl ChunkReader {
             return Ok(None);
         }
         buf.truncate(n);
+        if let Some(left) = self.left.as_mut() {
+            *left -= n as u64;
+        }
         Ok(Some(Bytes::from(buf)))
     }
 

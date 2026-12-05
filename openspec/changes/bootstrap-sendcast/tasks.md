@@ -75,10 +75,10 @@
 
 ## 10. LinkedIn connector
 
-- [ ] 10.1 Confirm the login products and scopes, the Posts API version header, the image and video upload steps and their limits against LinkedIn's current documentation, and write `docs/connectors/linkedin.md` with the setup steps for a person's own app; verify the document cites the pages it was checked against with the date
-- [ ] 10.2 Implement the descriptor, login, account lookup, refresh when a token is issued and the `reconnect_soon` path; verify stand-in tests for the connect, missing-product and no-refresh-token scenarios
-- [ ] 10.3 Implement text and image posts with alternative text and the mixed-media validation; verify stand-in tests for the text, too-long, single-image, several-images and video-plus-image scenarios
-- [ ] 10.4 Implement video posts (upload in parts with saved progress, finalise, poll, then create the post); verify stand-in tests for the video-post and video-rejected scenarios, and for a restart in the middle of the upload
+- [x] 10.1 Confirm the login products and scopes, the Posts API version header, the image and video upload steps and their limits against LinkedIn's current documentation, and write `docs/connectors/linkedin.md` with the setup steps for a person's own app; verify the document cites the pages it was checked against with the date
+- [x] 10.2 Implement the descriptor, login, account lookup, refresh when a token is issued and the `reconnect_soon` path; verify stand-in tests for the connect, missing-product and no-refresh-token scenarios
+- [x] 10.3 Implement text and image posts with alternative text and the mixed-media validation; verify stand-in tests for the text, too-long, single-image, several-images and video-plus-image scenarios
+- [x] 10.4 Implement video posts (upload in parts with saved progress, finalise, poll, then create the post); verify stand-in tests for the video-post and video-rejected scenarios, and for a restart in the middle of the upload
 - [ ] 10.5 Publish one text post, one image post and one video post to a real LinkedIn profile and record the results in `docs/connectors/linkedin.md`
 
 ## 11. X connector
