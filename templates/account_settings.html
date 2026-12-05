@@ -13,7 +13,9 @@
     </label>
     {% endfor %}
     <button type="submit">Save</button>
+    <button type="button" class="secondary" data-op="check-account" data-account-id="{{ id }}">Test connection</button>
   </form>
   <div class="errors" id="settings-errors"></div>
+  <div class="result small"></div>
 </section>
 {% endblock %}

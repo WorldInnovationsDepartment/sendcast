@@ -87,7 +87,11 @@ const SETTINGS: &[(&str, &str, &[&str])] = &[
     ("image_path", "The image path", &["slug", "name", "stem", "ext", "year", "month", "day"]),
     ("video_path", "The video path", &["slug", "name", "stem", "ext", "year", "month", "day"]),
     ("media_prefix", "The public media prefix", &[]),
-    ("header", "The header template", &["title", "slug", "date", "tags", "description", "cover", "cover_alt"]),
+    (
+        "header",
+        "The header template",
+        &["title", "slug", "date", "tags", "description", "cover", "cover_alt"],
+    ),
     ("commit_message", "The commit message", &["title", "slug"]),
     ("article_url", "The article address", &["slug", "year", "month", "day"]),
 ];
@@ -164,9 +168,12 @@ impl Layout {
                         allowed.iter().map(|a| format!("{{{a}}}")).collect::<Vec<_>>().join(", ")
                     };
                     out.push(
-                        Problem::new("unknown_placeholder", format!("{label} uses {{{name}}}, which is not a placeholder"))
-                            .at(*key)
-                            .hint(format!("Placeholders it can use: {list}.")),
+                        Problem::new(
+                            "unknown_placeholder",
+                            format!("{label} uses {{{name}}}, which is not a placeholder"),
+                        )
+                        .at(*key)
+                        .hint(format!("Placeholders it can use: {list}.")),
                     );
                 }
             }
@@ -183,16 +190,22 @@ impl Layout {
         }
         if !self.article_path.contains("{slug}") {
             out.push(
-                Problem::new("slug_missing", "The article path must contain {slug}, or every article gets the same file")
-                    .at("article_path"),
+                Problem::new(
+                    "slug_missing",
+                    "The article path must contain {slug}, or every article gets the same file",
+                )
+                .at("article_path"),
             );
         }
         for key in ["image_path", "video_path"] {
             let p = self.get(key);
             if !p.contains("{name}") && !p.contains("{stem}") {
                 out.push(
-                    Problem::new("name_missing", "A media path must contain {name} or {stem}, or the files overwrite each other")
-                        .at(key),
+                    Problem::new(
+                        "name_missing",
+                        "A media path must contain {name} or {stem}, or the files overwrite each other",
+                    )
+                    .at(key),
                 );
             }
         }
@@ -206,9 +219,12 @@ impl Layout {
         for line in self.header.lines() {
             if line.contains("\"{") || line.contains("'{") {
                 out.push(
-                    Problem::new("quoted_placeholder", format!("Header line '{}' quotes a placeholder", line.trim()))
-                        .at("header")
-                        .hint("Write placeholders without quotes; Sendcast quotes values when YAML needs it."),
+                    Problem::new(
+                        "quoted_placeholder",
+                        format!("Header line '{}' quotes a placeholder", line.trim()),
+                    )
+                    .at("header")
+                    .hint("Write placeholders without quotes; Sendcast quotes values when YAML needs it."),
                 );
             }
         }
@@ -219,7 +235,9 @@ impl Layout {
                 _ => out.push(
                     Problem::new(
                         "bad_limit",
-                        format!("The size limit must be a whole number of MB from 1 to {GITHUB_FILE_LIMIT_MB}"),
+                        format!(
+                            "The size limit must be a whole number of MB from 1 to {GITHUB_FILE_LIMIT_MB}"
+                        ),
                     )
                     .at("max_file_mb")
                     .hint(format!("GitHub refuses single files above {GITHUB_FILE_LIMIT_MB} MB.")),
@@ -291,8 +309,10 @@ fn slug_ok(s: &str) -> bool {
 /// A file name safe in a path and an address: spaces and odd characters become hyphens.
 fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let s: String =
-        base.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
+    let s: String = base
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' })
+        .collect();
     s.trim_matches('-').to_string()
 }
 
@@ -301,9 +321,9 @@ fn yaml_scalar(s: &str) -> String {
     if s.contains('\n') || s.contains('\r') {
         return serde_json::to_string(s).unwrap_or_default();
     }
-    serde_yaml_ng::to_string(s).map(|y| y.trim_end().to_string()).unwrap_or_else(|_| {
-        serde_json::to_string(s).unwrap_or_default()
-    })
+    serde_yaml_ng::to_string(s)
+        .map(|y| y.trim_end().to_string())
+        .unwrap_or_else(|_| serde_json::to_string(s).unwrap_or_default())
 }
 
 /// A YAML flow sequence on one line: `[agents, "a, b"]`.
@@ -315,7 +335,10 @@ fn yaml_list(items: &[String]) -> String {
                 && t.chars().next().is_some_and(char::is_alphanumeric)
                 && t.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
                 && !t.ends_with(' ')
-                && !matches!(t.to_lowercase().as_str(), "true" | "false" | "null" | "yes" | "no" | "on" | "off")
+                && !matches!(
+                    t.to_lowercase().as_str(),
+                    "true" | "false" | "null" | "yes" | "no" | "on" | "off"
+                )
                 && t.parse::<f64>().is_err();
             if plain { t.clone() } else { serde_json::to_string(t).unwrap_or_default() }
         })
@@ -371,10 +394,19 @@ pub fn place_files(layout: &Layout, options: &SiteOptions, parts: &[Part]) -> Ve
             Some((s, e)) => (s.to_string(), e.to_string()),
             None => (name.clone(), String::new()),
         };
-        let pattern = if f.kind == crate::media::MediaKind::Video { &layout.video_path } else { &layout.image_path };
+        let pattern =
+            if f.kind == crate::media::MediaKind::Video { &layout.video_path } else { &layout.image_path };
         let path = fill(
             pattern,
-            &[("slug", &slug), ("name", &name), ("stem", &stem), ("ext", &ext), ("year", &y), ("month", &m), ("day", &d)],
+            &[
+                ("slug", &slug),
+                ("name", &name),
+                ("stem", &stem),
+                ("ext", &ext),
+                ("year", &y),
+                ("month", &m),
+                ("day", &d),
+            ],
         );
         out.push(PlacedFile { address: media_address(&layout.media_prefix, &path), media: f.clone(), path });
     }
@@ -396,7 +428,14 @@ pub fn build(layout: &Layout, content: &TargetContent) -> Result<Article, Vec<Pr
                 .hint("Use lowercase letters, digits and hyphens, like technically-my-father."),
         );
     }
-    let date = o.date.clone().unwrap_or_default();
+    // Without a date or a publish time (a draft being checked), today stands in for the publish day.
+    let date = o.date.clone().filter(|d| !d.trim().is_empty()).unwrap_or_else(|| {
+        let at = content.publish_at.unwrap_or_else(|| chrono::Utc::now().timestamp());
+        chrono::DateTime::from_timestamp(at + content.utc_offset_secs as i64, 0)
+            .unwrap_or_default()
+            .format("%Y-%m-%d")
+            .to_string()
+    });
     let Some((y, m, d)) = ymd(&date) else {
         problems.push(
             Problem::new("bad_date", format!("'{date}' is not a date"))
@@ -418,7 +457,9 @@ pub fn build(layout: &Layout, content: &TargetContent) -> Result<Article, Vec<Pr
                     cover_alt = f.media.alt.clone().filter(|s| !s.trim().is_empty());
                 }
             }
-            Some(_) => problems.push(Problem::new("bad_cover", "The cover must be an image").at("options.cover")),
+            Some(_) => {
+                problems.push(Problem::new("bad_cover", "The cover must be an image").at("options.cover"))
+            }
             None => problems.push(
                 Problem::new("unknown_cover", format!("No attached image is '{c}'"))
                     .at("options.cover")
@@ -430,8 +471,14 @@ pub fn build(layout: &Layout, content: &TargetContent) -> Result<Article, Vec<Pr
         return Err(problems);
     }
 
-    let tags: Vec<String> =
-        o.tags.clone().unwrap_or_default().into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    let tags: Vec<String> = o
+        .tags
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
     let values: BTreeMap<&str, Option<String>> = BTreeMap::from([
         ("title", Some(yaml_scalar(o.title.trim()))),
         ("slug", Some(yaml_scalar(&slug))),
@@ -552,7 +599,12 @@ impl GitHub<'_> {
         self.send(self.req(reqwest::Method::GET, url), expected).await
     }
 
-    async fn post(&self, segments: &[&str], body: &Value, expected: &[u16]) -> Result<Answer, ConnectorError> {
+    async fn post(
+        &self,
+        segments: &[&str],
+        body: &Value,
+        expected: &[u16],
+    ) -> Result<Answer, ConnectorError> {
         let url = self.url(segments)?;
         self.send(self.req(reqwest::Method::POST, url).json(body), expected).await
     }
@@ -601,7 +653,10 @@ impl GitHub<'_> {
         let encoded = reader.into_stream().map(|chunk| {
             chunk.map(|c| bytes::Bytes::from(base64::engine::general_purpose::STANDARD.encode(&c)))
         });
-        let stream = futures_util::stream::once(async move { Ok::<_, std::io::Error>(bytes::Bytes::from_static(head)) })
+        let stream =
+            futures_util::stream::once(
+                async move { Ok::<_, std::io::Error>(bytes::Bytes::from_static(head)) },
+            )
             .chain(encoded)
             .chain(futures_util::stream::once(async move { Ok(bytes::Bytes::from_static(tail)) }));
         let len = head.len() as u64 + f.size.div_ceil(3) * 4 + tail.len() as u64;
@@ -625,8 +680,9 @@ impl GitHub<'_> {
     }
 
     async fn commit(&self, message: &str, tree: &str, parent: &str) -> Result<String, ConnectorError> {
-        let a =
-            self.post(&["git/commits"], &json!({"message": message, "tree": tree, "parents": [parent]}), &[]).await?;
+        let a = self
+            .post(&["git/commits"], &json!({"message": message, "tree": tree, "parents": [parent]}), &[])
+            .await?;
         sha_of(&a.body["sha"])
     }
 
@@ -660,7 +716,9 @@ impl GitHub<'_> {
 }
 
 fn sha_of(v: &Value) -> Result<String, ConnectorError> {
-    v.as_str().map(String::from).ok_or_else(|| ConnectorError::unknown(format!("{NAME}: GitHub's answer had no id")))
+    v.as_str()
+        .map(String::from)
+        .ok_or_else(|| ConnectorError::unknown(format!("{NAME}: GitHub's answer had no id")))
 }
 
 /// `owner/name` from what a person types: the name itself or the repository's address.
@@ -673,7 +731,9 @@ fn repository_of(input: &str) -> Option<String> {
         .or_else(|| s.strip_prefix("git@github.com:"))
         .unwrap_or(s);
     let (owner, name) = s.split_once('/')?;
-    let ok = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let ok = |p: &str| {
+        !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
     (ok(owner) && ok(name)).then(|| format!("{owner}/{name}"))
 }
 
@@ -832,7 +892,12 @@ impl Connector for GitSite {
         }])
     }
 
-    async fn check(&self, http: &reqwest::Client, _account: &AccountView, secret: &Value) -> Result<(), ConnectorError> {
+    async fn check(
+        &self,
+        http: &reqwest::Client,
+        _account: &AccountView,
+        secret: &Value,
+    ) -> Result<(), ConnectorError> {
         let site = Site::from_secret(secret)?;
         self.host(http, &site).check().await
     }
@@ -843,7 +908,8 @@ impl Connector for GitSite {
 
     fn settings_sample(&self, account: &AccountView, now: i64) -> Vec<String> {
         let layout = Layout::from_settings(&account.settings);
-        let date = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default().format("%Y-%m-%d").to_string();
+        let date =
+            chrono::DateTime::from_timestamp(now, 0).unwrap_or_default().format("%Y-%m-%d").to_string();
         let file = |name: &str, kind, mime: &str| MediaFile {
             id: name.into(),
             name: name.into(),
@@ -871,7 +937,8 @@ impl Connector for GitSite {
         };
         match build(&layout, &content) {
             Ok(a) => {
-                let mut out = vec![format!("A sample article \"Hello World\" would be committed to {}", a.path)];
+                let mut out =
+                    vec![format!("A sample article \"Hello World\" would be committed to {}", a.path)];
                 for f in &a.files {
                     out.push(format!("{} → {} (served at {})", f.media.name, f.path, f.address));
                 }
@@ -935,9 +1002,12 @@ impl Connector for GitSite {
         for f in &article.files {
             if !seen.insert(f.path.clone()) {
                 problems.push(
-                    Problem::new("same_path", format!("Two attached files would both be saved as {}", f.path))
-                        .at("parts[0].media")
-                        .hint("Rename one of the files before staging it."),
+                    Problem::new(
+                        "same_path",
+                        format!("Two attached files would both be saved as {}", f.path),
+                    )
+                    .at("parts[0].media")
+                    .hint("Rename one of the files before staging it."),
                 );
             }
         }
@@ -971,7 +1041,10 @@ impl Connector for GitSite {
                     } else {
                         format!(" aria-label=\"{}\"", alt.replace('&', "&amp;").replace('"', "&quot;"))
                     };
-                    format!("<video controls playsinline preload=\"metadata\" src=\"{}\"{label}></video>", f.address)
+                    format!(
+                        "<video controls playsinline preload=\"metadata\" src=\"{}\"{label}></video>",
+                        f.address
+                    )
                 } else {
                     format!("![{}]({})", alt.replace(['[', ']'], ""), f.address)
                 };
@@ -997,7 +1070,8 @@ impl Connector for GitSite {
         if let Some(c) = &progress.published {
             return Ok(Outcome::Published { id: c.clone(), url: Some(article.url) });
         }
-        let gh = self.host(&cx.http, &site);
+        let http = cx.http.clone();
+        let gh = self.host(&http, &site);
 
         // 1. Blobs, each saved as soon as GitHub has it; a retry skips those already sent.
         if !progress.blobs.contains_key(&article.path) {

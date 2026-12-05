@@ -62,3 +62,23 @@ export function localInput(days) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T09:30`;
 }
+
+/** A small MP4 the server can read (1280×720, 3 s): ftyp, mdat, then moov. */
+export function mp4(name = 'demo.mp4') {
+  const box = (type, body) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(body.length + 8, 0);
+    head.write(type, 4, 'latin1');
+    return Buffer.concat([head, body]);
+  };
+  const ftyp = Buffer.concat([Buffer.from('isom'), Buffer.from([0, 0, 2, 0]), Buffer.from('isommp41')]);
+  const mvhd = Buffer.alloc(100);
+  mvhd.writeUInt32BE(1000, 12);
+  mvhd.writeUInt32BE(3000, 16);
+  const tkhd = Buffer.alloc(84);
+  tkhd.writeUInt32BE(1280 << 16 >>> 0, 76);
+  tkhd.writeUInt32BE(720 << 16 >>> 0, 80);
+  const moov = box('moov', Buffer.concat([box('mvhd', mvhd), box('trak', box('tkhd', tkhd))]));
+  const buffer = Buffer.concat([box('ftyp', ftyp), box('mdat', Buffer.alloc(2048)), moov]);
+  return { name, mimeType: 'video/mp4', buffer };
+}

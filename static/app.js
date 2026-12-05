@@ -91,8 +91,11 @@ document.addEventListener('click', async (e) => {
       setTimeout(() => location.reload(), 600);
     } else if (op === 'check-account') {
       const r = await api('check-account', { account_id: b.dataset.accountId });
-      const out = b.closest('li').querySelector('.result');
-      if (out) out.textContent = r.works ? 'Works' : 'Problem: ' + r.problem;
+      const out = (b.closest('li') || b.closest('section') || document).querySelector('.result');
+      if (out) {
+        out.replaceChildren(r.works ? 'Works' : 'Problem: ' + r.problem);
+        if (r.sample && r.sample.length) out.append(el('ul', { class: 'sample' }, r.sample.map((line) => el('li', {}, line))));
+      }
       flash(r.works ? 'The account works' : 'The account has a problem: ' + r.problem, !r.works);
     } else if (op === 'disconnect-account') {
       const id = b.dataset.accountId;

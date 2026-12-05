@@ -209,6 +209,7 @@ document.addEventListener('DOMContentLoaded', () => {
           try { await api('cancel-target', { target_id: t.id }); location.reload(); } catch (err) { flash(problems(err)[0].message, true); }
         } }, 'Cancel for this account') : null));
     }
+    box.append(el('div', { class: 'inserts row', 'data-inserts': acc }));
     box.append(el('div', { class: 'errors', 'data-errors': acc }), el('div', { class: 'preview', 'data-preview': acc }));
     return box;
   }
@@ -263,10 +264,40 @@ document.addEventListener('DOMContentLoaded', () => {
         c.classList.toggle('over', !!(count && count.length > count.limit));
       });
       showErrors(box.querySelector('[data-errors]'), { errors: t ? t.problems : [] });
+      insertButtons(acc, box.querySelector('[data-inserts]'), (t && t.inserts) || []);
     }
     // Problems not tied to one target (time, accounts) go above the buttons.
     const general = (r.problems || []).filter((p) => !(p.path || '').startsWith('targets['));
     showErrors('blocking', { errors: general });
+  }
+
+  // Site articles: put an attached file into the article's own text at its public address.
+  function insertButtons(acc, box, inserts) {
+    if (!box) return;
+    const nameOf = (id) => (media[id] || {}).name || id;
+    box.replaceChildren(...inserts.flatMap((s) => {
+      const f = media[s.media_id] || {};
+      const out = [el('button', { type: 'button', class: 'secondary small', 'data-insert': s.media_id, title: s.address, onclick: () => insertInto(acc, s.text) }, 'Insert ' + nameOf(s.media_id))];
+      if ((f.kind || (f.mime || '').split('/')[0]) === 'image') {
+        const on = (state.options[acc] || {}).cover === s.media_id;
+        out.push(el('button', { type: 'button', class: 'secondary small', 'data-cover': s.media_id, disabled: on || null, onclick: () => {
+          (state.options[acc] || (state.options[acc] = {})).cover = s.media_id; render();
+        } }, on ? 'Cover' : 'Use as cover'));
+      }
+      return out;
+    }));
+  }
+
+  function insertInto(acc, snippet) {
+    // The insert is for this site only, so the target gets its own text first.
+    if (!state.own[acc]) state.own[acc] = [{ text: state.text, media: state.media.map((m) => ({ ...m })) }];
+    const part = state.own[acc][0];
+    const ta = targetsBox.querySelector(`[data-account-id="${CSS.escape(acc)}"] textarea[data-part="0"]`);
+    const at = ta && document.activeElement === ta ? ta.selectionStart : part.text.length;
+    const before = part.text.slice(0, at);
+    const sep = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
+    part.text = before + sep + snippet + '\n' + part.text.slice(at);
+    render();
   }
 
   let timer = null;

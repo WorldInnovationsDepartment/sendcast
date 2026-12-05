@@ -238,7 +238,9 @@ pub fn update_settings(app: &App, id: &str, given: &Value) -> Result<Account> {
     let a = get(app, id)?;
     let connector = app.registry.get(&a.connector).ok_or_else(|| Error::internal("connector missing"))?;
     let Some(given) = given.as_object() else {
-        return Err(Error::invalid(vec![Problem::new("bad_input", "Settings must be an object").at("settings")]));
+        return Err(Error::invalid(vec![
+            Problem::new("bad_input", "Settings must be an object").at("settings"),
+        ]));
     };
     let mut merged = a.settings.as_object().cloned().unwrap_or_default();
     for (k, v) in given {

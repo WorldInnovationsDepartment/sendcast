@@ -293,6 +293,37 @@ pub async fn fake_platform() -> Standin {
     s
 }
 
+/// A stand-in for GitHub serving one empty repository, `octo/site` on `main`, that accepts every
+/// commit (demos and browser tests; the connector's own tests use a stricter one).
+pub async fn github_site() -> Standin {
+    let s = Standin::start().await;
+    let repo = "/repos/octo/site";
+    let head = Arc::new(Mutex::new("c0".to_string()));
+    s.on("GET", repo, |_| Reply::ok(json!({"full_name": "octo/site"})));
+    let h = head.clone();
+    s.on("GET", &format!("{repo}/git/ref/heads/main"), move |_| {
+        Reply::ok(json!({"object": {"sha": h.lock().unwrap().clone()}}))
+    });
+    s.on("GET", &format!("{repo}/git/commits/{{}}"), |r| {
+        Reply::ok(json!({"tree": {"sha": format!("t-{}", r.path.rsplit('/').next().unwrap_or(""))}}))
+    });
+    s.on("GET", &format!("{repo}/contents/*"), |_| Reply::json(404, json!({"message": "Not Found"})));
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for kind in ["blobs", "trees", "commits"] {
+        let n = n.clone();
+        s.on("POST", &format!("{repo}/git/{kind}"), move |_| {
+            let i = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Reply::json(201, json!({"sha": format!("{kind}-{i}")}))
+        });
+    }
+    s.on("PATCH", &format!("{repo}/git/refs/heads/main"), move |r| {
+        let sha = r.json()["sha"].as_str().unwrap_or("").to_string();
+        *head.lock().unwrap() = sha.clone();
+        Reply::ok(json!({"object": {"sha": sha}}))
+    });
+    s
+}
+
 // ---------------------------------------------------------------------------------------------
 // Instances for tests
 
@@ -312,10 +343,16 @@ pub async fn test_app_with(fake_base: &str) -> (Arc<App>, tempfile::TempDir) {
 }
 
 /// An instance with the given connectors instead of the fake one.
-pub async fn test_app_using(connectors: Vec<Arc<dyn crate::connectors::Connector>>) -> (Arc<App>, tempfile::TempDir) {
+pub async fn test_app_using(
+    connectors: Vec<Arc<dyn crate::connectors::Connector>>,
+) -> (Arc<App>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let app =
-        App::open_with(Config::for_dir(dir.path()), Registry::with(connectors), Arc::new(ManualClock::at(T0))).unwrap();
+    let app = App::open_with(
+        Config::for_dir(dir.path()),
+        Registry::with(connectors),
+        Arc::new(ManualClock::at(T0)),
+    )
+    .unwrap();
     (app, dir)
 }
 

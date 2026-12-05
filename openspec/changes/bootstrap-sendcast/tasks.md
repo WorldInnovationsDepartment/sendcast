@@ -69,7 +69,7 @@
 - [x] 9.2 Build the accounts screens (platform app keys, guided connection with the redirect address to copy, check, disconnect) driven by connector declarations; verify a browser test connects an account of the fake connector from start to finish
 - [x] 9.3 Build the groups screen (create, rename, delete, membership); verify a browser test for the add-account-to-group scenario
 - [x] 9.4 Build the composer: account and group selection, shared text, media upload with progress, schedule, publish now and save draft; verify browser tests for the schedule-to-a-group and save-a-draft scenarios
-- [ ] 9.5 Add per-target own content, connector-declared option fields, thread parts, live counters and errors from the validation operation, and the plain preview; verify browser tests for the different-text, site-fields, thread, over-the-limit and blocked-schedule scenarios
+- [x] 9.5 Add per-target own content, connector-declared option fields, thread parts, live counters and errors from the validation operation, and the plain preview; verify browser tests for the different-text, site-fields, thread, over-the-limit and blocked-schedule scenarios
 - [x] 9.6 Build the calendar (month and list views, filters by account and group, open in composer, target states with retry); verify browser tests for the scenarios under "Calendar of posts"
 - [x] 9.7 Verify the composer on a 390-pixel-wide screen: a post can be written, given media and scheduled without horizontal scrolling
 
@@ -92,11 +92,11 @@
 
 ## 12. git-site connector
 
-- [ ] 12.1 Confirm the fine-grained token permissions, the Git Data API steps and the size limit for a single file against GitHub's current documentation, and write `docs/connectors/git-site.md` with the setup steps and the author's site as the worked layout; verify the document cites the pages it was checked against with the date
-- [ ] 12.2 Implement the descriptor, the connection check (read and write on the repository) and the layout settings with placeholder validation and a "test connection" that shows the paths of a sample article; verify stand-in tests for the connected, cannot-write, own-layout and unknown-placeholder scenarios
-- [ ] 12.3 Implement the article fields (title, slug from title, description, tags, cover, date) and the header template filled through a YAML encoder; verify tests for the slug, missing-title, header-filled and special-characters scenarios
-- [ ] 12.4 Implement publishing as one commit (streamed base64 blobs, tree, commit, branch move, rebuild when the branch moved, never forced) with the per-file size limit and the existing-file check and update mode; verify stand-in tests for each scenario under the commit, size-limit and overwrite requirements
-- [ ] 12.5 Implement "insert into text" for images and video in the composer using the site's public media prefix; verify a browser test inserts a video element with the expected address
+- [x] 12.1 Confirm the fine-grained token permissions, the Git Data API steps and the size limit for a single file against GitHub's current documentation, and write `docs/connectors/git-site.md` with the setup steps and the author's site as the worked layout; verify the document cites the pages it was checked against with the date
+- [x] 12.2 Implement the descriptor, the connection check (read and write on the repository) and the layout settings with placeholder validation and a "test connection" that shows the paths of a sample article; verify stand-in tests for the connected, cannot-write, own-layout and unknown-placeholder scenarios
+- [x] 12.3 Implement the article fields (title, slug from title, description, tags, cover, date) and the header template filled through a YAML encoder; verify tests for the slug, missing-title, header-filled and special-characters scenarios
+- [x] 12.4 Implement publishing as one commit (streamed base64 blobs, tree, commit, branch move, rebuild when the branch moved, never forced) with the per-file size limit and the existing-file check and update mode; verify stand-in tests for each scenario under the commit, size-limit and overwrite requirements
+- [x] 12.5 Implement "insert into text" for images and video in the composer using the site's public media prefix; verify a browser test inserts a video element with the expected address
 - [ ] 12.6 Publish one article with an image and a video to a test branch of the author's site repository, build the site locally from that branch, and record the result in `docs/connectors/git-site.md`
 
 ## 13. Footprint and releases
