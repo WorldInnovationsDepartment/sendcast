@@ -20,6 +20,7 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 | [Mastodon](mastodon.md) | Server address and access token | An account on any Mastodon server and an access token from its Development settings | 5 min | None | Not yet verified in Sendcast |
 | [Lemmy](lemmy.md) | Server address, username or email and password | An account on any Lemmy server that may post in the community | 5 min | None | Not yet verified in Sendcast |
+| [Nostr](nostr.md) | Private key and relays | Your Nostr private key (`nsec1…` or hex) and the addresses of the relays to publish to | 5 min | None; each relay decides what it accepts | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 

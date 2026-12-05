@@ -27,6 +27,7 @@ pub mod lemmy;
 pub mod linkedin;
 pub mod mastodon;
 pub mod moltbook;
+pub mod nostr;
 pub mod skool;
 pub mod slack;
 pub mod telegram;
@@ -712,6 +713,7 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(farcaster::Farcaster::default()),
     || Arc::new(mastodon::Mastodon),
     || Arc::new(lemmy::Lemmy),
+    || Arc::new(nostr::Nostr::default()),
 ];
 
 #[derive(Clone)]
