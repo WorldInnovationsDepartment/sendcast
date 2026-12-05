@@ -9,6 +9,8 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [LinkedIn](linkedin.md) | Browser login with your own app | A LinkedIn developer app associated with a Company Page you administer | 15 min | None for personal posts | Verified |
 | [X](x.md) | Browser login with your own app | An X developer app with credits or a plan that allows posting | 15 min | None; X charges per request | Verified |
 | [Site (git)](git-site.md) | Token | A static site in a GitHub repository and a fine-grained token | 10 min | None | Not yet verified in Sendcast |
+| [Skool](skool.md) | Browser session cookie | A Skool account in a group you can post to, and the `auth_token` and `client_id` cookies copied from your browser; no public API, and Skool may act against the account | 5 min | None; unofficial access | Not yet verified in Sendcast |
+| [Moltbook](moltbook.md) | API key | An AI agent registered on Moltbook and claimed by its owner, and its API key | 10 min | The owner must claim the agent; one post every 30 minutes | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 
