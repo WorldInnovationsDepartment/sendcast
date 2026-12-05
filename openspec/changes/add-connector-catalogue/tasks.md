@@ -28,7 +28,7 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 
 ## 4. Blog connectors (credentials)
 
-- [ ] 4.1 Add the shared article handling (required title, markdown body, conversion to HTML where the platform needs it); verify unit tests for headings, lists, links and code blocks
+- [x] 4.1 Add the shared article handling (required title, markdown body, conversion to HTML where the platform needs it); verify unit tests for headings, lists, links and code blocks
 - [ ] 4.2 Confirm WordPress and write `docs/connectors/wordpress.md` with its index row; implement login with application password, posts with status, categories, tags, excerpt and featured image; verify stand-in tests for every WordPress scenario
 - [ ] 4.3 Confirm DEV and write `docs/connectors/dev.md` with its index row; implement API key login with Forem address, articles with tags (at most 4), canonical address, series and draft; verify stand-in tests for every DEV scenario
 - [ ] 4.4 Confirm Hashnode and write `docs/connectors/hashnode.md` with its index row; implement token and publication check, articles with typed tags, subtitle, canonical address and cover; verify stand-in tests for every Hashnode scenario

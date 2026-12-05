@@ -20,6 +20,8 @@ use crate::store::Store;
 pub enum MediaKind {
     Image,
     Video,
+    /// A PDF document (a LinkedIn carousel).
+    Document,
 }
 
 impl MediaKind {
@@ -27,12 +29,14 @@ impl MediaKind {
         match self {
             MediaKind::Image => "image",
             MediaKind::Video => "video",
+            MediaKind::Document => "document",
         }
     }
     pub fn parse(s: &str) -> Option<MediaKind> {
         match s {
             "image" => Some(MediaKind::Image),
             "video" => Some(MediaKind::Video),
+            "document" => Some(MediaKind::Document),
             _ => None,
         }
     }

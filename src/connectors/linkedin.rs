@@ -400,6 +400,9 @@ impl Connector for LinkedIn {
                 max_video_secs: Some(30 * 60),
                 image_types: vec!["image/jpeg".into(), "image/png".into(), "image/gif".into()],
                 video_types: vec!["video/mp4".into()],
+                max_documents: 0,
+                max_document_bytes: 0,
+                documents_mix: false,
             },
             thread: None,
             processing_timeout_secs: 30 * 60,
@@ -416,6 +419,8 @@ impl Connector for LinkedIn {
                 "On the Auth tab add {redirect_uri} under Authorized redirect URLs.".into(),
                 "Copy the Client ID and the Primary Client Secret from the Auth tab into Sendcast.".into(),
             ],
+            app_family: None,
+            choose_accounts: false,
             guide: "docs/connectors/linkedin.md".into(),
             verification: Verification::Verified {
                 date: "2026-12-05".into(),

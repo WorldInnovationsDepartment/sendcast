@@ -279,6 +279,9 @@ fn declaration_checks(
     counts
 }
 
+/// The one document type.
+static PDF: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| vec!["application/pdf".into()]);
+
 fn media_checks(d: &Descriptor, part: &Part, at: &dyn Fn(&str) -> String, problems: &mut Vec<Problem>) {
     let rules = &d.media;
     let name = &d.name;
@@ -293,6 +296,49 @@ fn media_checks(d: &Descriptor, part: &Part, at: &dyn Fn(&str) -> String, proble
         problems.push(
             Problem::new("media_not_supported", format!("{name} does not take video")).at(at(".media")),
         );
+    }
+    let documents: Vec<&MediaFile> = part.media.iter().filter(|m| m.kind == MediaKind::Document).collect();
+    if !documents.is_empty() && (rules.max_documents == 0 || !rules.kinds.contains(&MediaKind::Document)) {
+        let takes = match (rules.kinds.contains(&MediaKind::Image), rules.kinds.contains(&MediaKind::Video)) {
+            (true, true) => "images and video only",
+            (true, false) => "images only",
+            (false, true) => "video only",
+            (false, false) => "no media",
+        };
+        problems.push(
+            Problem::new(
+                "media_not_supported",
+                format!("{name} does not take documents; it accepts {takes}"),
+            )
+            .at(at(".media")),
+        );
+    } else if !documents.is_empty() {
+        if documents.len() > rules.max_documents {
+            problems.push(
+                Problem::new(
+                    "too_many_documents",
+                    format!(
+                        "{name} takes at most {} document; this has {}",
+                        rules.max_documents,
+                        documents.len()
+                    ),
+                )
+                .at(at(".media")),
+            );
+        }
+        if !rules.documents_mix && (!images.is_empty() || !videos.is_empty()) {
+            let what = match (rules.max_images > 0, rules.max_videos > 0) {
+                (true, true) => "either one document, images or one video",
+                (true, false) => "either one document or images",
+                (false, true) => "either one document or one video",
+                (false, false) => "one document",
+            };
+            problems.push(
+                Problem::new("mixed_media", format!("A {name} post carries {what}, not a mix"))
+                    .at(at(".media"))
+                    .hint("Remove the document or the other media, or give this account its own content."),
+            );
+        }
     }
     if !images.is_empty() && !videos.is_empty() && !rules.mix {
         problems.push(
@@ -325,6 +371,7 @@ fn media_checks(d: &Descriptor, part: &Part, at: &dyn Fn(&str) -> String, proble
         let (max, types) = match m.kind {
             MediaKind::Image => (rules.max_image_bytes, &rules.image_types),
             MediaKind::Video => (rules.max_video_bytes, &rules.video_types),
+            MediaKind::Document => (rules.max_document_bytes, &*PDF),
         };
         if !rules.kinds.contains(&m.kind) {
             continue;

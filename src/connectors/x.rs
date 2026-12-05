@@ -326,6 +326,9 @@ impl Connector for X {
                 max_video_secs: Some(20 * 60),
                 image_types: vec!["image/jpeg".into(), "image/png".into(), "image/gif".into(), "image/webp".into()],
                 video_types: vec!["video/mp4".into(), "video/quicktime".into()],
+                max_documents: 0,
+                max_document_bytes: 0,
+                documents_mix: false,
             },
             thread: Some(ThreadRules { max_parts: 25 }),
             processing_timeout_secs: 30 * 60,
@@ -350,6 +353,8 @@ impl Connector for X {
                 "Add {redirect_uri} as the Callback URI / Redirect URL, and any website address.".into(),
                 "Copy the OAuth 2.0 Client ID and Client Secret into Sendcast.".into(),
             ],
+            app_family: None,
+            choose_accounts: false,
             guide: GUIDE.into(),
             verification: Verification::Verified {
                 date: "2026-12-05".into(),

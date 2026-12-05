@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::error::Problem;
 use crate::media::{ChunkReader, MediaKind};
 
+pub mod article;
 pub mod banned;
 pub mod errors;
 pub mod fake;
@@ -99,6 +100,14 @@ pub struct MediaRules {
     pub max_video_secs: Option<u32>,
     pub image_types: Vec<String>,
     pub video_types: Vec<String>,
+    /// Most PDF documents per post or part; 0 when the connector takes none.
+    #[serde(default)]
+    pub max_documents: usize,
+    #[serde(default)]
+    pub max_document_bytes: u64,
+    /// Whether a document may be combined with images or video in one post or part.
+    #[serde(default)]
+    pub documents_mix: bool,
 }
 
 impl MediaRules {
@@ -113,6 +122,9 @@ impl MediaRules {
             max_video_secs: None,
             image_types: vec![],
             video_types: vec![],
+            max_documents: 0,
+            max_document_bytes: 0,
+            documents_mix: false,
         }
     }
 }
@@ -203,6 +215,14 @@ pub struct Descriptor {
     /// Steps that prepare the platform side, shown in the connection flow. `{redirect_uri}` is
     /// replaced with this instance's redirect address.
     pub setup_steps: Vec<String>,
+    /// The developer app family whose app keys this connector uses (`meta` for Facebook, both
+    /// Instagram logins and Threads). `None`: the connector's own keys, stored under its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_family: Option<String>,
+    /// When a login finds several accounts (Pages, channels, locations), the person chooses which
+    /// to save instead of saving them all.
+    #[serde(default)]
+    pub choose_accounts: bool,
     /// Path of the connector's guide in the repository.
     pub guide: String,
     /// Whether real posts are recorded in the guide.
