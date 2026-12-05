@@ -20,6 +20,8 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 | [Mastodon](mastodon.md) | Server address and access token | An account on any Mastodon server and an access token from its Development settings | 5 min | None | Not yet verified in Sendcast |
 | [Lemmy](lemmy.md) | Server address, username or email and password | An account on any Lemmy server that may post in the community | 5 min | None | Not yet verified in Sendcast |
+| [YouTube](youtube.md) | Browser login with your own Google project | A Google Cloud project with YouTube Data API v3 and an OAuth client (shared with Google Business Profile, see [google.md](google.md)), and a YouTube channel | 20 min | Testing-mode projects lose access after 7 days; the audit's private-only rule was lifted on 2026-11-02 | Not yet verified in Sendcast |
+| [Google Business Profile](google-business.md) | Browser login with your own Google project | The shared Google project, Business Profile API access granted by Google, and a profile verified for 60+ days | 20 min, plus Google's approval | Google must approve API access (quota 0 until then) | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 
