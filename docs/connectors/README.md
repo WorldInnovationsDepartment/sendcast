@@ -20,6 +20,9 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 | [Mastodon](mastodon.md) | Server address and access token | An account on any Mastodon server and an access token from its Development settings | 5 min | None | Not yet verified in Sendcast |
 | [Lemmy](lemmy.md) | Server address, username or email and password | An account on any Lemmy server that may post in the community | 5 min | None | Not yet verified in Sendcast |
+| [Reddit](reddit.md) | Browser login with your own app | A Reddit app approved for API access, and an account that has joined the subreddits | 20 min, plus Reddit's approval | Reddit must approve new apps (Responsible Builder Policy); subreddit rules apply | Not yet verified in Sendcast |
+| [Tumblr](tumblr.md) | Browser login with your own app | A Tumblr app registered under your account | 10 min | None | Not yet verified in Sendcast |
+| [Dribbble](dribbble.md) | Browser login with your own app | A Dribbble app with upload access, and an account that can upload shots | 10 min, plus Dribbble's answer | Dribbble must grant the app upload access | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 
