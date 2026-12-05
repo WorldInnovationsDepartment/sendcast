@@ -143,8 +143,20 @@ document.addEventListener('DOMContentLoaded', () => {
           oninput: (e) => set(many ? e.target.value.split(',').map((s) => s.trim()).filter(Boolean) : e.target.value) }),
         el('span', { class: 'hint small warn', 'data-choices-error': name }, 'The list could not be loaded' + (why ? ' (' + why + ')' : '') + '; type a value.'));
     };
+    const open = !!(p['x-choices-open'] || (p.items && p.items['x-choices-open']));
     const fill = (list) => {
       box.dataset.choices = 'loaded';
+      if (open) {
+        // An open list: the values are suggestions and any typed value is kept.
+        const listId = id + '-values';
+        const current = many ? (values[name] || []).join(', ') : (values[name] ?? '');
+        box.replaceChildren(
+          el('input', { id, 'data-option': name, list: listId, value: current, placeholder: many ? 'Comma separated' : 'Choose or type a value',
+            oninput: (e) => set(many ? e.target.value.split(',').map((s) => s.trim()).filter(Boolean) : e.target.value) }),
+          el('datalist', { id: listId }, list.map((c) => el('option', { value: c.value }, c.label))),
+          many && list.length ? el('span', { class: 'hint small' }, 'Yours: ' + list.map((c) => c.value).join(', ')) : null);
+        return;
+      }
       if (many) {
         const chosen = new Set(values[name] || []);
         box.replaceChildren(...list.map((c) => el('label', { class: 'small' }, el('input', { type: 'checkbox', value: c.value, checked: chosen.has(c.value) || null,

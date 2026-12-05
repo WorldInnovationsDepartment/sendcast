@@ -34,8 +34,10 @@ pub struct MoltbookOptions {
     /// The post's title. Left out, the first line of the text (up to 100 characters).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// The community (submolt) to post in, by name, such as general.
+    /// The community (submolt) to post in, by name, such as general. The list offers Moltbook's
+    /// submolts; any other name can be typed.
     #[serde(default = "default_community")]
+    #[schemars(extend("x-choices" = "communities", "x-choices-open" = true))]
     pub community: String,
 }
 
@@ -313,6 +315,36 @@ impl Connector for Moltbook {
             );
         }
         problems
+    }
+
+    async fn choices(
+        &self,
+        cx: &ValidateCx<'_>,
+        source: &str,
+        _options: &Value,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        if source != "communities" {
+            return Ok(vec![]);
+        }
+        let key = cx
+            .secret
+            .and_then(|s| s["api_key"].as_str())
+            .ok_or_else(|| ConnectorError::credentials("no Moltbook API key is stored for this account"))?;
+        let v = send(cx.http.get(self.url("submolts")).bearer_auth(key), false).await?;
+        // Moltbook does not document the answer's fields: read a list from the usual places.
+        let items =
+            v["submolts"].as_array().or(v["data"].as_array()).or(v.as_array()).cloned().unwrap_or_default();
+        Ok(items
+            .iter()
+            .filter_map(|m| {
+                let name = m["name"].as_str().filter(|n| !n.is_empty())?;
+                let label = m["display_name"].as_str().filter(|d| !d.trim().is_empty()).unwrap_or(name);
+                Some(Choice::new(
+                    name,
+                    if label == name { name.to_string() } else { format!("{label} ({name})") },
+                ))
+            })
+            .collect())
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

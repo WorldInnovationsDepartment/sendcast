@@ -242,10 +242,21 @@ async fn check_choices(
 ) -> (Vec<Problem>, Vec<Problem>) {
     let (mut problems, mut warnings) = (vec![], vec![]);
     for (name, source) in d.choice_options() {
+        if d.choices_open(&name) {
+            continue;
+        }
+        let text = |v: &Value| match v {
+            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        };
         let given: Vec<String> = match options.get(&name) {
-            Some(Value::String(s)) if !s.trim().is_empty() => vec![s.clone()],
-            Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
-            _ => continue,
+            Some(Value::Array(a)) => a.iter().filter_map(text).collect(),
+            Some(v) => match text(v) {
+                Some(t) => vec![t],
+                None => continue,
+            },
+            None => continue,
         };
         if given.is_empty() {
             continue;

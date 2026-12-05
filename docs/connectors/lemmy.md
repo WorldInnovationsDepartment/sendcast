@@ -6,7 +6,7 @@ The connector speaks Lemmy's API v3, the API of Lemmy 0.19, which most servers r
 
 ## Before you start
 
-1. Every Lemmy post needs a title and a community; Sendcast refuses a target without them. The community is typed by name for now (`technology`, or `technology@lemmy.world`).
+1. Every Lemmy post needs a title and a community; Sendcast refuses a target without them. The community is chosen from those you subscribe to and your server's own, or typed by name (`technology`, or `technology@lemmy.world`).
 2. Each server sets its own rules: some only let members or moderators post in a community, some limit image uploads or turn them off, and every server limits how often you may post.
 
 ## Set up
@@ -39,7 +39,7 @@ The login token stays valid until you log out of all sessions or change your pas
 
 A target needs text or an image. A post with only a title and a link needs at least a line of text, because Sendcast's shared validation refuses a part with neither text nor media.
 
-The community is a typed value for now. A list of the communities on the account's server, to pick from in the composer, comes later. The community check in validation already uses the server.
+The composer lists the communities the account subscribes to, then the server's own communities, most active first (50 of each, `GET /api/v3/community/list` with `type_=Subscribed` and `type_=Local`). Communities on other servers are listed as `name@server`. The list is open: any other community can be typed, and validation asks the server whether it exists. Agents read the same list with `sendcast list-option-values --account-id … --option community`.
 
 ## How publishing works
 

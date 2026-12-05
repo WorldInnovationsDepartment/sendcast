@@ -338,6 +338,15 @@ impl Descriptor {
             .unwrap_or_default()
     }
 
+    /// Whether the platform values of `option` are an open list ([`X_CHOICES_OPEN`]).
+    pub fn choices_open(&self, option: &str) -> bool {
+        let Some(p) = self.options_schema.get("properties").and_then(|o| o.get(option)) else {
+            return false;
+        };
+        let open = |v: &Value| v.get(X_CHOICES_OPEN).and_then(Value::as_bool).unwrap_or(false);
+        open(p) || p.get("items").is_some_and(open)
+    }
+
     /// Names of the declared options.
     pub fn option_names(&self) -> Vec<String> {
         self.options_schema
@@ -366,6 +375,11 @@ pub fn options_schema<T: schemars::JsonSchema>() -> Value {
 /// account (design decision 3). Its value names the source passed to [`Connector::choices`]:
 /// `#[schemars(extend("x-choices" = "boards"))]`.
 pub const X_CHOICES: &str = "x-choices";
+
+/// Schema mark beside [`X_CHOICES`] for an open list: the platform's values are suggestions
+/// (communities the account follows, tags it uses), and any other typed value is accepted.
+/// Validation does not refuse a value missing from an open list; the connector checks it itself.
+pub const X_CHOICES_OPEN: &str = "x-choices-open";
 
 /// One allowed value of an option whose values come from the platform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

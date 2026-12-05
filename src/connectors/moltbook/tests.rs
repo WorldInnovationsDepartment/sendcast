@@ -263,6 +263,26 @@ async fn report(s: &Standin, text: &str, options: Value) -> crate::core::validat
 }
 
 #[tokio::test]
+async fn communities_are_listed_and_a_typed_one_is_kept() {
+    let s = moltbook().await;
+    s.on("GET", "/api/v1/submolts", |r| {
+        assert_eq!(r.headers["authorization"], format!("Bearer {KEY}"));
+        Reply::ok(json!({"success": true, "submolts": [
+            {"name": "general", "display_name": "General"},
+            {"name": "agents", "display_name": ""},
+        ]}))
+    });
+    let (app, _d) = crate::testing::test_app_using(vec![Arc::new(connector(&s))]).await;
+    let new = connector(&s).connect_credentials(&http_client(), &fields()).await.unwrap();
+    let acc = accounts::save_new(&app, "moltbook", new).unwrap()[0].id.clone();
+    let values = accounts::option_values(&app, &acc, "community", &json!({})).await.unwrap();
+    assert_eq!(values, [Choice::new("general", "General (general)"), Choice::new("agents", "agents")]);
+    assert!(Moltbook::default().descriptor().choices_open("community"));
+    let r = report(&s, "Hello", json!({"title": "Hi", "community": "brand-new"})).await;
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+}
+
+#[tokio::test]
 async fn text_over_300_characters_is_refused_with_the_limit() {
     let s = moltbook().await;
     let r = report(&s, &"a".repeat(301), json!({"title": "T"})).await;

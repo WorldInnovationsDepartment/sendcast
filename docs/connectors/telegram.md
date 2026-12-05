@@ -31,7 +31,7 @@ Before saving, Sendcast asks Telegram who the bot is (`getMe`), whether it can s
 | Photos and videos | 1 to 10 per post, mixed freely, sent as one album when there are two or more | `sendMediaGroup`: "must include 2-10 items" |
 | Photo | JPEG, PNG or WebP, up to 10 MB; width plus height at most 10,000, ratio at most 20 | `sendPhoto`; "Sending files" (10 MB for photos) |
 | Video | MP4, up to 50 MB | "Sending files" (50 MB for other files); `sendVideo` ("Telegram clients support MPEG4 videos") |
-| Documents (PDF) | Not yet | Added with the document media kind (task 6.7) |
+| Documents (PDF) | One PDF per post, up to 50 MB, with the text as its caption; not together with photos or videos | `sendDocument`; "Sending files" (50 MB for other files); albums mix documents only with documents |
 | Thread | No: one message (or album) per target | |
 | Options | `silent`: send without a notification sound (`disable_notification`) | `sendMessage` and the send methods |
 
@@ -40,7 +40,7 @@ Text is sent as plain text, without a parse mode, so `*`, `_` and `<` show as ty
 ## How publishing works
 
 1. **Text alone.** `POST /bot<token>/sendMessage` with `chat_id` and `text`.
-2. **One photo or video.** `POST /bot<token>/sendPhoto` or `sendVideo` as `multipart/form-data`, the file streamed from disk, the text as `caption`.
+2. **One photo, video or PDF.** `POST /bot<token>/sendPhoto`, `sendVideo` or `sendDocument` as `multipart/form-data`, the file streamed from disk, the text as `caption`.
 3. **Two to ten files.** `POST /bot<token>/sendMediaGroup` as `multipart/form-data`. The `media` field lists each file as `{"type": "photo" | "video", "media": "attach://file<n>"}`, with the text as the first item's caption; each file is a part named `file<n>`, streamed from disk. Telegram answers with every message of the album; the first one stands for the target.
 
 There is one step that changes the chat, so progress is simple. Sendcast saves `sending` just before the request and the message id and address right after the answer. A retry after success sends nothing.

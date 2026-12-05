@@ -30,8 +30,9 @@ pub enum ListmonkStatus {
 pub struct ListmonkOptions {
     /// The email's subject.
     pub subject: String,
-    /// The ids of the lists to send to (shown on Listmonk's Lists page).
-    #[serde(default)]
+    /// The lists to send to, chosen from the instance's lists (their ids).
+    #[serde(default, deserialize_with = "list_ids_in")]
+    #[schemars(extend("items" = {"type": ["integer", "string"], "x-choices": "lists"}))]
     pub lists: Vec<u64>,
     /// send (default) starts the campaign at once; draft leaves it in Listmonk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,10 +139,21 @@ async fn send(req: reqwest::RequestBuilder, creates: bool) -> Result<Value, Conn
     Ok(body["data"].clone())
 }
 
-/// The ids of the instance's lists, from either answer shape (`data.results` or `data`).
-fn list_ids(data: &Value) -> Vec<u64> {
-    let items = data["results"].as_array().or(data.as_array()).cloned().unwrap_or_default();
-    items.iter().filter_map(|l| l["id"].as_u64()).collect()
+/// The instance's lists, from either answer shape (`data.results` or `data`).
+fn list_items(data: &Value) -> Vec<Value> {
+    data["results"].as_array().or(data.as_array()).cloned().unwrap_or_default()
+}
+
+/// A list id given as a number or as its digits (the composer sends the chosen values as text).
+fn list_id(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+fn list_ids_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
+    let raw: Vec<Value> = Deserialize::deserialize(d)?;
+    raw.iter()
+        .map(|v| list_id(v).ok_or_else(|| serde::de::Error::custom(format!("{v} is not a list id"))))
+        .collect()
 }
 
 fn options(v: &Value) -> Result<ListmonkOptions, ConnectorError> {
@@ -189,7 +201,7 @@ impl Connector for Listmonk {
             setup_steps: vec![
                 "In Listmonk open Admin → Users → New, choose the type API, and give it a role that may read lists (lists:get_all) and manage campaigns (campaigns:manage, campaigns:send). Copy the token it shows.".into(),
                 "In Sendcast open Accounts → Connect → Listmonk and enter the Listmonk address, the API user's name and the token.".into(),
-                "Note the ids of the lists to send to from Listmonk's Lists page; each target names them in its lists option.".into(),
+                "Each target chooses its lists in the composer from your instance's lists (agents: sendcast list-option-values --option lists).".into(),
             ],
             app_family: None,
             choose_accounts: false,
@@ -254,7 +266,7 @@ impl Connector for Listmonk {
         .map(|_| ())
     }
 
-    async fn validate(&self, cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
+    async fn validate(&self, _cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
         let o = &content.options;
         let mut problems: Vec<Problem> = vec![];
         if article::title(o, "subject").is_none() {
@@ -276,7 +288,7 @@ impl Connector for Listmonk {
         let lists: Vec<u64> = o
             .get("lists")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_u64).collect())
+            .map(|a| a.iter().filter_map(list_id).collect())
             .unwrap_or_default();
         if lists.is_empty() {
             problems.push(
@@ -284,28 +296,39 @@ impl Connector for Listmonk {
                     .at("options.lists")
                     .hint("Set the lists option to the ids of the lists to send to, as shown on Listmonk's Lists page."),
             );
-        } else if let Some(secret) = cx.secret
-            && let Ok(l) = login(secret)
-            && let Ok(data) = send(
-                cx.http
-                    .get(format!("{}/api/lists", l.base))
-                    .query(&[("per_page", "all"), ("minimal", "true")])
-                    .header("authorization", &l.auth),
-                false,
-            )
-            .await
-        {
-            let known = list_ids(&data);
-            for (i, id) in lists.iter().enumerate() {
-                if !known.contains(id) {
-                    problems.push(
-                        Problem::new("unknown_list", format!("Listmonk has no list with the id {id}"))
-                            .at(format!("options.lists[{i}]")),
-                    );
-                }
-            }
         }
+        // Ids the instance does not have are refused by the shared check against the listed values.
         problems
+    }
+
+    async fn choices(
+        &self,
+        cx: &ValidateCx<'_>,
+        source: &str,
+        _options: &Value,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        if source != "lists" {
+            return Ok(vec![]);
+        }
+        let l = login(cx.secret.unwrap_or(&Value::Null))?;
+        let data = send(
+            cx.http
+                .get(format!("{}/api/lists", l.base))
+                .query(&[("per_page", "all"), ("minimal", "true")])
+                .header("authorization", &l.auth),
+            false,
+        )
+        .await?;
+        Ok(list_items(&data)
+            .iter()
+            .filter_map(|l| {
+                let id = l["id"].as_u64()?;
+                let name = l["name"].as_str().unwrap_or_default();
+                let count =
+                    l["subscriber_count"].as_u64().map(|n| format!(", {n} subscribers")).unwrap_or_default();
+                Some(Choice::new(id.to_string(), format!("{name} ({id}{count})")))
+            })
+            .collect())
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

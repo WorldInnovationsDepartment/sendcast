@@ -26,7 +26,9 @@ pub struct LemmyOptions {
     /// The post's title. Lemmy requires one, up to 200 characters.
     pub title: String,
     /// The community to post in: its name on your server (`technology`), or `name@server` for a
-    /// community on another server (`technology@lemmy.world`).
+    /// community on another server (`technology@lemmy.world`). The list offers the communities you
+    /// subscribe to and those of your server; any other community can be typed.
+    #[schemars(extend("x-choices" = "communities", "x-choices-open" = true))]
     pub community: String,
     /// A link the post shares. With an image too, the image becomes the link's thumbnail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,6 +206,44 @@ impl Lemmy {
         c["community_view"]["community"]["id"].as_i64().ok_or_else(|| missing("community id"))
     }
 
+    /// The communities the account subscribes to, then the server's own, most active first: 50 of
+    /// each at most. Remote communities are named `name@server`.
+    async fn communities(
+        &self,
+        http: &reqwest::Client,
+        base: &str,
+        jwt: &str,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        let mut out: Vec<Choice> = vec![];
+        for kind in ["Subscribed", "Local"] {
+            let list = send(
+                http.get(format!("{base}/api/v3/community/list"))
+                    .query(&[("type_", kind), ("sort", "TopAll"), ("limit", "50")])
+                    .bearer_auth(jwt),
+                false,
+            )
+            .await?;
+            for c in list["communities"].as_array().into_iter().flatten() {
+                let c = &c["community"];
+                let Some(name) = c["name"].as_str() else { continue };
+                let value = if c["local"].as_bool().unwrap_or(true) {
+                    name.to_string()
+                } else {
+                    match c["actor_id"].as_str().map(host_of) {
+                        Some(h) if !h.is_empty() => format!("{name}@{h}"),
+                        _ => name.to_string(),
+                    }
+                };
+                if out.iter().any(|o| o.value == value) {
+                    continue;
+                }
+                let title = c["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(name);
+                out.push(Choice::new(value.clone(), format!("{title} ({value})")));
+            }
+        }
+        Ok(out)
+    }
+
     async fn upload(
         &self,
         cx: &PublishCx,
@@ -287,7 +327,7 @@ impl Connector for Lemmy {
             options_schema: options_schema::<LemmyOptions>(),
             account_settings: vec![],
             before_you_start: vec![
-                "Every Lemmy post needs a title and a community; Sendcast refuses a target without them. The community is typed by name for now (technology, or technology@lemmy.world).".into(),
+                "Every Lemmy post needs a title and a community; Sendcast refuses a target without them. The community is chosen from those you subscribe to and your server's own, or typed by name (technology, or technology@lemmy.world).".into(),
                 "Each server sets its own rules: some only let members or moderators post in a community, some limit image uploads or turn them off, and every server limits how often you may post.".into(),
             ],
             setup_steps: vec![
@@ -377,6 +417,23 @@ impl Connector for Lemmy {
                 o.remove("link");
             }
         }
+    }
+
+    async fn choices(
+        &self,
+        cx: &ValidateCx<'_>,
+        source: &str,
+        _options: &Value,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        if source != "communities" {
+            return Ok(vec![]);
+        }
+        let secret = cx
+            .secret
+            .ok_or_else(|| ConnectorError::credentials("no login token is stored for this account"))?;
+        let base = Self::base(secret)?;
+        let jwt = secret["access_token"].as_str().unwrap_or_default();
+        self.communities(cx.http, &base, jwt).await
     }
 
     async fn validate(&self, cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {

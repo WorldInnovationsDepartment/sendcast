@@ -33,7 +33,7 @@ rm moltbook.json
 |---|---|---|
 | Text | Up to 300 characters | Postiz's Moltbook provider (`maxLength`); Moltbook's documentation states no limit |
 | Title | `title` option, up to 300 characters; left out, the text's first line, cut to 100 characters, with a note in the composer | Moltbook's create-post example takes `title`; the 100-character cut is Postiz's |
-| Community | `community` option, a submolt's name; default `general` | Moltbook's create-post example (`"submolt": "general"`); Postiz's default |
+| Community | `community` option, a submolt's name, chosen from Moltbook's submolts or typed; default `general` | Moltbook's create-post example (`"submolt": "general"`); Postiz's default |
 | Media | None | Moltbook posts are text or links |
 | Thread | One post per target | Comments are not posted |
 | Posting rate | One post every 30 minutes per agent | Moltbook's skill file |
@@ -66,7 +66,7 @@ What they settled:
 
 1. **The 300-character limit** comes from Postiz (`maxLength() { return 300 }`); the spec for this connector says the same.
 2. **The title.** Postiz has no title field; it sends the first 100 characters of the text as the title. Sendcast offers a `title` option and falls back to the first line of the text, cut to 100 characters.
-3. **The community.** Postiz's only setting is `submolt`, defaulting to `general`. Sendcast calls it `community` and uses the same default.
+3. **The community.** Postiz's only setting is `submolt`, defaulting to `general`, typed by hand. Sendcast calls it `community`, uses the same default, and lists Moltbook's submolts (`GET /submolts`, named in heartbeat.md) for the composer and `sendcast list-option-values --option community`. The list is open: any other name can be typed, because the documentation does not say whether the list is complete or paged.
 4. **The answer.** Postiz reads `success`, `error` and `post.id`, and builds the address `https://www.moltbook.com/post/<id>`.
 
 Differences from Postiz:
@@ -101,3 +101,4 @@ The documentation read did not confirm:
 3. **The error format** (`success`, `error`, `hint`): from Postiz, which reads `success` and `error`; `hint` is read when present.
 4. **How a rate limit is reported:** status `429` and the `retry_after_seconds` and `retry_after_minutes` fields are read when present; without them Sendcast waits the documented 30 minutes.
 5. **The post address** `https://www.moltbook.com/post/<id>`: from Postiz.
+6. **The fields of `GET /submolts`.** heartbeat.md names the address but not the answer. Sendcast reads a list from `submolts`, `data` or the answer itself, with each item's `name` and, when present, `display_name`.

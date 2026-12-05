@@ -473,3 +473,22 @@ impl crate::connectors::Connector for Pages {
         self.inner.publish(cx).await
     }
 }
+
+/// A small PDF on disk, as a connector receives it (document tests).
+pub fn pdf_file(dir: &std::path::Path, name: &str) -> crate::connectors::MediaFile {
+    let path = dir.join(name);
+    std::fs::write(&path, b"%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n").unwrap();
+    let size = std::fs::metadata(&path).unwrap().len();
+    crate::connectors::MediaFile {
+        id: format!("med_{name}"),
+        name: name.into(),
+        kind: crate::media::MediaKind::Document,
+        mime: "application/pdf".into(),
+        size,
+        width: None,
+        height: None,
+        duration_ms: None,
+        alt: None,
+        path: Some(path),
+    }
+}

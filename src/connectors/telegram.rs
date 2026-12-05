@@ -1,6 +1,6 @@
 //! Telegram (design decision 6): a bot token and a chat entered by the person, checked with
 //! `getMe`, `getChat` and `getChatMember` before saving. Text goes out with `sendMessage`, one file
-//! with `sendPhoto` or `sendVideo`, and two to ten files as one album with `sendMediaGroup`, the
+//! with `sendPhoto`, `sendVideo` or `sendDocument`, and two to ten files as one album with `sendMediaGroup`, the
 //! text as the caption of the first item. Guide: `docs/connectors/telegram.md`.
 
 use async_trait::async_trait;
@@ -170,7 +170,11 @@ async fn send(req: reqwest::RequestBuilder, posts: bool) -> Result<Value, Connec
 }
 
 fn method_and_field(f: &MediaFile) -> (&'static str, &'static str) {
-    if f.kind == MediaKind::Video { ("sendVideo", "video") } else { ("sendPhoto", "photo") }
+    match f.kind {
+        MediaKind::Video => ("sendVideo", "video"),
+        MediaKind::Document => ("sendDocument", "document"),
+        _ => ("sendPhoto", "photo"),
+    }
 }
 
 async fn file_part(f: &MediaFile) -> Result<reqwest::multipart::Part, ConnectorError> {
@@ -202,7 +206,7 @@ impl Connector for Telegram {
             oauth: None,
             text: TextRules { max: TEXT_MAX, counting: Counting::Chars, required: false },
             media: MediaRules {
-                kinds: vec![MediaKind::Image, MediaKind::Video],
+                kinds: vec![MediaKind::Image, MediaKind::Video, MediaKind::Document],
                 max_images: ALBUM_MAX,
                 max_videos: ALBUM_MAX,
                 mix: true,
@@ -211,8 +215,8 @@ impl Connector for Telegram {
                 max_video_secs: None,
                 image_types: vec!["image/jpeg".into(), "image/png".into(), "image/webp".into()],
                 video_types: vec!["video/mp4".into()],
-                max_documents: 0,
-                max_document_bytes: 0,
+                max_documents: 1,
+                max_document_bytes: FILE_BYTES,
                 documents_mix: false,
             },
             thread: None,

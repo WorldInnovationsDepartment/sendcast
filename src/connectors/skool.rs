@@ -27,10 +27,12 @@ pub const COOKIES: [&str; 2] = ["auth_token", "client_id"];
 pub struct SkoolOptions {
     /// The post's title (Skool requires one).
     pub title: String,
-    /// The id of the group to post in (one of the groups the account belongs to).
+    /// The group to post in, one of the groups the account belongs to.
+    #[schemars(extend("x-choices" = "groups"))]
     pub group: String,
-    /// The id of the group's category (Skool calls it a label). Leave out for the group's default.
+    /// The group's category (Skool calls it a label). Leave out for the group's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-choices" = "categories"))]
     pub category: Option<String>,
 }
 
@@ -86,6 +88,60 @@ impl Skool {
         send(http.get(self.url("self")).header("cookie", cookie), Step::Other).await
     }
 
+    /// The groups the account belongs to (the first 100).
+    async fn groups(
+        &self,
+        http: &reqwest::Client,
+        cookie: &str,
+        user: &str,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        let v = send(
+            http.get(self.url(&format!("users/{user}/groups")))
+                .query(&[("offset", "0"), ("limit", "100")])
+                .header("cookie", cookie),
+            Step::Other,
+        )
+        .await?;
+        Ok(v["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|g| {
+                let id = id_text(&g["id"])?;
+                let name =
+                    g["metadata"]["display_name"].as_str().or(g["name"].as_str()).unwrap_or(&id).to_string();
+                Some(Choice::new(id, name))
+            })
+            .collect())
+    }
+
+    /// The categories (labels) of a group: the group lists their ids, each is read for its name.
+    async fn categories(
+        &self,
+        http: &reqwest::Client,
+        cookie: &str,
+        group: &str,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        let g = send(http.get(self.url(&format!("groups/{group}"))).header("cookie", cookie), Step::Other)
+            .await?;
+        let ids: Vec<String> = g["metadata"]["labels"]
+            .as_str()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        let mut out = vec![];
+        for id in ids {
+            let l = send(http.get(self.url(&format!("labels/{id}"))).header("cookie", cookie), Step::Other)
+                .await?;
+            let name = l["metadata"]["display_name"].as_str().unwrap_or(&id).to_string();
+            out.push(Choice::new(id_text(&l["id"]).unwrap_or(id), name));
+        }
+        Ok(out)
+    }
+
     /// Create a file record, then stream the bytes to the address Skool gives for it.
     async fn upload(
         &self,
@@ -138,6 +194,15 @@ impl Skool {
             u.uploaded = true;
         }
         save(cx, progress)
+    }
+}
+
+/// An id Skool gives as text or as a number.
+fn id_text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
     }
 }
 
@@ -345,6 +410,28 @@ impl Connector for Skool {
     ) -> Result<(), ConnectorError> {
         let cookie = cookie_header(secret).map_err(|e| ConnectorError::credentials(e.message))?;
         self.me(http, &cookie).await.map(|_| ())
+    }
+
+    async fn choices(
+        &self,
+        cx: &ValidateCx<'_>,
+        source: &str,
+        options: &Value,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        let secret = cx
+            .secret
+            .ok_or_else(|| ConnectorError::credentials("no Skool cookie is stored for this account"))?;
+        let cookie = cookie_header(secret).map_err(|e| ConnectorError::credentials(e.message))?;
+        match source {
+            "groups" => self.groups(cx.http, &cookie, &cx.account.external_id).await,
+            "categories" => match options["group"].as_str().map(str::trim).filter(|g| !g.is_empty()) {
+                Some(group) => self.categories(cx.http, &cookie, group).await,
+                None => {
+                    Err(ConnectorError::invalid("Choose the group first: its categories are listed for it"))
+                }
+            },
+            _ => Ok(vec![]),
+        }
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

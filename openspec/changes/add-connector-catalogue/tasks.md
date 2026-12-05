@@ -39,7 +39,7 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 
 - [x] 5.1 Confirm Skool and write `docs/connectors/skool.md` ("Before you start" states no public API, the cookie and the account risk; "Set up" says which cookie values to copy and how) with its index row; implement cookie connect and check, posts with title, text and images to a typed group and category; verify stand-in tests for every Skool scenario
 - [x] 5.2 Confirm Moltbook and write `docs/connectors/moltbook.md` with its index row; implement API key connect with the claimed-agent check and posts with title and text to a typed community; verify stand-in tests for every Moltbook scenario
-- [ ] 5.3 Run the memory measurement with every connector from groups 2 to 5 registered; verify it stays within the budget in `resource-footprint` and record the numbers in `docs/footprint.md`
+- [x] 5.3 Run the memory measurement with every connector from groups 2 to 5 registered; verify it stays within the budget in `resource-footprint` and record the numbers in `docs/footprint.md`
 
 ## 6. Contract additions
 
@@ -49,7 +49,7 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 - [x] 6.4 Add migration `0002` with `pending_logins`, the choose-accounts flag, the choice screen and the list-pending-logins and pick-accounts operations; verify tests for every scenario under "The person chooses which found accounts to save", "Choose accounts after a login" and "An agent can finish an account choice", including the 15-minute expiry and no credentials in output
 - [x] 6.5 Add the document media kind (PDF signature, size, document rules in media rules, mixed-media checks); verify tests for every scenario in `specs/media/spec.md`
 - [x] 6.6 Add document carousels to the LinkedIn profile connector with the `document_title` option; verify stand-in tests for the document-post and document-with-video scenarios and update `docs/connectors/linkedin.md`
-- [ ] 6.7 Switch the typed options of Lemmy, Hashnode, Listmonk, Skool and Moltbook to platform values, and add documents to Telegram, Discord and Slack; verify each connector's stand-in tests for listing values and for a document attachment
+- [x] 6.7 Switch the typed options of Lemmy, Hashnode, Listmonk, Skool and Moltbook to platform values, and add documents to Telegram, Discord and Slack; verify each connector's stand-in tests for listing values and for a document attachment
 - [x] 6.8 Show non-blocking connector warnings next to their target in the composer; verify a browser test with the fake connector's warning
 - [ ] 6.9 Document the new operations in `docs/cli.md`, `docs/connectors/authoring.md` and `skills/sendcast/SKILL.md`; verify the skill-file test runs the new commands against a test instance
 

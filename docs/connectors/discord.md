@@ -30,7 +30,7 @@ To connect another channel, create a webhook there and connect it as a second ac
 | Images | JPEG, PNG, GIF, WebP | Image Formatting |
 | Video | MP4, MOV | Not stated by Discord (see below) |
 | Alternative text | Up to 1,024 characters, sent as the attachment's `description` | Attachment object: "max 1024 characters" |
-| Documents (PDF) | Not yet | Added with the document media kind (task 6.7) |
+| Documents (PDF) | Attached like any file, beside images and video, within the same 10 attachments and 25 MiB per message | Webhook messages take any file as an attachment |
 | Thread | No: one message per target | |
 | Option `username` | The display name instead of the webhook's own name; up to 80 characters, not containing "discord" | Execute Webhook: `username`; Usernames and Nicknames ("discord" is refused) |
 | Option `thread_name` | The title of the new thread in a forum or media channel; up to 100 characters | Execute Webhook: `thread_name`; Channel object: "1-100 characters" |

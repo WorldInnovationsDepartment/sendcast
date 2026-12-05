@@ -42,8 +42,10 @@ pub struct HashnodeOptions {
     /// A subtitle shown under the title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
-    /// Tags, by name or slug (`rust`, `Web Development`); at most 15.
+    /// Tags, by name or slug (`rust`, `Web Development`); at most 15. The list offers the tags of
+    /// your recent articles; any other tag can be typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("items" = {"type": "string", "x-choices": "tags", "x-choices-open": true}))]
     pub tags: Option<Vec<String>>,
     /// The address where the article first appeared, when it was published elsewhere first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -483,6 +485,36 @@ impl Connector for Hashnode {
             );
         }
         problems
+    }
+
+    /// The tags of the publication's 20 most recent articles, most used first. Hashnode's API has
+    /// no list of all tags, so these are suggestions and any other tag can be typed.
+    async fn choices(
+        &self,
+        cx: &ValidateCx<'_>,
+        source: &str,
+        _options: &Value,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        if source != "tags" {
+            return Ok(vec![]);
+        }
+        let secret = cx.secret.unwrap_or(&Value::Null);
+        let tok = token(secret)?;
+        let id = secret["publication_id"].as_str().unwrap_or(&cx.account.external_id);
+        let q = "query Tags($id: ObjectId!) { publication(id: $id) { posts(first: 20) { edges { node { tags { name slug } } } } } }";
+        let data = self.gql(cx.http, &tok, q, json!({"id": id}), false).await?;
+        let mut counted: Vec<(String, String, usize)> = vec![];
+        for edge in data["publication"]["posts"]["edges"].as_array().into_iter().flatten() {
+            for t in edge["node"]["tags"].as_array().into_iter().flatten() {
+                let Some(slug) = t["slug"].as_str().filter(|s| !s.is_empty()) else { continue };
+                match counted.iter_mut().find(|(s, _, _)| s == slug) {
+                    Some(c) => c.2 += 1,
+                    None => counted.push((slug.into(), t["name"].as_str().unwrap_or(slug).into(), 1)),
+                }
+            }
+        }
+        counted.sort_by(|a, b| b.2.cmp(&a.2));
+        Ok(counted.into_iter().map(|(slug, name, _)| Choice::new(slug, name)).collect())
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

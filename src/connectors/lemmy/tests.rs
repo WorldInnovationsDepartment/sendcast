@@ -35,6 +35,20 @@ async fn server() -> Standin {
         }
         _ => Reply::json(404, json!({"error": "couldnt_find_community"})),
     });
+    s.on("GET", "/api/v3/community/list", |r| {
+        assert_eq!(r.headers["authorization"], "Bearer jwt-1");
+        match r.query.get("type_").map(String::as_str) {
+            Some("Subscribed") => Reply::ok(json!({"communities": [
+                {"community": {"id": 9, "name": "rust", "title": "Rust", "local": false, "actor_id": "https://lemmy.ml/c/rust"}},
+                {"community": {"id": 3, "name": "meta", "title": "Meta", "local": true, "actor_id": "https://lemmy.example/c/meta"}},
+            ]})),
+            Some("Local") => Reply::ok(json!({"communities": [
+                {"community": {"id": 3, "name": "meta", "title": "Meta", "local": true, "actor_id": "https://lemmy.example/c/meta"}},
+                {"community": {"id": 4, "name": "photos", "title": "", "local": true, "actor_id": "https://lemmy.example/c/photos"}},
+            ]})),
+            _ => Reply::json(400, json!({"error": "bad type"})),
+        }
+    });
     s.on("POST", "/api/v3/post", |_| {
         Reply::ok(json!({"post_view": {"post": {"id": 901, "ap_id": "https://lemmy.example/post/901"}}}))
     });
@@ -230,6 +244,23 @@ async fn community_is_checked_against_the_accounts_server() {
     let r = report(&app, &acc, "x", json!({"community": "!rust@lemmy.ml", "title": "T"})).await;
     assert!(r.problems.is_empty(), "{:?}", r.problems);
     assert_eq!(r.options["community"], "rust@lemmy.ml", "the leading ! is dropped");
+}
+
+#[tokio::test]
+async fn communities_are_listed_from_subscriptions_and_the_server() {
+    let s = server().await;
+    let (app, _d, acc) = app_with_account(&s).await;
+    let values = crate::core::accounts::option_values(&app, &acc, "community", &json!({})).await.unwrap();
+    let pairs: Vec<(&str, &str)> = values.iter().map(|c| (c.value.as_str(), c.label.as_str())).collect();
+    assert_eq!(
+        pairs,
+        [("rust@lemmy.ml", "Rust (rust@lemmy.ml)"), ("meta", "Meta (meta)"), ("photos", "photos (photos)")]
+    );
+    // The list is open: a community missing from it is still accepted when the server knows it.
+    let d = Lemmy.descriptor();
+    assert!(d.choices_open("community"));
+    let r = report(&app, &acc, "x", json!({"community": "rust", "title": "T"})).await;
+    assert!(r.problems.is_empty() && r.warnings.iter().all(|w| w.code != "option_unchecked"), "{r:?}");
 }
 
 #[tokio::test]

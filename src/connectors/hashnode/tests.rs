@@ -33,6 +33,12 @@ async fn hashnode(pro: bool) -> Standin {
                     {"node": {"id": PUB_ID, "title": "Danylo's blog", "url": "https://danylo.hashnode.dev"}},
                     {"node": {"id": OTHER_ID, "title": "Team blog", "url": "https://blog.example.com"}}
                 ]}}}}))
+        } else if q.contains("posts(first: 20)") {
+            Reply::ok(json!({"data": {"publication": {"posts": {"edges": [
+                {"node": {"tags": [{"name": "Rust", "slug": "rust"}, {"name": "Web Development", "slug": "web-development"}]}},
+                {"node": {"tags": [{"name": "Web Development", "slug": "web-development"}]}},
+                {"node": {"tags": []}},
+            ]}}}}))
         } else if q.contains("publication(id") {
             if pro {
                 Reply::ok(json!({"data": {"publication": {"id": PUB_ID, "title": "Danylo's blog", "url": "https://danylo.hashnode.dev"}}}))
@@ -129,6 +135,18 @@ async fn report(
     let shared = PartInput { text: text.into(), media: vec![] };
     let c = Candidate { account_id: acc.into(), target_id: None, own: None, options };
     validate_targets(app, &shared, &[c], None).await.remove(0)
+}
+
+#[tokio::test]
+async fn tags_of_recent_articles_are_offered_most_used_first() {
+    let s = hashnode(true).await;
+    let (app, _d, acc) = app_with_account(&s).await;
+    let values = crate::core::accounts::option_values(&app, &acc, "tags", &json!({})).await.unwrap();
+    assert_eq!(values, [Choice::new("web-development", "Web Development"), Choice::new("rust", "Rust")]);
+    assert!(Hashnode::new(&s.base).descriptor().choices_open("tags"));
+    // A tag not used before is still accepted: the list is open.
+    let r = report(&app, &acc, "Body", json!({"title": "Hello", "tags": ["brand-new-tag"]})).await;
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -12,7 +12,7 @@ The Listmonk connector turns a target into a campaign on your own Listmonk insta
 
 1. In Listmonk open **Admin → Users → New**, choose the type **API**, and give it a role that may read lists (`lists:get_all`) and manage campaigns (`campaigns:manage`, `campaigns:send`). Copy the token it shows.
 2. In Sendcast open **Accounts → Connect → Listmonk** and enter the Listmonk address, the API user's name and the token.
-3. Note the ids of the lists to send to from Listmonk's **Lists** page; each target names them in its `lists` option.
+3. Each target chooses its lists in the composer, from your instance's lists. Agents read the same list with `sendcast list-option-values --account-id … --option lists`.
 
 Before saving the account, Sendcast reads the instance's lists with the API user and token (`GET /api/lists`). A refused token fails the connection with Listmonk's message. An address pasted with `/admin` at the end is accepted. The token is stored sealed with the account, never in its settings.
 
@@ -22,11 +22,11 @@ Before saving the account, Sendcast reads the instance's lists with the API user
 |---|---|---|
 | Text | The email's body in markdown, sent with `content_type: markdown`; Listmonk renders it into the campaign's template. Required. Up to 1,000,000 characters (Listmonk documents no limit) | Listmonk campaigns API |
 | `subject` | Required | `subject` is required |
-| `lists` | Required: one or more list ids, such as `[3, 7]` | `lists` is required |
+| `lists` | Required: one or more of the instance's lists, by id, such as `[3, 7]` | `lists` is required |
 | `status` | `send` (default) starts the campaign at once; `draft` leaves it in Listmonk | `PUT /api/campaigns/{id}/status` |
 | `name` | The campaign's name in Listmonk; the subject when left out | `name` is required by Listmonk, so Sendcast fills it |
 
-List ids are typed in by hand for now. A later change fills the lists field from the instance itself. When the account's token is available, validation already reads the instance's lists and fails on an id it does not have.
+The composer lists the instance's lists by name, with their ids and subscriber counts (`GET /api/lists?per_page=all&minimal=true`). When the account's token is available, validation refuses an id the instance does not have and names the valid lists. Ids may be given as numbers or as text.
 
 The campaign uses the instance's default sender address and template. No media, documents or threads.
 

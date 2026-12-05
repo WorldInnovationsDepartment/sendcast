@@ -34,13 +34,9 @@ sendcast connect-account --input @skool.json
 rm skool.json
 ```
 
-## Finding the group and category ids
+## Choosing the group and category
 
-A Skool target needs the id of the group (and, optionally, the category) to post in. Until Sendcast lists them for you, find them in the same developer tools:
-
-1. Open the group on skool.com and the **Network** tab of the developer tools, then reload the page.
-2. Type `api2.skool.com/groups/` in the filter. The part after `groups/` in a request's address is the group's id.
-3. For a category, open it in the group's community feed and look for a request to `api2.skool.com/labels/`. The part after `labels/` is the category's id.
+The composer lists the groups the account belongs to (`GET /users/<id>/groups`, the first 100) and, once a group is chosen, its categories (`GET /groups/<id>`, whose `metadata.labels` holds the category ids, then `GET /labels/<id>` for each name). Agents read the same lists with `sendcast list-option-values --account-id … --option group`, and `--option category --options '{"group": "<id>"}'`. A group or category the account does not have is refused at validation, with the valid values listed. When Skool cannot be reached, the value is kept as typed.
 
 ## What a post can carry
 
@@ -91,7 +87,7 @@ What they settled:
 3. **Uploads.** `POST /files` (with `owner_id` set to the user's id), then a `PUT` of the bytes to the returned `write_url` with its `content_type` and `x-amz-acl`. Postiz also checks the `PUT`'s answer, because a failed upload would otherwise post an empty attachment; Sendcast does the same.
 4. **The post body.** `post_type: "generic"`, `group_id`, and `metadata` with `title`, `content`, `attachments`, `labels`, `action: 0` and `video_ids: ""`, sent to `POST /posts?follow=true`.
 5. **Posting rules.** Postiz recognises "must be admin or level" and "cannot post to this label" in Skool's answers. Sendcast reports both as invalid.
-6. **Groups and categories.** Postiz lists groups with `GET /users/<id>/groups` and categories from the group's `metadata.labels`. Sendcast takes typed ids for now and will list them when platform-fetched option values arrive.
+6. **Groups and categories.** Postiz lists groups with `GET /users/<id>/groups` and categories from the group's `metadata.labels`. Sendcast reads the same addresses to list them (100 groups instead of 30), and refuses values not among them.
 
 Differences from Postiz:
 

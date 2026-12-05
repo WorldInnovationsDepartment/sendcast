@@ -262,6 +262,24 @@ async fn one_photo_goes_through_send_photo_and_a_private_chat_gets_a_members_add
 }
 
 #[tokio::test]
+async fn a_pdf_goes_through_send_document_with_its_caption() {
+    let s = telegram().await;
+    s.on("POST", &format!("/bot{TOKEN}/sendDocument"), |_| {
+        ok(json!({"message_id": 8, "chat": {"id": -1001, "type": "channel", "title": "News", "username": "news"}}))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = crate::testing::pdf_file(dir.path(), "report.pdf");
+    let mut cx = cx(Some("news"), -1001, Part { text: "The report".into(), media: vec![pdf] });
+    let out = connector(&s).publish(&mut cx).await.unwrap();
+    assert_eq!(out, Outcome::Published { id: "8".into(), url: Some("https://t.me/news/8".into()) });
+    let body =
+        String::from_utf8_lossy(&s.calls("POST", &format!("/bot{TOKEN}/sendDocument"))[0].body).to_string();
+    assert!(body.contains("name=\"caption\"\r\n\r\nThe report\r\n"), "{body}");
+    assert!(body.contains("name=\"document\"; filename=\"report.pdf\""), "{body}");
+    assert!(body.contains("Content-Type: application/pdf"), "{body}");
+}
+
+#[tokio::test]
 async fn caption_too_long_for_media_fails_validation_with_the_limit_and_length() {
     let s = telegram().await;
     let (app, _d) = crate::testing::test_app_using(vec![Arc::new(connector(&s))]).await;
@@ -366,6 +384,6 @@ async fn check_confirms_the_bot_may_still_post() {
 fn declaration_is_complete() {
     let d = Telegram::default().descriptor();
     assert!(d.missing_parts().is_empty(), "{:?}", d.missing_parts());
-    assert_eq!(d.media.max_documents, 0);
+    assert_eq!(d.media.max_documents, 1);
     assert_eq!(d.verification, Verification::Unverified);
 }

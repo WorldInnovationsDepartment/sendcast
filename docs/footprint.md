@@ -7,6 +7,7 @@ Sendcast is built to run all day on a small machine (a Raspberry Pi) next to oth
 | Date | Version | Target | Size | Notes |
 |---|---|---|---|---|
 | 2026-12-05 | 0.1.0 | x86_64-apple-darwin | 7,540,944 bytes (7.2 MiB) | `cargo build --release`; opt-level `s`, LTO, one codegen unit, stripped. Fake connector and stub connectors included; LinkedIn, X and git-site not yet implemented |
+| 2026-12-06 | 0.1.0 (62f3dab) | aarch64-apple-darwin | 9,492,272 bytes (9.1 MiB) | Same profile. 17 connectors: LinkedIn, X, git site, and groups 2 to 5 of add-connector-catalogue (Telegram, Discord, Slack, Bluesky, Farcaster, Mastodon, Lemmy, WordPress, DEV, Hashnode, Medium, Listmonk, Skool, Moltbook) |
 
 The binary holds everything the instance serves: templates, the stylesheet and both scripts are compiled in, and SQLite is bundled. Nothing else needs installing.
 
@@ -21,9 +22,12 @@ Measured by `scripts/measure-memory.sh`, which CI runs on every push to `main` a
 | Date | Commit | Machine | Idle RSS, 1,000 posts, after 600 s | CPU time while idle | Peak RSS, 500 MB video uploaded and published |
 |---|---|---|---|---|---|
 | 2026-12-05 | e257b1f | GitHub Actions `ubuntu-latest` (x86_64, Ubuntu 26.04) | 12.3 MB | 0 s | 25.7 MB |
+| 2026-12-06 | 62f3dab | MacBook (arm64, macOS 26.3), other builds running | 5.4 MB | 0 s | 27.0 MB (sampled with `ps`; no `/proc` on macOS) |
 | Budget | | | 40 MB | negligible | 96 MB |
 
 Source: https://github.com/WorldInnovationsDepartment/sendcast/actions/runs/47562586710 (job `memory`).
+
+The 2026-12-06 row has every connector of groups 2 to 5 registered (task 5.3 of add-connector-catalogue): memory stays within budget, as connectors are plain code that runs only while publishing.
 
 On the author's Raspberry Pi (aarch64, Debian 13) the installed service used 5.1 MB right after start with no posts, and 7.7 MB (7,900 KB RSS) after setup, two connected accounts and two published posts, 12 minutes after start (2026-12-05, 7d2f898).
 

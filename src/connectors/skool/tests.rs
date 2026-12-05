@@ -27,6 +27,22 @@ async fn skool() -> Standin {
             Reply::json(401, json!({"error": "unauthorized"}))
         }
     });
+    s.on("GET", "/users/u-42/groups", |r| {
+        assert_eq!(r.headers["cookie"], format!("auth_token={TOKEN}; client_id={CLIENT}"));
+        Reply::ok(json!({"groups": [
+            {"id": "g-7", "name": "makers", "metadata": {"display_name": "Makers"}},
+            {"id": 9, "name": "readers", "metadata": {"display_name": "Readers"}},
+        ]}))
+    });
+    s.on("GET", "/groups/{}", |r| {
+        let labels = if r.path.ends_with("/g-7") { "lab-3,lab-4" } else { "" };
+        Reply::ok(json!({"id": "g-7", "metadata": {"labels": labels}}))
+    });
+    s.on("GET", "/labels/{}", |r| {
+        let id = r.path.rsplit('/').next().unwrap().to_string();
+        let name = if id == "lab-3" { "Wins" } else { "Questions" };
+        Reply::ok(json!({"id": id, "metadata": {"display_name": name}}))
+    });
     let base = s.base.clone();
     let n = Arc::new(Mutex::new(0));
     s.on("POST", "/files", move |_| {
@@ -344,6 +360,31 @@ async fn title_and_group_are_required() {
     assert!(r.problems.iter().any(|p| p.path.as_deref().is_some_and(|x| x.ends_with("options.group"))));
     let r = report(&s, json!({"title": "T", "group": "g-7", "category": "lab-3"})).await;
     assert!(r.problems.is_empty(), "{:?}", r.problems);
+}
+
+#[tokio::test]
+async fn groups_and_the_chosen_groups_categories_are_listed() {
+    let s = skool().await;
+    let (app, _d) = crate::testing::test_app_using(vec![Arc::new(connector(&s))]).await;
+    let new = connector(&s).connect_credentials(&http_client(), &fields()).await.unwrap();
+    let acc = accounts::save_new(&app, "skool", new).unwrap()[0].id.clone();
+    let groups = accounts::option_values(&app, &acc, "group", &json!({})).await.unwrap();
+    assert_eq!(groups, [Choice::new("g-7", "Makers"), Choice::new("9", "Readers")]);
+    let cats = accounts::option_values(&app, &acc, "category", &json!({"group": "g-7"})).await.unwrap();
+    assert_eq!(cats, [Choice::new("lab-3", "Wins"), Choice::new("lab-4", "Questions")]);
+    let e = accounts::option_values(&app, &acc, "category", &json!({})).await.unwrap_err();
+    assert!(format!("{e:?}").contains("Choose the group first"), "{e:?}");
+}
+
+#[tokio::test]
+async fn a_group_or_category_the_account_lacks_is_refused_with_the_valid_values() {
+    let s = skool().await;
+    let r = report(&s, json!({"title": "T", "group": "g-0"})).await;
+    let p = r.problems.iter().find(|p| p.code == "option_not_allowed").expect("unknown group");
+    assert!(p.hint.as_deref().unwrap().contains("g-7 (Makers)"), "{:?}", p.hint);
+    let r = report(&s, json!({"title": "T", "group": "g-7", "category": "lab-9"})).await;
+    let p = r.problems.iter().find(|p| p.code == "option_not_allowed").expect("unknown category");
+    assert!(p.path.as_deref().unwrap().ends_with("options.category"), "{:?}", p.path);
 }
 
 #[test]

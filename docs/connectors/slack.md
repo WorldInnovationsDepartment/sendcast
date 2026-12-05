@@ -28,11 +28,11 @@ Before saving, Sendcast calls `auth.test` to check the token and `conversations.
 | | Limit in Sendcast | Source |
 |---|---|---|
 | Text | 4,000 characters | `chat.postMessage`: limit text "to 4,000 characters"; longer text is truncated at 40,000 |
-| Files | Up to 10 images and videos, mixed freely, shared as one message | Sendcast's limit, from the spec (see below) |
+| Files | Up to 10 images, videos and PDFs, mixed freely, shared as one message | Sendcast's limit, from the spec (see below) |
 | Images | JPEG, PNG, GIF, WebP, up to 1 GB | Slack takes any file; see below |
 | Video | MP4, MOV, up to 1 GB | Slack takes any file; see below |
 | Alternative text | Up to 1,000 characters per file, sent as `alt_txt` | `files.getUploadURLExternal`: `alt_txt_too_large` |
-| Documents (PDF) | Not yet | Added with the document media kind (task 6.7) |
+| Documents (PDF) | Shared like any file, beside images and video, within the same 10 files | Slack takes any file through the external upload |
 | Thread | No: one message per target | |
 | Options | None | |
 

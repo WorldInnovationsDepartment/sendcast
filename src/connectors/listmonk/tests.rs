@@ -136,6 +136,17 @@ async fn no_list_names_the_lists_option() {
 }
 
 #[tokio::test]
+async fn lists_are_listed_from_the_instance() {
+    let s = listmonk().await;
+    let (app, _d, acc) = app_with_account(&s).await;
+    let values = crate::core::accounts::option_values(&app, &acc, "lists", &json!({})).await.unwrap();
+    let pairs: Vec<(&str, &str)> = values.iter().map(|c| (c.value.as_str(), c.label.as_str())).collect();
+    assert_eq!(pairs, [("3", "Weekly (3)"), ("7", "Friends (7)")]);
+    let call = s.calls("GET", "/api/lists").pop().unwrap();
+    assert_eq!(call.query["per_page"], "all");
+}
+
+#[tokio::test]
 async fn no_subject_and_an_unknown_list_fail() {
     let s = listmonk().await;
     let (app, _d, acc) = app_with_account(&s).await;
@@ -146,8 +157,12 @@ async fn no_subject_and_an_unknown_list_fail() {
         r.problems
     );
     let r = report(&app, &acc, json!({"subject": "News", "lists": [3, 99]})).await;
-    let p = r.problems.iter().find(|p| p.code == "unknown_list").expect("unknown list");
-    assert!(p.message.contains("99"));
+    let p = r.problems.iter().find(|p| p.code == "option_not_allowed").expect("unknown list");
+    assert!(p.message.contains("'99'"), "{}", p.message);
+    assert!(p.hint.as_deref().unwrap_or_default().contains("3 (Weekly (3))"), "{:?}", p.hint);
+    // The composer sends chosen values as text; they are the same lists.
+    let r = report(&app, &acc, json!({"subject": "News", "lists": ["3", "7"]})).await;
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
     let r = report(&app, &acc, json!({"subject": "News", "lists": [3], "status": "later"})).await;
     assert!(r.problems.iter().any(|p| p.code == "bad_option"), "{:?}", r.problems);
     let r = report(&app, &acc, json!({"subject": "News", "lists": [3, 7]})).await;

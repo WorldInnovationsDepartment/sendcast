@@ -28,7 +28,7 @@ The token is stored sealed with the account, never in its settings.
 | `canonical_url` | Optional, a full `https://` address; sent as `originalArticleURL` | `PublishPostInput.originalArticleURL` |
 | Cover | One attached image: JPEG, PNG, GIF or WebP, up to 8 MB. SVG is refused | Hashnode's image upload rules |
 
-Tags are typed in by hand for now. A later change fills the tags field from Hashnode's own list.
+Hashnode's API has no list of all tags: tags are read only from articles. The composer therefore offers the tags of the blog's 20 most recent articles, most used first (`publication(id).posts(first: 20)` with each post's `tags`), and any other tag can be typed. Agents read the same suggestions with `sendcast list-option-values --account-id … --option tags`.
 
 Video and PDF documents are not accepted. Threads are not: one target is one article.
 
@@ -53,7 +53,7 @@ What they settled:
 
 1. **A token and a publication.** Both log in with a token alone and check it with the `me` query. siar also asks for the publication id at login and reads it; Postiz picks the publication per post from `me.publications(first: 50)`. Sendcast takes the publication at login, like siar, and finds it among `me.publications` like Postiz, so it can also say which blogs the token does have.
 2. **Article fields.** Both send `title`, `contentMarkdown`, `subtitle`, `tags` as slugs and `originalArticleURL` through `publishPost`, and read back the post's `id` and `url`.
-3. **Tags.** Postiz ships a fixed list of about 1,000 Hashnode tags with their slugs; siar makes a slug from the tag's name and sends the name too. Sendcast does what siar does until the tag list comes from Hashnode itself.
+3. **Tags.** Postiz ships a fixed list of about 1,000 Hashnode tags with their slugs; siar makes a slug from the tag's name and sends the name too. Sendcast does what siar does, and suggests the tags of the blog's recent articles instead of a fixed list that goes stale.
 4. **Errors arrive with status 200.** Both read the `errors` array; Postiz fails the post on any error, siar treats every error as permanent. Sendcast classifies them by code instead, so a refused token asks for a reconnect and a server error is retried.
 5. **Cover.** Postiz sends a public address as `coverImage`; siar sends it as `coverImageOptions.coverImageURL` and needs the image to be publicly reachable. Sendcast's media are not public, so it uploads the image to Hashnode first (see below).
 
@@ -73,6 +73,7 @@ Checked on 2026-12-05. Hashnode's API reference is now the `gql-skill` repositor
 | Endpoint `https://gql-beta.hashnode.com`, `POST /`, `Authorization: Bearer <token>`; `me` and every mutation need a token | https://github.com/Hashnode/gql-skill/blob/main/skills/gql-api/SKILL.md |
 | Every API request needs a Pro plan on the publication; the refusal is `FORBIDDEN` "Publication does not have an active Pro plan…" | https://hashnode.com/changelog/2026-05-13-graphql-api-paid-access and SKILL.md above |
 | Error codes `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_USER_INPUT`, `INTERNAL_SERVER_ERROR`; request body up to 100 KB; images up to 8 MB; at most 15 tags | https://github.com/Hashnode/gql-skill/blob/main/skills/gql-api/references/errors-and-limits.md |
+| Tags are readable only through posts and drafts (`Post.tags`, `Draft.tags`) and one at a time with `tag(slug)`; there is no query listing tags | https://github.com/Hashnode/gql-skill/blob/main/skills/gql-api/references/schema.graphql (checked 2026-12-06) |
 | `PublishPostInput`: `publicationId`, `title`, `contentMarkdown` required; `subtitle`, `coverImage`, `tags` (`slug`, `name`), `originalArticleURL` optional; `publication(id, host)`; `me.publications(first)` | https://github.com/Hashnode/gql-skill/blob/main/skills/gql-api/references/schema.graphql |
 | Image upload: `createImageUploadURL(contentType)` returns `presignedPut { url cdnUrl key }`; `PUT` the bytes with a matching `Content-Type`; `confirmImageUpload(key)` returns `ok` and `cdnUrl`; SVG is refused | https://github.com/Hashnode/gql-skill/blob/main/skills/gql-api/references/recipes.md and https://hashnode.com/changelog/2026-09-01-presigned-post-deprecated |
 

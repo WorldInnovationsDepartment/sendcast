@@ -229,6 +229,25 @@ async fn message_with_a_video_goes_through_the_external_upload_and_records_its_p
 }
 
 #[tokio::test]
+async fn a_pdf_goes_through_the_external_upload_like_any_file() {
+    let s = slack().await;
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = crate::testing::pdf_file(dir.path(), "minutes.pdf");
+    let size = pdf.size;
+    let mut cx = cx(Part { text: "Minutes".into(), media: vec![pdf] });
+    let out = connector(&s).publish(&mut cx).await.unwrap();
+    assert!(matches!(out, Outcome::Published { .. }), "{out:?}");
+    let form = s.calls("POST", "/files.getUploadURLExternal")[0].form();
+    assert_eq!(form["filename"], "minutes.pdf");
+    assert_eq!(form["length"], size.to_string());
+    assert_eq!(s.calls("POST", "/upload/v1/{}")[0].body_len as u64, size);
+    assert_eq!(
+        s.calls("POST", "/files.completeUploadExternal")[0].json()["files"][0]["title"],
+        "minutes.pdf"
+    );
+}
+
+#[tokio::test]
 async fn shares_that_appear_later_are_polled_for() {
     let s = slack().await;
     s.on_seq(
@@ -362,6 +381,6 @@ async fn eleven_files_are_refused() {
 fn declaration_is_complete() {
     let d = Slack::default().descriptor();
     assert!(d.missing_parts().is_empty(), "{:?}", d.missing_parts());
-    assert_eq!(d.media.max_documents, 0);
+    assert_eq!(d.media.max_documents, FILES_MAX);
     assert!(d.hosts.contains(&"files.slack.com".to_string()));
 }

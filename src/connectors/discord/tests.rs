@@ -199,6 +199,21 @@ async fn attachments_go_as_files_with_their_descriptions() {
 }
 
 #[tokio::test]
+async fn a_pdf_is_attached_beside_an_image() {
+    let s = discord().await;
+    let dir = tempfile::tempdir().unwrap();
+    let media = vec![
+        file(dir.path(), "a.png", MediaKind::Image, "image/png", None),
+        crate::testing::pdf_file(dir.path(), "menu.pdf"),
+    ];
+    connector(&s).publish(&mut cx(Part { text: "Menu".into(), media }, json!({}))).await.unwrap();
+    let body = String::from_utf8_lossy(&s.calls("POST", "/webhooks/123456/tok-EN")[0].body).to_string();
+    assert!(body.contains("name=\"files[1]\"; filename=\"menu.pdf\""), "{body}");
+    assert!(body.contains("Content-Type: application/pdf"), "{body}");
+    assert!(body.contains("\"filename\":\"menu.pdf\""), "{body}");
+}
+
+#[tokio::test]
 async fn forum_webhook_with_a_thread_title_creates_a_thread() {
     let s = discord().await;
     let out = connector(&s)
@@ -311,6 +326,6 @@ fn declaration_is_complete() {
     let d = Discord::default().descriptor();
     assert!(d.missing_parts().is_empty(), "{:?}", d.missing_parts());
     assert_eq!(d.text.max, 2000);
-    assert_eq!(d.media.max_documents, 0);
+    assert_eq!(d.media.max_documents, FILES_MAX);
     assert_eq!(d.login_fields[0].kind, FieldKind::Secret);
 }
