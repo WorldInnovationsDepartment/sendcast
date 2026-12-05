@@ -55,36 +55,36 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 
 ## 7. Meta connectors
 
-- [ ] 7.1 Confirm the Meta app setup, permissions, Graph API version, token exchange and renewal for each connector, including whether Instagram Login shares the Meta app, and write `docs/connectors/meta.md` plus `facebook-page.md`, `instagram.md` (both logins) and `threads.md` with index rows; verify the guide and index tests pass
-- [ ] 7.2 Add the shared Meta client (version pin, token exchange, renewal, container polling, error mapping); verify unit tests for the error mapping and the renewal scenario
-- [ ] 7.3 Implement the Facebook Page connector (login, Page choice, text, images, feed video and reel, link, first comment); verify stand-in tests for every Facebook scenario in `specs/meta-connectors/spec.md`
+- [x] 7.1 Confirm the Meta app setup, permissions, Graph API version, token exchange and renewal for each connector, including whether Instagram Login shares the Meta app, and write `docs/connectors/meta.md` plus `facebook-page.md`, `instagram.md` (both logins) and `threads.md` with index rows; verify the guide and index tests pass
+- [x] 7.2 Add the shared Meta client (version pin, token exchange, renewal, container polling, error mapping); verify unit tests for the error mapping and the renewal scenario
+- [x] 7.3 Implement the Facebook Page connector (login, Page choice, text, images, feed video and reel, link, first comment); verify stand-in tests for every Facebook scenario in `specs/meta-connectors/spec.md`
 - [ ] 7.4 Implement the two Instagram connectors (professional account check, feed post, carousel, reel, first comment, processing failure); verify stand-in tests for every Instagram scenario for both logins
 - [ ] 7.5 Implement the Threads connector (login, text, media, carousel, threads with `partial`, reply control, renewal); verify stand-in tests for every Threads scenario
 
 ## 8. Google connectors
 
-- [ ] 8.1 Confirm the Google project setup, scopes, offline access, the testing-mode seven-day limit, the YouTube audit and Business Profile API access, and write `docs/connectors/google.md`, `youtube.md` and `google-business.md` with index rows; verify the guide and index tests pass
-- [ ] 8.2 Add the shared Google client (refresh, resumable upload with saved offset); verify unit tests for the testing-mode refresh refusal and for resuming from the last confirmed byte
-- [ ] 8.3 Implement the YouTube connector (channel choice, resumable upload, title, description, tags, privacy, category, made-for-kids, thumbnail, playlist values, audit warning); verify stand-in tests for every YouTube scenario including a restart mid-upload
+- [x] 8.1 Confirm the Google project setup, scopes, offline access, the testing-mode seven-day limit, the YouTube audit and Business Profile API access, and write `docs/connectors/google.md`, `youtube.md` and `google-business.md` with index rows; verify the guide and index tests pass
+- [x] 8.2 Add the shared Google client (refresh, resumable upload with saved offset); verify unit tests for the testing-mode refresh refusal and for resuming from the last confirmed byte
+- [x] 8.3 Implement the YouTube connector (channel choice, resumable upload, title, description, tags, privacy, category, made-for-kids, thumbnail, playlist values, audit warning); verify stand-in tests for every YouTube scenario including a restart mid-upload
 - [ ] 8.4 Implement the Google Business Profile connector (location choice, local post, image, call to action); verify stand-in tests for every Google Business Profile scenario
 
 ## 9. Other OAuth connectors
 
-- [ ] 9.1 Confirm LinkedIn Company Page (including that the Community Management API needs its own app) and write `docs/connectors/linkedin-page.md` with its index row; implement Page choice and publishing of text, images, video and document carousels with the profile connector's recovery rules; verify stand-in tests for every scenario in `specs/linkedin-page-connector/spec.md`
+- [x] 9.1 Confirm LinkedIn Company Page (including that the Community Management API needs its own app) and write `docs/connectors/linkedin-page.md` with its index row; implement Page choice and publishing of text, images, video and document carousels with the profile connector's recovery rules; verify stand-in tests for every scenario in `specs/linkedin-page-connector/spec.md`
 - [ ] 9.2 Confirm TikTok and write `docs/connectors/tiktok.md` with its index row; implement login and renewal, privacy levels from the creator info as platform values, video upload in pieces, photo posts, creator options, processing poll and daily-limit errors; verify stand-in tests for every scenario in `specs/tiktok-connector/spec.md`
-- [ ] 9.3 Confirm Pinterest and write `docs/connectors/pinterest.md` with its index row; implement login and renewal, board values, image, carousel and video pins with processing wait; verify stand-in tests for every scenario in `specs/pinterest-connector/spec.md`
+- [x] 9.3 Confirm Pinterest and write `docs/connectors/pinterest.md` with its index row; implement login and renewal, board values, image, carousel and video pins with processing wait; verify stand-in tests for every scenario in `specs/pinterest-connector/spec.md`
 - [x] 9.4 Confirm Reddit and write `docs/connectors/reddit.md` with its index row; implement login, subreddit and flair values, text, link and image posts, required-flair check; verify stand-in tests for every Reddit scenario
 - [x] 9.5 Confirm Tumblr and write `docs/connectors/tumblr.md` with its index row; implement login, blog choice, text, image and video posts with tags; verify stand-in tests for every Tumblr scenario
 - [x] 9.6 Confirm Dribbble (including upload access, and checking Postiz's token renewal against Dribbble's docs) and write `docs/connectors/dribbble.md` with its index row; implement login and shots with title, image, description and tags; verify stand-in tests for every Dribbble scenario
-- [ ] 9.7 Confirm Whop and write `docs/connectors/whop.md` with its index row; implement login, forum values from the account's companies and forum posts with images; verify stand-in tests for every Whop scenario
-- [ ] 9.8 Confirm MeWe and write `docs/connectors/mewe.md` (key approval noted in "Before you start") with its index row; implement MeWe's browser login with the app id and API key as app keys, the pending-approval case, and timeline and group posts with images; verify stand-in tests for every MeWe scenario
-- [ ] 9.9 Confirm Twitch and Kick and write `docs/connectors/twitch.md` and `kick.md` (chat messages stated first) with index rows; implement login and renewal, chat messages and Twitch announcements; verify stand-in tests for every scenario in `specs/streaming-connectors/spec.md`
+- [x] 9.7 Confirm Whop and write `docs/connectors/whop.md` with its index row; implement login, forum values from the account's companies and forum posts with images; verify stand-in tests for every Whop scenario
+- [x] 9.8 Confirm MeWe and write `docs/connectors/mewe.md` (key approval noted in "Before you start") with its index row; implement MeWe's browser login with the app id and API key as app keys, the pending-approval case, and timeline and group posts with images; verify stand-in tests for every MeWe scenario
+- [x] 9.9 Confirm Twitch and Kick and write `docs/connectors/twitch.md` and `kick.md` (chat messages stated first) with index rows; implement login and renewal, chat messages and Twitch announcements; verify stand-in tests for every scenario in `specs/streaming-connectors/spec.md`
 - [ ] 9.10 Run the memory measurement with every connector so far registered; verify it stays within budget and record the numbers in `docs/footprint.md`
 
 ## 10. Nostr
 
-- [ ] 10.1 Confirm Nostr (event format, signing, relay messages) and write `docs/connectors/nostr.md` with its index row; verify the guide and index tests pass
-- [ ] 10.2 Add the signing and websocket dependencies and implement key import (`nsec` and hex), local signing, sending to every relay with per-relay results, threads and media links; verify stand-in tests against a local relay for every Nostr scenario and a test that the key never appears in requests or logs
+- [x] 10.1 Confirm Nostr (event format, signing, relay messages) and write `docs/connectors/nostr.md` with its index row; verify the guide and index tests pass
+- [x] 10.2 Add the signing and websocket dependencies and implement key import (`nsec` and hex), local signing, sending to every relay with per-relay results, threads and media links; verify stand-in tests against a local relay for every Nostr scenario and a test that the key never appears in requests or logs
 - [ ] 10.3 Run the memory measurement and record the binary size with Nostr added; verify both stay within the budget in `resource-footprint`
 
 ## 11. Integration
