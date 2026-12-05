@@ -14,31 +14,31 @@ Every connector task follows the rules in `docs/connectors/authoring.md` (save p
 
 ## 2. Chat connectors
 
-- [ ] 2.1 Confirm Telegram, Discord and Slack and write `docs/connectors/telegram.md`, `discord.md` and `slack.md` with index rows; verify the guide and index tests pass for all three
-- [ ] 2.2 Implement the Telegram connector (bot and chat check, text, album up to 10, caption limit); verify stand-in tests for every scenario under the Telegram requirements in `specs/chat-connectors/spec.md`
-- [ ] 2.3 Implement the Discord connector (webhook check, text, attachments, display name, forum thread title); verify stand-in tests for every Discord scenario, including a deleted webhook reported as a credentials error
-- [ ] 2.4 Implement the Slack connector (bot and channel check, external file upload flow, rate-limit wait); verify stand-in tests for every Slack scenario
+- [x] 2.1 Confirm Telegram, Discord and Slack and write `docs/connectors/telegram.md`, `discord.md` and `slack.md` with index rows; verify the guide and index tests pass for all three
+- [x] 2.2 Implement the Telegram connector (bot and chat check, text, album up to 10, caption limit); verify stand-in tests for every scenario under the Telegram requirements in `specs/chat-connectors/spec.md`
+- [x] 2.3 Implement the Discord connector (webhook check, text, attachments, display name, forum thread title); verify stand-in tests for every Discord scenario, including a deleted webhook reported as a credentials error
+- [x] 2.4 Implement the Slack connector (bot and channel check, external file upload flow, rate-limit wait); verify stand-in tests for every Slack scenario
 
 ## 3. Open network connectors (without Nostr)
 
-- [ ] 3.1 Confirm Bluesky and write `docs/connectors/bluesky.md` with its index row; implement login with app password, session renewal, grapheme counting, rich-text facets, images and video with alternative text, and threads with `partial`; verify stand-in tests for every Bluesky scenario
-- [ ] 3.2 Confirm Mastodon and write `docs/connectors/mastodon.md` with its index row; implement login with server address and token, reading the server's limits at connect, statuses with media, video processing wait, threads, visibility, content warning and language; verify stand-in tests for every Mastodon scenario including the longer server limit
-- [ ] 3.3 Confirm Lemmy and write `docs/connectors/lemmy.md` with its index row; implement login, posts with required title, link and image, and community as a typed value; verify stand-in tests for the no-title scenario and a published post
-- [ ] 3.4 Confirm Farcaster through Neynar and write `docs/connectors/farcaster.md` (paid plan noted in "Before you start") with its index row; implement connect with API key and signer, casts with embeds, threads and channel; verify stand-in tests for the signer-not-approved scenario, a cast and a thread
+- [x] 3.1 Confirm Bluesky and write `docs/connectors/bluesky.md` with its index row; implement login with app password, session renewal, grapheme counting, rich-text facets, images and video with alternative text, and threads with `partial`; verify stand-in tests for every Bluesky scenario
+- [x] 3.2 Confirm Mastodon and write `docs/connectors/mastodon.md` with its index row; implement login with server address and token, reading the server's limits at connect, statuses with media, video processing wait, threads, visibility, content warning and language; verify stand-in tests for every Mastodon scenario including the longer server limit
+- [x] 3.3 Confirm Lemmy and write `docs/connectors/lemmy.md` with its index row; implement login, posts with required title, link and image, and community as a typed value; verify stand-in tests for the no-title scenario and a published post
+- [x] 3.4 Confirm Farcaster through Neynar and write `docs/connectors/farcaster.md` (paid plan noted in "Before you start") with its index row; implement connect with API key and signer, casts with embeds, threads and channel; verify stand-in tests for the signer-not-approved scenario, a cast and a thread
 
 ## 4. Blog connectors (credentials)
 
 - [x] 4.1 Add the shared article handling (required title, markdown body, conversion to HTML where the platform needs it); verify unit tests for headings, lists, links and code blocks
-- [ ] 4.2 Confirm WordPress and write `docs/connectors/wordpress.md` with its index row; implement login with application password, posts with status, categories, tags, excerpt and featured image; verify stand-in tests for every WordPress scenario
-- [ ] 4.3 Confirm DEV and write `docs/connectors/dev.md` with its index row; implement API key login with Forem address, articles with tags (at most 4), canonical address, series and draft; verify stand-in tests for every DEV scenario
+- [x] 4.2 Confirm WordPress and write `docs/connectors/wordpress.md` with its index row; implement login with application password, posts with status, categories, tags, excerpt and featured image; verify stand-in tests for every WordPress scenario
+- [x] 4.3 Confirm DEV and write `docs/connectors/dev.md` with its index row; implement API key login with Forem address, articles with tags (at most 4), canonical address, series and draft; verify stand-in tests for every DEV scenario
 - [ ] 4.4 Confirm Hashnode and write `docs/connectors/hashnode.md` with its index row; implement token and publication check, articles with typed tags, subtitle, canonical address and cover; verify stand-in tests for every Hashnode scenario
 - [ ] 4.5 Confirm Medium and write `docs/connectors/medium.md` (no new tokens noted in "Before you start") with its index row; implement token login and stories with tags, canonical address, status and publication; verify stand-in tests for every Medium scenario
 - [ ] 4.6 Confirm Listmonk and write `docs/connectors/listmonk.md` with its index row; implement login, campaigns with subject and typed lists, sent or draft; verify stand-in tests for every Listmonk scenario
 
 ## 5. Community connectors (credentials)
 
-- [ ] 5.1 Confirm Skool and write `docs/connectors/skool.md` ("Before you start" states no public API, the cookie and the account risk; "Set up" says which cookie values to copy and how) with its index row; implement cookie connect and check, posts with title, text and images to a typed group and category; verify stand-in tests for every Skool scenario
-- [ ] 5.2 Confirm Moltbook and write `docs/connectors/moltbook.md` with its index row; implement API key connect with the claimed-agent check and posts with title and text to a typed community; verify stand-in tests for every Moltbook scenario
+- [x] 5.1 Confirm Skool and write `docs/connectors/skool.md` ("Before you start" states no public API, the cookie and the account risk; "Set up" says which cookie values to copy and how) with its index row; implement cookie connect and check, posts with title, text and images to a typed group and category; verify stand-in tests for every Skool scenario
+- [x] 5.2 Confirm Moltbook and write `docs/connectors/moltbook.md` with its index row; implement API key connect with the claimed-agent check and posts with title and text to a typed community; verify stand-in tests for every Moltbook scenario
 - [ ] 5.3 Run the memory measurement with every connector from groups 2 to 5 registered; verify it stays within the budget in `resource-footprint` and record the numbers in `docs/footprint.md`
 
 ## 6. Contract additions
