@@ -36,6 +36,7 @@ tracing-subscriber = "0.3.23"
 unicode-normalization = "0.1"
 serde_path_to_error = "0.1.20"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+unicode-segmentation = "1"
 
 
 [profile.release]

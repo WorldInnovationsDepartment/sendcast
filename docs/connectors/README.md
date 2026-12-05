@@ -9,6 +9,8 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [LinkedIn](linkedin.md) | Browser login with your own app | A LinkedIn developer app associated with a Company Page you administer | 15 min | None for personal posts | Verified |
 | [X](x.md) | Browser login with your own app | An X developer app with credits or a plan that allows posting | 15 min | None; X charges per request | Verified |
 | [Site (git)](git-site.md) | Token | A static site in a GitHub repository and a fine-grained token | 10 min | None | Not yet verified in Sendcast |
+| [Bluesky](bluesky.md) | Handle and app password | A Bluesky account (bsky.social or your own PDS) and an app password | 2 min | None; video needs a verified email | Not yet verified in Sendcast |
+| [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 
