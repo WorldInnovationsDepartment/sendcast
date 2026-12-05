@@ -20,6 +20,9 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 | [Mastodon](mastodon.md) | Server address and access token | An account on any Mastodon server and an access token from its Development settings | 5 min | None | Not yet verified in Sendcast |
 | [Lemmy](lemmy.md) | Server address, username or email and password | An account on any Lemmy server that may post in the community | 5 min | None | Not yet verified in Sendcast |
+| [Hashnode](hashnode.md) | Token | A Hashnode blog with a Pro plan and a personal access token | 5 min | None; the API needs a Pro plan | Not yet verified in Sendcast |
+| [Medium](medium.md) | Token | An integration token you already hold; Medium no longer issues new ones | 5 min | None; no new integrations or tokens | Not yet verified in Sendcast |
+| [Listmonk](listmonk.md) | Address, API user and token | Your own Listmonk instance and an API user that may manage campaigns | 10 min | None | Not yet verified in Sendcast |
 
 Setup times are estimates for someone doing it the first time.
 
