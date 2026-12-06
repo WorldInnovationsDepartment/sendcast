@@ -34,5 +34,5 @@
 
 ## 6. Integration
 
-- [ ] 6.1 On a Raspberry Pi OS bookworm machine, run the README quick start as written, reboot, and confirm the service comes back and the setup link works; record in `docs/footprint.md` whether `MemoryMax` takes effect
+- [x] 6.1 On a Raspberry Pi OS bookworm machine, run the README quick start as written, reboot, and confirm the service comes back and the setup link works; record in `docs/footprint.md` whether `MemoryMax` takes effect
 - [x] 6.2 Upgrade check: on a machine with today's system install, run the new installer without flags and confirm it stays in system mode with the data intact
