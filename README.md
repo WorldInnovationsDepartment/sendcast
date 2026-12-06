@@ -1,16 +1,52 @@
-# Sendcast
+<div align="center">
 
-Schedule posts to LinkedIn, X and your own static site from one small program you run yourself, on a Raspberry Pi or a cheap server. People use the web composer; agents use the CLI. Both go through the same operations.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/logo/final/sendcast-wordmark-dark.svg">
+  <img alt="Sendcast" src="brand/logo/final/sendcast-wordmark-light.svg" width="320">
+</picture>
 
-- One binary with the web screens, an embedded SQLite database and the scheduler inside. No other services.
-- One post, one target per account; any target can carry its own text, media and options.
-- Account groups ("Personal", "Music") select their accounts in one step.
-- Retries, token refresh, and no double posting after a crash or restart.
-- Media is streamed from disk in small pieces; the memory budget is 40 MB idle and 96 MB while publishing a 500 MB video.
+**Schedule posts to 34 platforms from one small program you run yourself.**<br>
+On a Raspberry Pi or a cheap server. A web composer for people, a CLI for agents.
 
-Demo:
-https://github.com/user-attachments/assets/0a83a308-f612-42af-a4f0-0a8af5bc07e2
+[![CI](https://github.com/WorldInnovationsDepartment/sendcast/actions/workflows/ci.yml/badge.svg)](https://github.com/WorldInnovationsDepartment/sendcast/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/WorldInnovationsDepartment/sendcast)](https://github.com/WorldInnovationsDepartment/sendcast/releases)
+[![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-blue)](LICENSE)
 
+[Quick start](#quick-start-five-minutes) · [Platforms](docs/connectors/README.md) · [For agents](#for-agents) · [Security](#security) · [Docs](#documentation)
+
+</div>
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=L4JsoeZ8xt4">
+    <img alt="Sendcast demo: one small Rust binary, 5.7 MB idle on a Raspberry Pi, 34 platforms" src="brand/launch/sendcast-demo.gif" width="720">
+  </a>
+  <br>
+  <sub>Watch it with sound: <a href="https://www.youtube.com/watch?v=L4JsoeZ8xt4">the launch video on YouTube</a>, with a techno track made by hand for this release.</sub>
+</p>
+
+## What it does
+
+1. **One binary, nothing else to run.** The web screens, an embedded SQLite database and the scheduler are inside. No Postgres, no Redis, no Node.
+2. **Small enough to forget about.** The budget is 40 MB of memory idle and 96 MB while publishing a 500 MB video, and CI fails a release that goes over it. Measured: 5 to 12 MB idle, 25 to 27 MB at the peak ([docs/footprint.md](docs/footprint.md)).
+3. **One post, many accounts.** Write once; any account can carry its own text, media and options. Groups ("Personal", "Music") pick their accounts in one click.
+4. **No double posts.** Retries, token refresh, and no double posting after a crash or restart.
+5. **34 platforms.** LinkedIn, X, Mastodon, Bluesky, Threads, Telegram, YouTube, WordPress, your own static site and more. LinkedIn and X are verified with real posts; [the catalogue](docs/connectors/README.md) says what each platform needs before you start.
+6. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/composer-dark.png">
+  <img alt="The composer: the Personal group selects X and a static site, one text for every account, a live preview per platform" src="docs/images/composer-light.png">
+</picture>
+
+<details>
+<summary>The calendar</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/calendar-dark.png">
+  <img alt="The calendar: a month of scheduled posts, each with its time and the accounts it goes to" src="docs/images/calendar-light.png">
+</picture>
+
+</details>
 
 ## Quick start (five minutes)
 
@@ -45,19 +81,69 @@ sh install.sh
 
 `sh install.sh --system` installs a system service instead. Sendcast then runs as its own user, in a sandbox: your other programs cannot read its secret key and platform tokens, and it cannot see your files. Creating that user's service is what needs sudo, and the installer asks before it uses it. The default install needs no sudo but runs Sendcast as you. Details: `docs/install.md` and `docs/security.md`.
 
+### Other ways to run it
+
+With Docker, on `linux/amd64` or `linux/arm64`:
+
+```sh
+docker run -d --name sendcast -p 127.0.0.1:8484:8484 -v sendcast-data:/data \
+  -e SENDCAST_TIME_ZONE=Europe/Kyiv ghcr.io/worldinnovationsdepartment/sendcast:latest
+docker logs sendcast 2>&1 | grep -A1 'First start'
+```
+
+Or download a binary for Linux (x86_64, aarch64) or macOS (Apple silicon) from [Releases](https://github.com/WorldInnovationsDepartment/sendcast/releases).
+
+## For agents
+
+The CLI is generated from the same list of operations as the API, so it never falls behind the web screens. Every command prints JSON, and every error has a stable code, the path of the wrong input and a hint naming the command that fixes it.
+
+```sh
+sendcast tools                   # every command and what it does
+sendcast help schedule-post      # inputs, defaults, an example, the output schema
+```
+
+Point it at an instance with `SENDCAST_URL` and keep the API token in `~/.config/sendcast/token` (`chmod 600`). The CLI never takes a token as an argument, so it never lands in shell history or an agent's transcript. Give your agent [skills/sendcast/SKILL.md](skills/sendcast/SKILL.md) and the [CLI reference](docs/cli.md).
+
+## Why Sendcast
+
+Most self-hosted schedulers are built for teams and need their own machine: a database server, a cache and workers next to the app. Sendcast is built for one person, or one person and their agents. It runs next to everything else on a Raspberry Pi, and keeps everything in one data folder you can back up with one command (`sendcast backup`).
+
+It is not a team tool: one owner signs in, and there are no roles or approval flows.
+
+## Security
+
+1. **Private by default.** The instance listens on `127.0.0.1` only. Reach it through an SSH tunnel, Tailscale Serve or your own `https` proxy; no platform needs to reach it.
+2. **Secrets stay encrypted.** Platform tokens are encrypted with XChaCha20-Poly1305, the password is an Argon2id hash, and tokens never appear in logs or answers.
+3. **Checked before every release.** A release is published only when the dependency audit, the secret scan, the workflow audit, the installer checks, the tests and the memory budget pass. Every binary and the image carry a signed build provenance attestation:
+
+   ```sh
+   gh attestation verify sendcast-aarch64-linux --repo WorldInnovationsDepartment/sendcast
+   ```
+
+4. **Known limits, written down.** One owner, no second factor, no built-in `https`, and API tokens with full control: [docs/security.md](docs/security.md).
+
+Found a vulnerability? Please report it privately, as [SECURITY.md](SECURITY.md) describes.
+
+## Documentation
+
+| Guide | What it covers |
+|---|---|
+| [Install](docs/install.md) | User and system install, Tailscale Serve, container, upgrade and uninstall |
+| [Configuration](docs/configuration.md) | Environment variables and the settings file |
+| [Platforms](docs/connectors/README.md) | All 34 connectors, what each needs and how to set it up |
+| [Command line](docs/cli.md) | Every command, for people and agents |
+| [Backup](docs/backup.md) | What an instance is made of, backup and moving |
+| [Security](docs/security.md) | The security limits of this version |
+| [Footprint](docs/footprint.md) | Binary size and measured memory |
+| [Adding a connector](docs/connectors/authoring.md) | How a platform is added |
+
 ## Status
 
 Version 0.1. The planning artifacts live in `openspec/changes/bootstrap-sendcast/`.
 
-## Documentation
+## Contributing
 
-- `docs/install.md`: install script (user and system install), Tailscale Serve, container, upgrade and uninstall
-- `docs/configuration.md`: environment variables and the settings file
-- `docs/security.md`: the security limits of this version
-- `docs/cli.md`: the command line, for people and agents
-- `docs/connectors/git-site.md`: publishing articles to a static site
-- `docs/backup.md`: what an instance is made of, backup and moving
-- `docs/connectors/authoring.md`: adding a connector
+Bug reports and real-world reports are welcome, especially a first real post through a connector that is not yet verified: open an issue with what you did and what happened. To work on the code: `cargo test`, and [docs/connectors/authoring.md](docs/connectors/authoring.md) for a new platform.
 
 ## Credits
 

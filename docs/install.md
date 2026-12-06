@@ -109,7 +109,7 @@ cargo build --release
 ./target/release/sendcast serve
 ```
 
-Rust 1.88 or newer is needed. A static Linux binary for the machine you are on: `docker build -t sendcast . && docker cp $(docker create sendcast):/sendcast ./sendcast`.
+Rust 1.89 or newer is needed. A static Linux binary for the machine you are on: `docker build -t sendcast . && docker cp $(docker create sendcast):/sendcast ./sendcast`.
 
 ## Upgrade
 

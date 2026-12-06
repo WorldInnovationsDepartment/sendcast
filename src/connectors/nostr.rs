@@ -131,7 +131,7 @@ pub fn parse_key(input: &str) -> Result<SigningKey, ConnectorError> {
     } else {
         return Err(refused());
     };
-    SigningKey::from_bytes(&bytes).map_err(|_| refused())
+    SigningKey::from_slice(&bytes).map_err(|_| refused())
 }
 
 /// The public key as 64 lowercase hex characters.
@@ -188,7 +188,7 @@ impl Event {
             return false;
         };
         let (Ok(vk), Ok(sig)) =
-            (VerifyingKey::from_bytes(&pk), k256::schnorr::Signature::try_from(sig.as_slice()))
+            (VerifyingKey::from_slice(&pk), k256::schnorr::Signature::try_from(sig.as_slice()))
         else {
             return false;
         };

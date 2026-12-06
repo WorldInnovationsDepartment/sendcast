@@ -1,0 +1,6 @@
+# zizmor settings for the `workflows` job in security.yml.
+rules:
+  self-repository:
+    # Suggests a newer `$/` form for calling this repository's own workflows. The
+    # documented `./.github/workflows/...` form is kept until that form is widely supported.
+    disable: true

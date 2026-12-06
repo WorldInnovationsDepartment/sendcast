@@ -1,51 +1,73 @@
 name: release
+# A v* tag builds the binaries and the image, and publishes them only when the security
+# checks, the tests and the memory budget all pass. Run by hand, it builds and checks
+# everything but publishes nothing.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
 jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+    with:
+      release: true
+
+  tests:
+    uses: ./.github/workflows/ci.yml
+
   memory:
     # A release is not made when the memory budget is exceeded.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No build cache in the release: every release job starts from a clean build.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: REPORT=memory.md scripts/measure-memory.sh
       - if: always()
         run: cat memory.md >> "$GITHUB_STEP_SUMMARY" || true
+
   linux:
     strategy:
       matrix:
         include:
-          - { runner: ubuntu-latest, arch: x86_64, docker: amd64 }
-          - { runner: ubuntu-24.04-arm, arch: aarch64, docker: arm64 }
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
     runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Static musl build inside Alpine, on a runner of the same architecture (no emulation).
       - name: build
         run: |
           docker build -t build .
           id=$(docker create build)
           mkdir -p dist
-          docker cp "$id:/sendcast" dist/sendcast-${{ matrix.arch }}-linux
+          docker cp "$id:/sendcast" "dist/sendcast-$ARCH-linux"
           docker rm "$id"
-          file dist/sendcast-${{ matrix.arch }}-linux
-          dist/sendcast-${{ matrix.arch }}-linux --version
-          cd dist && sha256sum sendcast-${{ matrix.arch }}-linux > sendcast-${{ matrix.arch }}-linux.sha256
-      - uses: actions/upload-artifact@v4
+          file "dist/sendcast-$ARCH-linux"
+          "dist/sendcast-$ARCH-linux" --version
+          cd dist && sha256sum "sendcast-$ARCH-linux" > "sendcast-$ARCH-linux.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sendcast-${{ matrix.arch }}-linux
           path: dist/*
+
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest # Apple silicon
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - name: build
         run: |
           cargo build --release --locked --bin sendcast
@@ -53,40 +75,77 @@ jobs:
           cp target/release/sendcast dist/sendcast-aarch64-macos
           dist/sendcast-aarch64-macos --version
           cd dist && shasum -a 256 sendcast-aarch64-macos > sendcast-aarch64-macos.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sendcast-aarch64-macos
           path: dist/*
+
   publish:
-    needs: [memory, linux, macos]
-    runs-on: ubuntu-latest
+    # Only a tag publishes, and only after every check above has passed.
+    if: github.ref_type == 'tag'
+    needs: [security, tests, memory, linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the GitHub release
+      packages: write # the image on ghcr.io
+      id-token: write # signing the provenance attestations
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sendcast-*
           path: dist
           merge-multiple: true
-      - name: release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: checksums
+        working-directory: dist
         run: |
-          ls -l dist
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes \
-            $(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+          ls -l
+          sha256sum -c ./*.sha256
+      # A signed record of the workflow, commit and tag that built each binary:
+      # gh attestation verify <file> --repo WorldInnovationsDepartment/sendcast
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/sendcast-x86_64-linux
+            dist/sendcast-aarch64-linux
+            dist/sendcast-aarch64-macos
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: image
+        id: image
         run: |
-          cp dist/sendcast-x86_64-linux dist/sendcast-amd64
-          cp dist/sendcast-aarch64-linux dist/sendcast-arm64
-          chmod 755 dist/sendcast-amd64 dist/sendcast-arm64
+          # The build context holds only the two Linux binaries, as Dockerfile.release expects.
+          mkdir -p image/dist
+          cp dist/sendcast-x86_64-linux image/dist/sendcast-amd64
+          cp dist/sendcast-aarch64-linux image/dist/sendcast-arm64
+          chmod 755 image/dist/sendcast-amd64 image/dist/sendcast-arm64
           image=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
-          tags="-t $image:${GITHUB_REF_NAME}"
-          case "$GITHUB_REF_NAME" in v*-*) ;; v*) tags="$tags -t $image:latest";; esac
-          docker buildx build --platform linux/amd64,linux/arm64 -f packaging/Dockerfile.release $tags --push .
+          set -- -t "$image:$GITHUB_REF_NAME"
+          case "$GITHUB_REF_NAME" in v*-*) ;; v*) set -- "$@" -t "$image:latest";; esac
+          docker buildx build --platform linux/amd64,linux/arm64 -f packaging/Dockerfile.release \
+            --metadata-file "$RUNNER_TEMP/image.json" "$@" --push image
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")
+          printf 'name=%s\ndigest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+
+      # Last, so a release page appears only when everything above succeeded.
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -- --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          case "$GITHUB_REF_NAME" in *-*) set -- "$@" --prerelease;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" "$@"
