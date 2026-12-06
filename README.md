@@ -5,14 +5,15 @@
   <img alt="Sendcast" src="brand/logo/final/sendcast-wordmark-light.svg" width="320">
 </picture>
 
-**Schedule posts to 34 platforms from one small program you run yourself.**<br>
-On a Raspberry Pi or a cheap server. A web composer for people, a CLI for agents.
+**A social media scheduler for one person, small enough to forget it is running.**<br>
+34 platforms from one small program you run yourself: on a Raspberry Pi, a cheap server, or your Mac, where you will not notice it.<br>
+A web composer for you, a CLI for your agents.
 
 [![CI](https://github.com/WorldInnovationsDepartment/sendcast/actions/workflows/ci.yml/badge.svg)](https://github.com/WorldInnovationsDepartment/sendcast/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/WorldInnovationsDepartment/sendcast)](https://github.com/WorldInnovationsDepartment/sendcast/releases)
 [![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-blue)](LICENSE)
 
-[Quick start](#quick-start-five-minutes) · [Platforms](docs/connectors/README.md) · [For agents](#for-agents) · [Security](#security) · [Docs](#documentation)
+[Quick start](#quick-start-five-minutes) · [Platforms](docs/connectors/README.md) · [For agents](#for-agents) · [Compared](#how-it-compares) · [Security](#security) · [Docs](#documentation)
 
 </div>
 
@@ -30,7 +31,7 @@ On a Raspberry Pi or a cheap server. A web composer for people, a CLI for agents
 2. **Small enough to forget about.** The budget is 40 MB of memory idle and 96 MB while publishing a 500 MB video, and CI fails a release that goes over it. Measured: 5 to 12 MB idle, 25 to 27 MB at the peak ([docs/footprint.md](docs/footprint.md)).
 3. **One post, many accounts.** Write once; any account can carry its own text, media and options. Groups ("Personal", "Music") pick their accounts in one click.
 4. **No double posts.** Retries, token refresh, and no double posting after a crash or restart.
-5. **34 platforms.** LinkedIn, X, Mastodon, Bluesky, Threads, Telegram, YouTube, WordPress, your own static site and more. LinkedIn and X are verified with real posts; [the catalogue](docs/connectors/README.md) says what each platform needs before you start.
+5. **34 platforms.** LinkedIn, X, Mastodon, Bluesky, Threads, Telegram, YouTube, WordPress, your own static site and more. LinkedIn and X are verified with real posts; the other 32 are waiting for their first. [The catalogue](docs/connectors/README.md) says what each platform needs before you start. Post through an unverified one, tell us how it went, and you are in the credits.
 6. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out.
 
 <picture>
@@ -65,6 +66,8 @@ The installer prints its plan, installs Sendcast for your user, starts it at boo
 For agents: create an API token under **Settings**, then use the CLI (`docs/cli.md`) and the skill file `skills/sendcast/SKILL.md`.
 
 On macOS, or without systemd, the same command installs only the program; run `sendcast serve`. To build from source: `cargo build --release`.
+
+Don't want to host it yourself? [Tell me in Discussions](https://github.com/WorldInnovationsDepartment/sendcast/discussions).
 
 ### Read it before you run it
 
@@ -106,9 +109,24 @@ Point it at an instance with `SENDCAST_URL` and keep the API token in `~/.config
 
 ## Why Sendcast
 
-Most self-hosted schedulers are built for teams and need their own machine: a database server, a cache and workers next to the app. Sendcast is built for one person, or one person and their agents. It runs next to everything else on a Raspberry Pi, and keeps everything in one data folder you can back up with one command (`sendcast backup`).
+I wanted to schedule my own posts without launching a monster. The open-source schedulers I found are built for teams and agencies, and they need their own machine: a database server, a cache and workers next to the app. That is overkill for one person. So the question became: what if it ran on a Raspberry Pi, or was so small that on a Mac it stays unnoticed, and it still works?
 
-It is not a team tool: one owner signs in, and there are no roles or approval flows.
+Sendcast is built for a solo creator, or a solo creator and their agents. It runs next to everything else, and keeps everything in one data folder you can back up with one command (`sendcast backup`).
+
+It is not a team tool: one owner signs in, and there are no roles or approval flows. (It also suits a teal organisation, where nobody needs permission anyway.)
+
+### How it compares
+
+| | Sendcast | [Postiz](https://postiz.com) | [Mixpost](https://mixpost.app) | [Buffer](https://buffer.com) | [Typefully](https://typefully.com) |
+|---|---|---|---|---|---|
+| Built for | One person and their agents | People and teams, cloud or self-hosted | People, agencies and enterprises | Creators, brands and agencies | Writers and teams |
+| Where it runs | Your machine | Your server or their cloud | Your server or their cloud | Their cloud | Their cloud |
+| What you run to self-host | One binary; SQLite is inside | The app, Postgres, Redis, and Temporal with its own Postgres and Elasticsearch | PHP 8.3, MySQL or MariaDB, Redis, Supervisor and cron (or their Docker image) | Not self-hostable | Not self-hostable |
+| Memory | 5 to 12 MB idle, measured on a Raspberry Pi | Tested on a 2 GB virtual machine | Not stated | Not your concern | Not your concern |
+| Licence | AGPL-3.0-only | AGPL-3.0 | MIT for Lite; Pro is commercial | Proprietary | Proprietary |
+| Teams and analytics | No | Yes | Yes | Yes | Yes |
+
+What we could check in their own docs, December 2026; corrections are welcome. If you need a team or analytics, one of the others is the better choice.
 
 ## Security
 
