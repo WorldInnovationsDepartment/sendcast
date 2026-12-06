@@ -23,9 +23,11 @@
   {% for d in ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"] %}<div class="dow" aria-hidden="true">{{ d }}</div>{% endfor %}
   {% for day in days %}
   <div class="day{% if !day.in_month %} other{% endif %}{% if day.today %} today{% endif %}">
-    {% if day.posts.is_empty() %}<span class="date"{% if day.today %} aria-current="date"{% endif %}>{{ day.label }}</span>
+    {% if day.posts.is_empty() %}{% if let Some(at) = day.compose_at %}<a class="date add" href="/compose?at={{ at }}"{% if day.today %} aria-current="date"{% endif %} aria-label="Schedule a post on {{ day.long }}">{{ day.label }}</a>
+    {% else %}<span class="date"{% if day.today %} aria-current="date"{% endif %}>{{ day.label }}</span>{% endif %}
     {% else %}<a class="date" href="#d-{{ day.iso }}"{% if day.today %} aria-current="date"{% endif %} aria-label="{{ day.long }}, {{ day.posts.len() }} post{% if day.posts.len() != 1 %}s{% endif %}">{{ day.label }}</a>{% endif %}
     {% for p in day.posts %}<a class="post {{ p.status }}{% if p.problem %} has-problem{% endif %}" href="/compose/{{ p.id }}" data-post-id="{{ p.id }}"><span class="time">{{ p.time }}</span> <span class="text">{{ p.text }}</span>{% call g::strip(p.strip) %}</a>{% endfor %}
+    {% if !day.posts.is_empty() %}{% if let Some(at) = day.compose_at %}<a class="add-more" href="/compose?at={{ at }}" aria-label="Schedule another post on {{ day.long }}"><span aria-hidden="true">+</span></a>{% endif %}{% endif %}
   </div>
   {% endfor %}
 </div>
@@ -36,6 +38,7 @@
     <ul class="list ledger">
     {% for p in day.posts %}<li><span class="when">{{ p.time }}</span><a class="what" href="/compose/{{ p.id }}">{{ p.full_text }}</a>{% call g::strip(p.strip) %}</li>{% endfor %}
     </ul>
+    {% if let Some(at) = day.compose_at %}<p class="sheet-add"><a href="/compose?at={{ at }}" aria-label="Schedule another post on {{ day.long }}">Schedule another post</a></p>{% endif %}
   </section>
   {% endif %}{% endfor %}
 </div>

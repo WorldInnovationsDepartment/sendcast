@@ -10,7 +10,7 @@ use axum::extract::{Form, Path, Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use chrono::{Datelike, NaiveDate, TimeZone};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -1076,6 +1076,8 @@ struct ComposePage {
     signed_in: bool,
     chrome: Chrome,
     boot: String,
+    /// The time field's value, rendered so it is there before (or without) the script.
+    when: String,
 }
 
 #[derive(Deserialize)]
@@ -1115,7 +1117,7 @@ async fn compose(
         .and_then(|p| p.scheduled_at.as_deref())
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map(|t| to_local_input(t.timestamp(), tz))
-        .or(q.at);
+        .or(q.at.filter(|at| NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M").is_ok()));
     let media: Vec<Value> = post
         .as_ref()
         .map(|p| {
@@ -1140,11 +1142,16 @@ async fn compose(
         "post": post,
         "media": media,
         "time_zone": tz.name(),
-        "when": when,
+        "when": &when,
     });
     render_page(
         &app,
-        ComposePage { signed_in: true, chrome: Chrome::new(&app, "compose"), boot: boot_json(&boot) },
+        ComposePage {
+            signed_in: true,
+            chrome: Chrome::new(&app, "compose"),
+            boot: boot_json(&boot),
+            when: when.unwrap_or_default(),
+        },
     )
 }
 
@@ -1172,6 +1179,8 @@ struct Day {
     /// The current day in the instance's time zone.
     today: bool,
     posts: Vec<DayPost>,
+    /// `YYYY-MM-DDTHH:MM` for `/compose?at=` when a new post can still start on this day.
+    compose_at: Option<String>,
 }
 
 struct TargetRow {
@@ -1227,6 +1236,39 @@ struct CalendarQuery {
 
 fn has_problem(p: &posts::Post) -> bool {
     p.targets.iter().any(|t| matches!(t.state, TState::Failed | TState::NeedsAttention | TState::Partial))
+}
+
+/// The time a new post started from `day` in the month view gets, as a wall time in `tz`; `None`
+/// when the day can no longer take one. A future day starts at 09:00, today at the first whole
+/// hour at least 30 real minutes after `now` (measured in elapsed time, so a clock change cannot
+/// shorten it). Hours in `taken` (those a post on that day already starts in) and hours a clock
+/// change skips are passed over, never past the end of the day.
+fn default_compose_at(
+    day: NaiveDate,
+    now: chrono::DateTime<chrono_tz::Tz>,
+    taken: &[u32],
+) -> Option<NaiveDateTime> {
+    let tz = now.timezone();
+    let today = now.date_naive();
+    let hour = chrono::Duration::hours(1);
+    let earliest = now.timestamp() + 30 * 60;
+    let mut at = if day < today {
+        return None;
+    } else if day > today {
+        day.and_hms_opt(9, 0, 0)?
+    } else {
+        let lead = now.naive_local() + chrono::Duration::minutes(30);
+        let whole = lead.date().and_hms_opt(lead.hour(), 0, 0)?;
+        if whole == lead { whole } else { whole + hour }
+    };
+    while at.date() == day {
+        let fits = tz.from_local_datetime(&at).earliest().is_some_and(|t| t.timestamp() >= earliest);
+        if fits && !taken.contains(&at.hour()) {
+            return Some(at);
+        }
+        at += hour;
+    }
+    None
 }
 
 async fn calendar(
@@ -1330,6 +1372,14 @@ async fn calendar(
                 })
                 .collect();
             day_posts.sort_by_key(|(t, _)| *t);
+            // A cancelled post will not go out, so its hour stays free.
+            let taken: Vec<u32> = day_posts
+                .iter()
+                .filter(|(_, p)| p.status != "cancelled")
+                .filter_map(|(ts, _)| tz.timestamp_opt(*ts, 0).single().map(|t| t.hour()))
+                .collect();
+            let compose_at =
+                default_compose_at(d, now_local, &taken).map(|t| t.format("%Y-%m-%dT%H:%M").to_string());
             days.push(Day {
                 label: d.day().to_string(),
                 iso: d.format("%Y-%m-%d").to_string(),
@@ -1337,6 +1387,7 @@ async fn calendar(
                 in_month: d.month() == first.month(),
                 today: d == today,
                 posts: day_posts.into_iter().map(|x| x.1).collect(),
+                compose_at,
             });
             d += chrono::Duration::days(1);
         }
