@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 description = "Self-hosted post scheduler in one small binary, for people and agents"
-rust-version = "1.88"
+rust-version = "1.89"
 publish = false
 
 [dependencies]
@@ -22,7 +22,7 @@ futures-util = "0.3.34"
 hex = "0.4.3"
 rand = "0.8"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream", "query", "form", "multipart"] }
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -38,7 +38,7 @@ serde_path_to_error = "0.1.20"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 unicode-segmentation = "1"
 # Nostr: BIP-340 signing, and relays over websockets on the rustls already used by reqwest.
-k256 = { version = "0.13.4", default-features = false, features = ["schnorr"] }
+k256 = { version = "0.14.0", default-features = false, features = ["schnorr"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tokio-rustls = { version = "0.26", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }

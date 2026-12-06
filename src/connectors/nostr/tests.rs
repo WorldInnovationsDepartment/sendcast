@@ -190,7 +190,7 @@ fn fields(key: &str, relays: &[String]) -> Value {
 #[test]
 fn bip340_test_vector_and_own_signatures_verify() {
     // BIP-340 test vector 0: secret key 3, message of zero bytes, aux of zero bytes.
-    let sk = SigningKey::from_bytes(&hex::decode(format!("{:0>64}", "3")).unwrap()).unwrap();
+    let sk = SigningKey::from_slice(&hex::decode(format!("{:0>64}", "3")).unwrap()).unwrap();
     assert_eq!(public_hex(&sk), "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9");
     let sig = sk.sign_raw(&[0u8; 32], &[0u8; 32]).unwrap();
     assert_eq!(
