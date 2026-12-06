@@ -341,3 +341,177 @@ async fn the_login_callback_works_without_the_session_cookie() {
         client().get(format!("{base}/connect/fake/callback?code=code-1&state={state}")).send().await.unwrap();
     assert_eq!(r.status(), 400);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The visual identity (redesign-web-ui): brand assets, fonts, footer, target strip and freshness.
+
+#[tokio::test]
+async fn brand_files_and_fonts_are_served_with_their_types() {
+    let (app, _d) = test_app().await;
+    let base = serve(app).await;
+    let http = client();
+    let mut paths: Vec<(String, &str)> =
+        BRAND.iter().map(|(name, ty, _)| (format!("/static/brand/{name}"), *ty)).collect();
+    paths.push(("/favicon.ico".into(), "image/x-icon"));
+    for (name, ty, _) in FONTS {
+        paths.push((format!("/static/fonts/{name}"), *ty));
+    }
+    for (path, ty) in paths {
+        let r = http.get(format!("{base}{path}")).send().await.unwrap();
+        assert_eq!(r.status(), 200, "{path}");
+        assert_eq!(r.headers()["content-type"], ty, "{path}");
+        if path.ends_with(".woff2") {
+            assert!(r.headers()["cache-control"].to_str().unwrap().contains("max-age=31536000"), "{path}");
+        }
+        assert!(!r.bytes().await.unwrap().is_empty(), "{path}");
+    }
+    let r = http.get(format!("{base}/static/brand/nothing.png")).send().await.unwrap();
+    assert_eq!(r.status(), 404);
+    let manifest: Value =
+        http.get(format!("{base}/static/brand/site.webmanifest")).send().await.unwrap().json().await.unwrap();
+    for icon in manifest["icons"].as_array().unwrap() {
+        let src = icon["src"].as_str().unwrap();
+        assert!(src.starts_with("/static/brand/"), "{src}");
+        let r = http.get(format!("{base}{src}")).send().await.unwrap();
+        assert_eq!(r.status(), 200, "{src}");
+    }
+}
+
+#[test]
+fn uptime_reads_in_the_largest_two_units() {
+    assert_eq!(uptime_label(40), "40 s");
+    assert_eq!(uptime_label(12 * 60 + 5), "12 min");
+    assert_eq!(uptime_label(4 * 3600 + 12 * 60), "4 h 12 min");
+    assert_eq!(uptime_label(3 * 86_400 + 4 * 3600 + 59), "3 d 4 h");
+}
+
+#[test]
+fn resident_memory_comes_from_vm_rss() {
+    let status = "Name:\tsendcast\nVmPeak:\t  40000 kB\nVmRSS:\t   14336 kB\nThreads:\t5\n";
+    assert_eq!(vm_rss_mb(status), Some(14));
+    assert_eq!(vm_rss_mb("VmRSS:\t 1500 kB\n"), Some(1));
+    assert_eq!(vm_rss_mb("Name:\tsendcast\n"), None);
+    assert_eq!(vm_rss_mb("VmRSS:\tlots\n"), None);
+}
+
+fn target(name: &str, state: TState, published_at: Option<&str>) -> posts::Target {
+    serde_json::from_value(json!({
+        "id": format!("tgt_{name}"), "account_id": format!("acc_{name}"), "account_name": name,
+        "connector": "fake", "state": state, "options": {}, "attempts": 0,
+        "published_at": published_at, "progress": {}, "history": [],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn target_states_map_to_four_grains() {
+    use TState::*;
+    for (s, g) in [
+        (Draft, "queued"),
+        (Scheduled, "queued"),
+        (Publishing, "queued"),
+        (Processing, "queued"),
+        (Published, "sent"),
+        (Partial, "failed"),
+        (Failed, "failed"),
+        (NeedsAttention, "failed"),
+        (Cancelled, "empty"),
+    ] {
+        assert_eq!(grain_state(s), g, "{s:?}");
+    }
+}
+
+#[test]
+fn a_partial_post_strip_keeps_the_target_order_and_names_each_state() {
+    let ts = [
+        target("LinkedIn", TState::Published, Some("2026-12-05T10:00:00+00:00")),
+        target("Fake a", TState::Published, Some("2026-12-05T10:00:01+00:00")),
+        target("X", TState::Failed, None),
+        target("Fake c", TState::Cancelled, None),
+    ];
+    let s = strip(&ts, None);
+    assert_eq!(s.grains.iter().map(|g| g.state).collect::<Vec<_>>(), ["sent", "sent", "failed", "empty"]);
+    assert!(s.grains.iter().all(|g| !g.fresh), "with no last visit nothing is fresh");
+    assert_eq!(s.label, "LinkedIn: published, Fake a: published, X: failed, Fake c: cancelled");
+    // Seen between the two publishes: only the later one is fresh.
+    let seen = chrono::DateTime::parse_from_rfc3339("2026-12-05T10:00:00+00:00").unwrap().timestamp();
+    let s = strip(&ts, Some(seen));
+    assert_eq!(s.grains.iter().map(|g| g.fresh).collect::<Vec<_>>(), [false, true, false, false]);
+}
+
+/// A post whose only target was published `ago` seconds before now.
+async fn published_post(app: &App, ago: i64) -> String {
+    let acc = connect_fake(app, "a").await;
+    let post = crate::testing::schedule_simple(app, &[&acc], "Out already", app.now() + 3600).await;
+    let at = app.now() - ago;
+    app.store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE targets SET state = 'published', published_at = ?2, due_at = ?2 WHERE post_id = ?1",
+                rusqlite::params![post, at],
+            )?;
+            tx.execute("UPDATE posts SET scheduled_at = ?2 WHERE id = ?1", rusqlite::params![post, at])?;
+            Ok(())
+        })
+        .unwrap();
+    post
+}
+
+fn seen_cookie(r: &reqwest::Response) -> Option<String> {
+    r.headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .find(|c| c.starts_with("sc_seen="))
+}
+
+#[tokio::test]
+async fn fresh_sends_follow_the_last_visit_cookie() {
+    let (app, _d) = test_app().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+    let session = signed_in(&app).await;
+    published_post(&app, 60).await;
+    let list = format!("{base}/calendar?view=list");
+
+    // No cookie (first visit, new browser): the send shows as sent, not fresh, and the cookie is set.
+    let r = http.get(&list).header("cookie", &session).send().await.unwrap();
+    let set = seen_cookie(&r).expect("the last visit is recorded");
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Lax") && set.contains("Path=/"), "{set}");
+    let html = r.text().await.unwrap();
+    assert!(html.contains("class=\"grain sent\""), "the published target is displaced");
+    assert!(!html.contains("fresh"), "nothing is fresh without a last visit");
+
+    // A last visit before the publish: the grain plays the leave.
+    let older = format!("{session}; sc_seen={}", app.now() - 3600);
+    let r = http.get(&list).header("cookie", &older).send().await.unwrap();
+    let now_cookie = seen_cookie(&r).unwrap();
+    assert!(r.text().await.unwrap().contains("class=\"grain sent fresh\""));
+
+    // Reload with the cookie that view set: shown displaced, without the motion.
+    let again = format!("{session}; {}", now_cookie.split(';').next().unwrap());
+    let html = http.get(&list).header("cookie", &again).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains("class=\"grain sent\"") && !html.contains("fresh"));
+}
+
+#[tokio::test]
+async fn signed_in_screens_end_with_the_instance_footer() {
+    let (app, _d) = test_app().await;
+    let base = serve(app.clone()).await;
+    let session = signed_in(&app).await;
+    let html = client()
+        .get(format!("{base}/"))
+        .header("cookie", &session)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains(&format!("sendcast {}", env!("CARGO_PKG_VERSION"))));
+    assert!(html.contains("<footer class=\"foot\">") && html.contains(">up "));
+    assert!(html.contains("aria-label=\"Sendcast\""), "the header symbol is labelled");
+    assert_eq!(html.contains(" MB</span>"), cfg!(target_os = "linux"));
+    let signin = client().get(format!("{base}/signin")).send().await.unwrap().text().await.unwrap();
+    assert!(!signin.contains("class=\"foot\""), "only signed-in screens carry the footer");
+}

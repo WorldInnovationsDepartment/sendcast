@@ -24,7 +24,7 @@ test('every screen loads and works with all other network access blocked', async
     await page.goto(instance.url + path);
     await expect(page.locator('main h1')).toBeVisible();
     // The stylesheet applied: the page background comes from app.css.
-    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(246, 246, 244)');
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(243, 240, 232)');
   }
   // The composer's script ran: account chips are built from the boot data.
   await page.goto(instance.url + '/compose');

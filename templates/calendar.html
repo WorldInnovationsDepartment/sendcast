@@ -1,49 +1,63 @@
 {% extends "base.html" %}
+{% import "strip.html" as g %}
 {% block title %}Calendar{% endblock %}
 {% block page %}calendar{% endblock %}
 {% block content %}
 <h1>Calendar</h1>
-<form class="filters" method="get" action="/calendar">
+<form class="toolbar" method="get" action="/calendar">
   <input type="hidden" name="view" value="{{ view }}">
   <input type="hidden" name="month" value="{{ month }}">
   <select name="account" aria-label="Account"><option value="">All accounts</option>
     {% for a in accounts %}<option value="{{ a.0 }}" {% if a.0.as_str() == account.as_str() %}selected{% endif %}>{{ a.1 }}</option>{% endfor %}</select>
   <select name="group" aria-label="Group"><option value="">All groups</option>
-    {% for g in groups %}<option value="{{ g }}" {% if g.as_str() == group.as_str() %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
+    {% for gr in groups %}<option value="{{ gr }}" {% if gr.as_str() == group.as_str() %}selected{% endif %}>{{ gr }}</option>{% endfor %}</select>
   <button type="submit" class="secondary">Filter</button>
-  <span class="grow"></span>
-  <a class="button secondary" href="{{ month_link }}">Month</a>
-  <a class="button secondary" href="{{ list_link }}">List</a>
+  <span class="views">
+    <a class="button secondary" href="{{ month_link }}"{% if view == "month" %} aria-current="page"{% endif %}>Month</a>
+    <a class="button secondary" href="{{ list_link }}"{% if view == "list" %} aria-current="page"{% endif %}>List</a>
+  </span>
 </form>
 {% if view == "month" %}
-<div class="month-nav"><a href="{{ prev_link }}">‹ {{ prev_label }}</a><strong>{{ month_label }}</strong><a href="{{ next_link }}">{{ next_label }} ›</a></div>
+<div class="month-nav"><a href="{{ prev_link }}" aria-label="Previous month, {{ prev_label }}">{{ prev_label }}</a><h2>{{ month_label }}</h2><a href="{{ next_link }}" aria-label="Next month, {{ next_label }}">{{ next_label }}</a></div>
 <div class="month">
-  {% for d in ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"] %}<div class="dow">{{ d }}</div>{% endfor %}
+  {% for d in ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"] %}<div class="dow" aria-hidden="true">{{ d }}</div>{% endfor %}
   {% for day in days %}
-  <div class="day{% if !day.in_month %} other{% endif %}"><span class="date">{{ day.label }}</span>
-    {% for p in day.posts %}<a class="post {{ p.status }}{% if p.problem %} has-problem{% endif %}" href="/compose/{{ p.id }}" data-post-id="{{ p.id }}">{{ p.time }} {{ p.text }}</a>{% endfor %}
+  <div class="day{% if !day.in_month %} other{% endif %}{% if day.today %} today{% endif %}">
+    {% if day.posts.is_empty() %}<span class="date"{% if day.today %} aria-current="date"{% endif %}>{{ day.label }}</span>
+    {% else %}<a class="date" href="#d-{{ day.iso }}"{% if day.today %} aria-current="date"{% endif %} aria-label="{{ day.long }}, {{ day.posts.len() }} post{% if day.posts.len() != 1 %}s{% endif %}">{{ day.label }}</a>{% endif %}
+    {% for p in day.posts %}<a class="post {{ p.status }}{% if p.problem %} has-problem{% endif %}" href="/compose/{{ p.id }}" data-post-id="{{ p.id }}"><span class="time">{{ p.time }}</span> <span class="text">{{ p.text }}</span>{% call g::strip(p.strip) %}</a>{% endfor %}
   </div>
   {% endfor %}
 </div>
+<div class="sheets">
+  {% for day in days %}{% if !day.posts.is_empty() %}
+  <section class="sheet" id="d-{{ day.iso }}" aria-label="{{ day.long }}">
+    <h3>{{ day.long }}</h3>
+    <ul class="list ledger">
+    {% for p in day.posts %}<li><span class="when">{{ p.time }}</span><a class="what" href="/compose/{{ p.id }}">{{ p.full_text }}</a>{% call g::strip(p.strip) %}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}{% endfor %}
+</div>
 {% else %}
 <ul class="list calendar-list">
-  {% if posts.is_empty() %}<li class="muted">No posts.</li>{% endif %}
+  {% if posts.is_empty() %}<li class="empty">No posts.</li>{% endif %}
   {% for p in posts %}
   <li class="post-row{% if p.problem %} has-problem{% endif %}" data-post-id="{{ p.id }}">
-    <div class="row"><span class="when">{{ p.when }}</span><a class="grow" href="/compose/{{ p.id }}">{{ p.text }}</a></div>
+    <div class="head"><span class="when">{{ p.when }}</span><a href="/compose/{{ p.id }}">{{ p.text }}</a>{% call g::strip(p.strip) %}</div>
     <ul class="targets">
     {% for t in p.targets %}
-      <li class="row" data-target="{{ t.id }}"><span class="badge {{ t.state }}">{{ t.state_label }}</span><span class="grow">{{ t.account }}{% if !t.url.is_empty() %} · <a href="{{ t.url }}" rel="noreferrer" target="_blank">open</a>{% endif %}{% if !t.reason.is_empty() %}<br><span class="muted reason">{{ t.reason }}</span>{% endif %}</span>
-      {% if t.retry %}<button data-op="retry-target" data-target-id="{{ t.id }}">Retry</button>{% endif %}</li>
+      <li data-target="{{ t.id }}"><span class="badge {{ t.state }}">{{ t.state_label }}</span><span class="acct">{{ t.account }}</span>{% if !t.url.is_empty() %}<a href="{{ t.url }}" rel="noreferrer" target="_blank">open</a>{% endif %}
+      {% if t.retry %}<button type="button" class="small" data-op="retry-target" data-target-id="{{ t.id }}">Retry</button>{% endif %}{% if !t.reason.is_empty() %}<span class="reason">{{ t.reason }}</span>{% endif %}</li>
     {% endfor %}
     </ul>
   </li>
   {% endfor %}
 </ul>
 {% endif %}
-<section class="card" id="drafts">
-  <h2>Drafts without a time</h2>
-  {% if drafts.is_empty() %}<p class="muted">No drafts.</p>{% endif %}
+<section class="sect" id="drafts" aria-labelledby="drafts-head">
+  <div class="sect-head"><h2 id="drafts-head">Drafts without a time</h2></div>
+  {% if drafts.is_empty() %}<p class="empty">No drafts.</p>{% endif %}
   <ul class="list">
   {% for d in drafts %}<li data-post-id="{{ d.0 }}"><a href="/compose/{{ d.0 }}">{{ d.1 }}</a></li>{% endfor %}
   </ul>

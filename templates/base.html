@@ -3,7 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="Sendcast: write a post once and publish it to every account you own, from your own instance.">
 <title>{% block title %}Sendcast{% endblock %} · Sendcast</title>
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="manifest" href="/static/brand/site.webmanifest">
+<meta name="theme-color" content="#14181d" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
+<link rel="preload" href="/static/fonts/jetbrains-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
 {% block head %}{% endblock %}
@@ -11,20 +20,27 @@
 <body data-page="{% block page %}{% endblock %}">
 {% if signed_in %}
 <header class="top">
-  <a class="brand" href="/">Sendcast</a>
-  <nav>
-    <a href="/compose">Write</a>
-    <a href="/calendar">Calendar</a>
-    <a href="/accounts">Accounts</a>
-    <a href="/groups">Groups</a>
-    <a href="/settings">Settings</a>
+  <a class="home" href="/" aria-label="Sendcast"{% if chrome.page == "home" %} aria-current="page"{% endif %}>{% include "symbol.html" %}</a>
+  <nav aria-label="Main">
+    <a href="/compose"{% if chrome.page == "compose" %} aria-current="page"{% endif %}>write</a>
+    <a href="/calendar"{% if chrome.page == "calendar" %} aria-current="page"{% endif %}>calendar</a>
+    <a href="/accounts"{% if chrome.page == "accounts" %} aria-current="page"{% endif %}>accounts</a>
+    <a href="/groups"{% if chrome.page == "groups" %} aria-current="page"{% endif %}>groups</a>
+    <a href="/settings"{% if chrome.page == "settings" %} aria-current="page"{% endif %}>settings</a>
   </nav>
   <form method="post" action="/signout" class="signout"><button type="submit" class="secondary">Sign out</button></form>
 </header>
 {% endif %}
 <main>
-<div id="flash" class="flash" hidden></div>
+<div id="flash" class="flash" role="status" hidden></div>
 {% block content %}{% endblock %}
 </main>
+{% if signed_in %}
+<footer class="foot">
+  <span>sendcast {{ chrome.version }}</span>
+  <span>up {{ chrome.uptime }}</span>
+  {% if let Some(mb) = chrome.rss_mb %}<span>{{ mb }} MB</span>{% endif %}
+</footer>
+{% endif %}
 </body>
 </html>

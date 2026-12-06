@@ -3,23 +3,24 @@
 {% block page %}groups{% endblock %}
 {% block content %}
 <h1>Groups</h1>
-<section class="card">
+<section class="sect lead-sect">
   <form id="new-group" class="inline">
-    <input name="name" placeholder="New group, for example Music" required>
+    <input name="name" placeholder="New group, for example Music" aria-label="New group name" required>
     <button type="submit">Create</button>
   </form>
   <div class="errors" id="group-errors"></div>
 </section>
-{% for g in groups %}
-<section class="card group" data-group-id="{{ g.id }}">
-  <div class="row">
-    <input class="grow group-name" value="{{ g.name }}" aria-label="Group name">
-    <button class="secondary" data-action="rename">Rename</button>
-    <button class="danger" data-action="delete">Delete</button>
+{% if groups.is_empty() %}<p class="empty">No groups yet. A group selects its accounts in the composer in one step.</p>{% endif %}
+{% for gr in groups %}
+<section class="sect group" data-group-id="{{ gr.id }}">
+  <div class="row wrap">
+    <input class="grow group-name" value="{{ gr.name }}" aria-label="Group name">
+    <button type="button" class="secondary" data-action="rename">Rename</button>
+    <button type="button" class="danger" data-action="delete">Delete</button>
   </div>
   <ul class="checks">
-  {% for a in g.members %}
-    <li><label><input type="checkbox" data-account-id="{{ a.0 }}" {% if a.2 %}checked{% endif %}> {{ a.1 }}</label></li>
+  {% for a in gr.members %}
+    <li><label><input type="checkbox" data-account-id="{{ a.0 }}" {% if a.2 %}checked{% endif %}>{{ a.1 }}</label></li>
   {% endfor %}
   </ul>
 </section>
