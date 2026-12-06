@@ -1,6 +1,6 @@
 # Footprint
 
-Sendcast is built to run all day on a small machine (a Raspberry Pi) next to other services. This page records what it costs; `specs/resource-footprint/spec.md` sets the budget.
+Sendcast is built to run all day on a small machine (a Raspberry Pi) next to other services. This page records what it costs; `openspec/specs/resource-footprint/spec.md` sets the budget.
 
 ## Release binary
 

@@ -68,7 +68,7 @@ jobs:
       - name: system install
         run: scripts/test-install.sh system target/release/sendcast
   memory:
-    # The memory budget (specs/resource-footprint): 1,000 posts idle for 10 minutes, then a
+    # The memory budget (openspec/specs/resource-footprint): 1,000 posts idle for 10 minutes, then a
     # 500 MB video uploaded and published to a stand-in. Fails when the budget is exceeded.
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

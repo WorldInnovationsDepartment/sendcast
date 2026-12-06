@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Measures Sendcast's resident memory against the budget in
-# openspec/changes/bootstrap-sendcast/specs/resource-footprint/spec.md:
+# openspec/specs/resource-footprint/spec.md:
 #   idle with 1,000 stored posts for 10 minutes  <= 40 MB
 #   receiving and publishing a 500 MB video      <= 96 MB peak
 # Exits non-zero when either is exceeded. Runs the release binary as a real server, talks to it
