@@ -383,6 +383,8 @@ document.addEventListener('DOMContentLoaded', () => {
   async function save(op, needsTime) {
     const body = input();
     const at = withOffset(when.value);
+    // The month to return to, taken now: the field stays editable while the request is out.
+    const month = at && op !== 'publish-now' ? when.value.slice(0, 7) : '';
     if (at) body.at = at;
     else if (needsTime) { showErrors('blocking', { errors: [{ code: 'missing_time', message: 'Pick a time to schedule' }] }); return; }
     if (op === 'publish-now') delete body.at;
@@ -393,7 +395,8 @@ document.addEventListener('DOMContentLoaded', () => {
       state.postId = r.post.id;
       flash(op === 'save-draft' ? 'Draft saved' : op === 'publish-now' ? 'Publishing now' : 'Scheduled');
       history.replaceState(null, '', '/compose/' + r.post.id);
-      setTimeout(() => { location.href = '/calendar'; }, 900);
+      // Back to the month the post sits in, so it is in view; publish-now has no time of its own.
+      setTimeout(() => { location.href = month ? '/calendar?month=' + month : '/calendar'; }, 900);
     } catch (err) {
       const list = problems(err);
       const targets = {};

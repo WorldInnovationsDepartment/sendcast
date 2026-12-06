@@ -673,3 +673,144 @@ async fn signed_in_screens_end_with_the_instance_footer() {
     let signin = client().get(format!("{base}/signin")).send().await.unwrap().text().await.unwrap();
     assert!(!signin.contains("class=\"foot\""), "only signed-in screens carry the footer");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Scheduling from the calendar
+
+fn kyiv() -> chrono_tz::Tz {
+    "Europe/Kyiv".parse().unwrap()
+}
+
+fn wall(s: &str) -> NaiveDateTime {
+    NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
+}
+
+fn date(s: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+}
+
+fn slot(day: &str, now: &str, taken: &[u32]) -> Option<String> {
+    let now = kyiv().from_local_datetime(&wall(now)).earliest().unwrap();
+    default_compose_at(date(day), now, taken).map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+}
+
+#[test]
+fn default_compose_at_past_and_future_days() {
+    assert_eq!(slot("2027-01-14", "2027-01-15 10:00", &[]), None);
+    assert_eq!(slot("2027-01-20", "2027-01-15 10:00", &[]).as_deref(), Some("2027-01-20 09:00"));
+    // A day in the next month on the same grid.
+    assert_eq!(slot("2027-02-03", "2027-01-15 23:59", &[]).as_deref(), Some("2027-02-03 09:00"));
+}
+
+#[test]
+fn default_compose_at_today_leaves_half_an_hour() {
+    let today = |now: &str| slot("2027-01-15", &format!("2027-01-15 {now}"), &[]);
+    assert_eq!(today("14:20").as_deref(), Some("2027-01-15 15:00"));
+    assert_eq!(today("14:30").as_deref(), Some("2027-01-15 15:00"));
+    assert_eq!(today("14:40").as_deref(), Some("2027-01-15 16:00"));
+    assert_eq!(today("22:30").as_deref(), Some("2027-01-15 23:00"));
+    assert_eq!(today("22:31"), None);
+    assert_eq!(today("23:10"), None);
+}
+
+#[test]
+fn default_compose_at_skips_taken_hours() {
+    assert_eq!(slot("2027-01-20", "2027-01-15 10:00", &[9]).as_deref(), Some("2027-01-20 10:00"));
+    assert_eq!(slot("2027-01-20", "2027-01-15 10:00", &[9, 10]).as_deref(), Some("2027-01-20 11:00"));
+    assert_eq!(slot("2027-01-15", "2027-01-15 14:20", &[15]).as_deref(), Some("2027-01-15 16:00"));
+    assert_eq!(slot("2027-01-15", "2027-01-15 21:20", &[22, 23]), None);
+}
+
+#[test]
+fn default_compose_at_steps_over_clock_changes() {
+    // Kyiv springs forward at 03:00 on 28 March 2027: 03:00 to 03:59 does not exist.
+    assert_eq!(slot("2027-03-28", "2027-03-28 02:10", &[]).as_deref(), Some("2027-03-28 04:00"));
+    // At 02:59 the wall-clock 04:00 is one real minute away: the lead pushes it to 05:00.
+    assert_eq!(slot("2027-03-28", "2027-03-28 02:59", &[]).as_deref(), Some("2027-03-28 05:00"));
+    // And falls back at 04:00 on 31 October 2027: 04:00 is unambiguous again.
+    assert_eq!(slot("2027-10-31", "2027-10-31 03:20", &[]).as_deref(), Some("2027-10-31 04:00"));
+}
+
+#[tokio::test]
+async fn month_days_link_to_the_composer() {
+    use crate::testing::{T0, manual_clock, schedule_simple};
+    let (app, _d) = test_app().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+    let session = signed_in(&app).await; // Europe/Kyiv; T0 is 2027-01-15 10:00 there.
+    let acc = connect_fake(&app, "a").await;
+    let other = connect_fake(&app, "b").await;
+    let day = 86_400;
+    // 2027-01-20 09:00 Kyiv, a busy future day.
+    let busy = schedule_simple(&app, &[&acc], "Busy day", T0 + 5 * day - 3600).await;
+    // 2027-01-22 09:00 Kyiv, a day whose only post is cancelled.
+    let gone = schedule_simple(&app, &[&acc], "Called off", T0 + 7 * day - 3600).await;
+    posts::cancel(&app, &gone).unwrap();
+    // 2027-01-13, a past day with a post.
+    published_post(&app, 2 * day).await;
+    let page = |q: &str| {
+        let url = format!("{base}/calendar?month={q}");
+        let req = http.get(url).header("cookie", &session);
+        async move { req.send().await.unwrap().text().await.unwrap() }
+    };
+
+    let html = page("2027-01").await;
+    // Empty days: the whole date is the link; today leaves half an hour.
+    assert!(html.contains(
+        "class=\"date add\" href=\"/compose?at=2027-01-15T11:00\" aria-current=\"date\" aria-label=\"Schedule a post on Friday 15 January\""
+    ));
+    assert!(html.contains(
+        "class=\"date add\" href=\"/compose?at=2027-01-21T09:00\" aria-label=\"Schedule a post on Thursday 21 January\""
+    ));
+    // Past days, empty or not, offer nothing.
+    assert!(!html.contains("compose?at=2027-01-14T"));
+    assert!(!html.contains("compose?at=2027-01-13T"));
+    assert!(!html.contains("compose?at=2026-12-31T"), "leading days of December are past");
+    // A busy day keeps its post and offers the next free hour, in the cell and in its sheet.
+    assert!(html.contains(&format!("href=\"/compose/{busy}\"")));
+    assert!(!html.contains("class=\"date add\" href=\"/compose?at=2027-01-20"));
+    assert!(html.contains(
+        "class=\"add-more\" href=\"/compose?at=2027-01-20T10:00\" aria-label=\"Schedule another post on Wednesday 20 January\""
+    ));
+    assert!(html.contains(
+        "<a href=\"/compose?at=2027-01-20T10:00\" aria-label=\"Schedule another post on Wednesday 20 January\">Schedule another post</a>"
+    ));
+    // A day whose only post is cancelled still shows it and still takes a new one.
+    assert!(html.contains(&format!("href=\"/compose/{gone}\"")));
+    assert!(html.contains("class=\"add-more\" href=\"/compose?at=2027-01-22T09:00\""));
+
+    // Filtered to an account with no posts, the busy day looks empty and is offered whole.
+    let html = page(&format!("2027-01&account={other}")).await;
+    assert!(html.contains("class=\"date add\" href=\"/compose?at=2027-01-20T09:00\""));
+
+    // Trailing days of the next month on the grid.
+    let html = page("2027-03").await;
+    assert!(html.contains("class=\"date add\" href=\"/compose?at=2027-04-01T09:00\""));
+
+    // 22:40 in Kyiv: no whole hour with half an hour of lead is left today.
+    manual_clock(&app).set(T0 + 12 * 3600 + 40 * 60);
+    let html = page("2027-01").await;
+    assert!(!html.contains("compose?at=2027-01-15T"));
+    assert!(html.contains("class=\"date add\" href=\"/compose?at=2027-01-16T09:00\""));
+}
+
+#[tokio::test]
+async fn the_composer_renders_the_time_it_was_opened_with() {
+    use crate::testing::{T0, schedule_simple};
+    let (app, _d) = test_app().await;
+    let base = serve(app.clone()).await;
+    let session = signed_in(&app).await;
+    let page = |path: String| {
+        let req = client().get(format!("{base}{path}")).header("cookie", &session);
+        async move { req.send().await.unwrap().text().await.unwrap() }
+    };
+    let html = page("/compose?at=2027-01-20T09:00".into()).await;
+    assert!(html.contains("id=\"when\" value=\"2027-01-20T09:00\""));
+    let html = page("/compose?at=%22%3E%3Cscript%3E".into()).await;
+    assert!(html.contains("id=\"when\" value=\"\""), "a malformed time is dropped, not echoed");
+    // A scheduled post keeps its own time, whatever the link says.
+    let acc = connect_fake(&app, "a").await;
+    let post = schedule_simple(&app, &[&acc], "Mine", T0 + 86_400).await; // 2027-01-16 10:00 Kyiv
+    let html = page(format!("/compose/{post}?at=2027-01-20T09:00")).await;
+    assert!(html.contains("id=\"when\" value=\"2027-01-16T10:00\""));
+}
