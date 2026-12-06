@@ -1,0 +1,1 @@
+{% macro strip(s) %}<span class="strip" role="img" aria-label="{{ s.label }}">{% for g in s.grains %}<i class="grain {{ g.state }}{% if g.fresh %} fresh{% endif %}" data-state="{{ g.state }}"></i>{% endfor %}</span>{% endmacro %}

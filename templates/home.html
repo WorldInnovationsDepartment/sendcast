@@ -1,35 +1,36 @@
 {% extends "base.html" %}
+{% import "strip.html" as g %}
 {% block title %}Home{% endblock %}
 {% block page %}home{% endblock %}
 {% block content %}
 <h1>Home</h1>
-<section class="card" id="attention">
-  <h2>Needs attention</h2>
-  {% if targets.is_empty() && accounts.is_empty() %}<p class="muted">Nothing needs attention.</p>{% endif %}
-  <ul class="list">
+<section class="sect lead-sect" id="attention" aria-labelledby="attention-head">
+  <div class="sect-head"><h2 id="attention-head">Needs attention</h2></div>
+  {% if targets.is_empty() && accounts.is_empty() %}<p class="empty">Nothing needs attention.</p>{% endif %}
+  <ul class="list attention">
   {% for a in accounts %}
-    <li class="row" data-account="{{ a.id }}">
-      <span class="badge {{ a.state }}">{{ a.state_label }}</span>
-      <span class="grow"><strong>{{ a.name }}</strong> <span class="muted">{{ a.connector }}</span><br><span class="muted">{{ a.note }}</span></span>
-      <a class="button" href="/accounts/connect/{{ a.connector }}">Reconnect</a>
+    <li data-account="{{ a.id }}">
+      <span><span class="badge {{ a.state }}">{{ a.state_label }}</span></span>
+      <span class="what"><span class="name">{{ a.name }}</span> <span class="muted">{{ a.connector }}</span><span class="reason">{{ a.note }}</span></span>
+      <span class="acts"><a class="button" href="/accounts/connect/{{ a.connector }}">Reconnect</a></span>
     </li>
   {% endfor %}
   {% for t in targets %}
-    <li class="row" data-target="{{ t.target_id }}">
-      <span class="badge {{ t.state }}">{{ t.state_label }}</span>
-      <span class="grow"><strong>{{ t.account_name }}</strong> · {{ t.text }}<br><span class="muted reason">{{ t.reason }}</span></span>
-      <a class="button secondary" href="/compose/{{ t.post_id }}">Open</a>
-      <button data-op="retry-target" data-target-id="{{ t.target_id }}">Retry</button>
+    <li data-target="{{ t.target_id }}">
+      <span><span class="badge {{ t.state }}">{{ t.state_label }}</span></span>
+      <span class="what"><span class="name">{{ t.account_name }}</span><span class="excerpt">{{ t.text }}</span><span class="reason">{{ t.reason }}</span></span>
+      <span class="acts"><a class="button secondary" href="/compose/{{ t.post_id }}">Open</a>
+      <button type="button" data-op="retry-target" data-target-id="{{ t.target_id }}">Retry</button></span>
     </li>
   {% endfor %}
   </ul>
 </section>
-<section class="card">
-  <h2>Coming up</h2>
-  {% if upcoming.is_empty() %}<p class="muted">Nothing scheduled. <a href="/compose">Write a post</a>.</p>{% endif %}
-  <ul class="list">
+<section class="sect" aria-labelledby="upcoming-head">
+  <div class="sect-head"><h2 id="upcoming-head">Coming up</h2></div>
+  {% if upcoming.is_empty() %}<p class="empty">Nothing scheduled. <a href="/compose">Write a post</a>.</p>{% endif %}
+  <ul class="list ledger">
   {% for p in upcoming %}
-    <li class="row"><span class="when">{{ p.when }}</span><a class="grow" href="/compose/{{ p.id }}">{{ p.text }}</a><span class="muted">{{ p.targets }}</span></li>
+    <li><span class="when">{{ p.when }}</span><span class="what"><a href="/compose/{{ p.id }}">{{ p.text }}</a><span class="reason">{{ p.targets }}</span></span>{% call g::strip(p.strip) %}</li>
   {% endfor %}
   </ul>
 </section>

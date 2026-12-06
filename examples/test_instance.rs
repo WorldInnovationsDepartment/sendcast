@@ -3,8 +3,9 @@
 //! some connected accounts. Prints one JSON line with what the tests need, then serves until killed.
 //!
 //! `cargo run --example test_instance -- [--accounts a,b] [--group Music=a,b] [--failed a]
-//! [--reconnect b] [--site] [--x] [--fresh]`
-//! `--failed a` adds a post whose target for account `a` failed; `--reconnect b` marks account `b`
+//! [--reconnect b] [--mixed a,b,c] [--site] [--x] [--fresh]`
+//! `--failed a` adds a post whose target for account `a` failed; `--mixed a,b,c` adds a post sent a
+//! minute ago whose targets were published to `a`, failed on `b` and cancelled for `c`; `--reconnect b` marks account `b`
 //! as needing reconnection; `--site` connects a site account (`site`) backed by a GitHub
 //! stand-in; `--x` connects an X account (`x`, handle `danylo`) with no long posts; `--fresh` leaves setup unfinished and prints the one-time setup link.
 
@@ -109,6 +110,27 @@ async fn main() {
             })
             .unwrap();
         out["failed_post"] = json!(post);
+    }
+    if let Some(spec) = arg("--mixed") {
+        let names: Vec<&str> = spec.split(',').collect();
+        let accs: Vec<&String> = names.iter().map(|n| &ids[*n]).collect();
+        let post =
+            sendcast::testing::schedule_simple(&app, &accs, "Sent to three places", app.now() + 3600).await;
+        let at = app.now() - 60;
+        app.store
+            .write(|tx| {
+                tx.execute("UPDATE posts SET scheduled_at = ?2 WHERE id = ?1", rusqlite::params![post, at])?;
+                for (acc, state) in accs.iter().zip(["published", "failed", "cancelled"]) {
+                    let published = (state == "published").then_some(at);
+                    tx.execute(
+                        "UPDATE targets SET state = ?3, published_at = ?4, due_at = ?5 WHERE post_id = ?1 AND account_id = ?2",
+                        rusqlite::params![post, acc, state, published, at],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        out["mixed_post"] = json!(post);
     }
     if let Some(name) = arg("--reconnect") {
         sendcast::core::accounts::mark_reconnect_required(&app, &ids[&name], "Fake refused the saved access")

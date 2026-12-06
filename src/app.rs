@@ -29,6 +29,8 @@ pub struct App {
     pub refresh_lock: tokio::sync::Mutex<()>,
     /// Failed sign-ins, kept in memory.
     pub throttle: std::sync::Mutex<crate::core::auth::Throttle>,
+    /// When this process opened the instance, for the uptime in the web footer.
+    pub started: std::time::Instant,
 }
 
 impl App {
@@ -60,6 +62,7 @@ impl App {
             worker_id: crate::new_id("worker"),
             refresh_lock: tokio::sync::Mutex::new(()),
             throttle: Default::default(),
+            started: std::time::Instant::now(),
         }))
     }
 

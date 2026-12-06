@@ -5,25 +5,28 @@
 {% block content %}
 <script type="application/json" id="boot">{{ boot|safe }}</script>
 <h1 id="compose-title">Write a post</h1>
-<section class="card">
-  <h2>Accounts</h2>
+<section class="sect lead-sect" aria-labelledby="accounts-head">
+  <div class="sect-head"><h2 id="accounts-head">Accounts</h2></div>
   <div class="chips" id="groups"></div>
   <div class="chips" id="accounts"></div>
 </section>
-<section class="card">
+<section class="sect shared">
   <label for="shared-text">Text for every account</label>
   <textarea id="shared-text" rows="6" placeholder="What do you want to say?"></textarea>
   <div class="media" id="shared-media"></div>
   <label class="upload">Add image or video <input type="file" id="shared-upload" accept="image/*,video/*" multiple></label>
 </section>
 <div id="targets"></div>
-<section class="card">
-  <label>When <input type="datetime-local" id="when"> <span class="muted small" id="tz"></span></label>
+<section class="sect">
+  <div class="when-row">
+    <label>When <input type="datetime-local" id="when"></label>
+    <span class="tz mono" id="tz"></span>
+  </div>
   <div class="errors" id="blocking"></div>
   <div class="actions">
-    <button id="schedule">Schedule</button>
-    <button id="publish-now" class="secondary">Publish now</button>
-    <button id="save-draft" class="secondary">Save draft</button>
+    <button type="button" id="schedule" class="signal">Schedule</button>
+    <button type="button" id="publish-now" class="secondary">Publish now</button>
+    <button type="button" id="save-draft" class="secondary">Save draft</button>
   </div>
 </section>
 {% endblock %}
