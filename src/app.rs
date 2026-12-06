@@ -44,6 +44,22 @@ impl App {
         Self::open_with(config, Registry::builtin(), Arc::new(SystemClock))
     }
 
+    /// Open a data directory that already holds an instance. Creates nothing: without a
+    /// database there it fails with `no_instance`, naming the directory it looked in.
+    pub fn open_existing(config: Config) -> Result<Arc<App>> {
+        if !config.db_path().is_file() {
+            return Err(crate::error::Error::not_found(
+                "no_instance",
+                format!("There is no Sendcast instance in {}", config.data_dir.display()),
+            )
+            .with_hint(
+                "Start one with `sendcast serve` or the installer. A system install (install.sh --system) \
+                 keeps its data elsewhere; read its setup link with `sudo journalctl -u sendcast`.",
+            ));
+        }
+        Self::open(config)
+    }
+
     pub fn open_with(config: Config, registry: Registry, clock: Arc<dyn Clock>) -> Result<Arc<App>> {
         std::fs::create_dir_all(&config.data_dir)?;
         #[cfg(unix)]
@@ -113,5 +129,23 @@ impl App {
     /// The redirect address a platform sends the browser back to after a login.
     pub fn redirect_uri(&self, connector: &str) -> String {
         format!("{}/connect/{connector}/callback", self.config.public_url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_existing_creates_nothing_in_an_empty_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let e = App::open_existing(Config::for_dir(&data)).err().expect("no instance");
+        assert_eq!(e.errors[0].code, "no_instance");
+        assert!(e.errors[0].message.contains(&data.display().to_string()));
+        assert!(!data.exists(), "nothing was created");
+
+        App::open(Config::for_dir(&data)).unwrap();
+        assert!(App::open_existing(Config::for_dir(&data)).is_ok());
     }
 }

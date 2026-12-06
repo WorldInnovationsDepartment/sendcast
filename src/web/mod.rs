@@ -332,7 +332,7 @@ fn guard(app: &App, headers: &HeaderMap) -> Result<String, Response> {
             false,
             "Finish setup first",
             "This instance has no password yet. Open the one-time setup link that Sendcast printed when it started.",
-            Some("Restart Sendcast to print a new link.".into()),
+            Some("Print a new one with `sendcast setup-link` on the machine it runs on.".into()),
             None,
         ));
     }

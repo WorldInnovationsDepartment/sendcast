@@ -32,6 +32,30 @@ jobs:
       - name: browser tests
         working-directory: tests/browser
         run: npx playwright test
+  installer:
+    # install.sh on a real systemd machine: the user install (no sudo) and the system install.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: shellcheck
+        run: shellcheck -s sh install.sh scripts/test-install.sh scripts/verify-units.sh
+      - name: unit files
+        run: scripts/verify-units.sh
+      - name: installer checks
+        run: scripts/test-install.sh
+      - name: build
+        run: cargo build --release --bin sendcast
+      - name: user install
+        run: |
+          # The runner has no login session, so start its user manager the way lingering does.
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in $(seq 1 20); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          scripts/test-install.sh user target/release/sendcast
+      - name: system install
+        run: scripts/test-install.sh system target/release/sendcast
   memory:
     # The memory budget (specs/resource-footprint): 1,000 posts idle for 10 minutes, then a
     # 500 MB video uploaded and published to a stand-in. Fails when the budget is exceeded.

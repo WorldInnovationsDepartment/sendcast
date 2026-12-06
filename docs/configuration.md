@@ -2,6 +2,19 @@
 
 Sendcast reads its settings from environment variables when it starts. Every variable is optional.
 
+## The settings file
+
+Variables can also be set in a settings file, which `sendcast` reads itself, both when it runs the instance and when it runs as a command in a shell:
+
+1. `$XDG_CONFIG_HOME/sendcast/env` when `XDG_CONFIG_HOME` is set, else `~/.config/sendcast/env`.
+2. Each line is `NAME=value`, a `#` comment or blank. A value may be wrapped in quotes. Any other line stops the start with a message naming the file and the line.
+3. A variable set in the environment wins over the same variable in the file.
+4. A missing file is fine.
+
+The user install (`install.sh` without `--system`) writes this file with your time zone. The system install (`--system`) keeps its settings in `/etc/sendcast.env` instead, which systemd passes to the service.
+
+## Variables
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `SENDCAST_DATA_DIR` | `$XDG_DATA_HOME/sendcast`, else `~/.local/share/sendcast` | Folder for the database, the secret key and media |

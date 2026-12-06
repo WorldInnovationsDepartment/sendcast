@@ -1,5 +1,6 @@
 //! Instance configuration, read from environment variables with defaults.
-//! Every variable is documented in `docs/configuration.md`.
+//! Every variable is documented in `docs/configuration.md`. Variables may also come from
+//! the settings file (`~/.config/sendcast/env`); the process environment wins over it.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -38,9 +39,9 @@ pub struct ConfigError {
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8484";
 
 impl Config {
-    /// Read the configuration from the process environment.
+    /// Read the configuration from the process environment and the settings file.
     pub fn from_env() -> Result<Config, ConfigError> {
-        let vars: HashMap<String, String> = std::env::vars().collect();
+        let vars = with_settings_file(std::env::vars().collect())?;
         Config::from_map(&vars)
     }
 
@@ -138,6 +139,64 @@ fn parse_num(
     }
 }
 
+/// The settings file: `$XDG_CONFIG_HOME/sendcast/env`, else `~/.config/sendcast/env`.
+pub fn settings_file(vars: &HashMap<String, String>) -> Option<PathBuf> {
+    if let Some(x) = vars.get("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(x).join("sendcast/env"));
+    }
+    vars.get("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config/sendcast/env"))
+}
+
+/// Add the variables of the settings file to `env`, unless `env` already sets them.
+/// A missing file adds nothing.
+pub fn with_settings_file(mut env: HashMap<String, String>) -> Result<HashMap<String, String>, ConfigError> {
+    let Some(path) = settings_file(&env) else { return Ok(env) };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(env),
+        Err(e) => {
+            return Err(ConfigError {
+                var: "settings file",
+                message: format!("cannot read {}: {e}", path.display()),
+            });
+        }
+    };
+    let pairs = parse_settings(&text).map_err(|line| ConfigError {
+        var: "settings file",
+        message: format!("{} line {line} is not NAME=value, a # comment or blank", path.display()),
+    })?;
+    for (k, v) in pairs {
+        env.entry(k).or_insert(v);
+    }
+    Ok(env)
+}
+
+/// Parse `NAME=value` lines, `#` comments and blank lines (the systemd `EnvironmentFile`
+/// subset). A value may be wrapped in single or double quotes. Err is the 1-based bad line.
+fn parse_settings(text: &str) -> Result<Vec<(String, String)>, usize> {
+    let mut out = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let (name, value) = line.split_once('=').ok_or(i + 1)?;
+        let name = name.trim();
+        let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            return Err(i + 1);
+        }
+        let value = value.trim();
+        let value = ['"', '\'']
+            .iter()
+            .find_map(|q| value.strip_prefix(*q).and_then(|v| v.strip_suffix(*q)))
+            .unwrap_or(value);
+        out.push((name.to_string(), value.to_string()));
+    }
+    Ok(out)
+}
+
 fn default_data_dir(vars: &HashMap<String, String>) -> PathBuf {
     if let Some(x) = vars.get("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(x).join("sendcast");
@@ -192,6 +251,47 @@ mod tests {
         assert_eq!(c.media_retention_days, 7);
         assert!(c.listens_beyond_localhost());
         assert!(c.public_https());
+    }
+
+    #[test]
+    fn settings_file_fills_in_and_environment_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("sendcast");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::write(
+            cfg.join("env"),
+            "# set by install.sh\n\nSENDCAST_PUBLIC_URL=https://pi.ts.net\nSENDCAST_TIME_ZONE=\"Europe/Kyiv\"\n",
+        )
+        .unwrap();
+        let xdg = dir.path().display().to_string();
+        let vars = with_settings_file(map(&[("XDG_CONFIG_HOME", &xdg), ("HOME", "/home/a")])).unwrap();
+        let c = Config::from_map(&vars).unwrap();
+        assert_eq!(c.public_url, "https://pi.ts.net");
+        assert_eq!(c.time_zone, chrono_tz::Europe::Kyiv);
+
+        let vars =
+            with_settings_file(map(&[("XDG_CONFIG_HOME", &xdg), ("SENDCAST_TIME_ZONE", "UTC")])).unwrap();
+        assert_eq!(Config::from_map(&vars).unwrap().time_zone, chrono_tz::UTC);
+    }
+
+    #[test]
+    fn missing_settings_file_adds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().display().to_string();
+        let vars = with_settings_file(map(&[("HOME", &home)])).unwrap();
+        assert_eq!(vars, map(&[("HOME", &home)]));
+        assert_eq!(settings_file(&vars), Some(dir.path().join(".config/sendcast/env")));
+    }
+
+    #[test]
+    fn bad_settings_line_names_file_and_line() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("sendcast")).unwrap();
+        std::fs::write(dir.path().join("sendcast/env"), "A=1\nexport B=2\n").unwrap();
+        let xdg = dir.path().display().to_string();
+        let e = with_settings_file(map(&[("XDG_CONFIG_HOME", &xdg)])).unwrap_err();
+        assert!(e.message.contains("sendcast/env line 2"), "{}", e.message);
+        assert_eq!(parse_settings("NOEQUALS"), Err(1));
     }
 
     #[test]

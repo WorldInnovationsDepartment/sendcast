@@ -32,6 +32,7 @@
 | `sendcast token create <name>` | Create an API token on the local data directory (shown once) |
 | `sendcast token list` / `token revoke <id>` | List or revoke tokens |
 | `sendcast backup <file>` | Write a consistent copy of the database while the instance runs |
+| `sendcast setup-link` | Print a fresh one-time link to finish first-run setup, on the local data directory. The earlier link stops working. Fails if setup is done, or if there is no instance in the data directory (it creates none) |
 | `sendcast --version` | Print the version |
 
 ## Operations
