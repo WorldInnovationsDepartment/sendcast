@@ -252,6 +252,9 @@ label.check .help { flex-basis: 100%; }
 .media:empty { margin: 0; }
 .media figure { margin: 0; width: 132px; max-width: 45%; }
 .media img, .media video { width: 100%; height: 90px; object-fit: cover; border-radius: var(--radius); background: var(--panel); display: block; }
+.media .thumb { display: block; border-radius: var(--radius); cursor: zoom-in; }
+.media .thumb:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.media .thumb video { pointer-events: none; }
 .media figcaption { font-size: var(--text-xs); overflow-wrap: anywhere; display: grid; gap: var(--space-2xs); margin-top: var(--space-2xs); }
 .media figcaption input { min-height: 28px; padding: var(--space-2xs); font-size: var(--text-xs); }
 .upload { margin: var(--space-sm) 0 0; }
