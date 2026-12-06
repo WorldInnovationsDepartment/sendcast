@@ -136,10 +136,11 @@ Found a vulnerability? Please report it privately, as [SECURITY.md](SECURITY.md)
 | [Security](docs/security.md) | The security limits of this version |
 | [Footprint](docs/footprint.md) | Binary size and measured memory |
 | [Adding a connector](docs/connectors/authoring.md) | How a platform is added |
+| [Releasing](docs/releasing.md) | How a version is checked and published |
 
 ## Status
 
-Version 0.1. The planning artifacts live in `openspec/changes/bootstrap-sendcast/`.
+Version 0.1. What Sendcast does is specified in `openspec/specs/`, one folder per capability; finished changes are in `openspec/changes/archive/`. Releases follow [docs/releasing.md](docs/releasing.md).
 
 ## Contributing
 
