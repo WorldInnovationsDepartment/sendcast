@@ -1,37 +1,34 @@
+// Bars 5–6: one grain = 10 MB. 2–4 GB floods in on bar 5 (200 solid grains, 200 hollow for
+// "up to"); Sendcast's 25.7 MB benchmark peak (two grains and 57% of a third) pops on bar 6.
 import React from "react";
-import { AbsoluteFill, Easing, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
-import { Audio } from "@remotion/media";
+import { AbsoluteFill, interpolate } from "remotion";
 import { C, FONT_BODY, FONT_MONO, useLayout } from "../brand/tokens";
-import { Caption } from "../components/Caption";
+import { bar, beat } from "../beat";
+import { Kicker, punch, useG } from "../components/Kinetic";
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+const FILL_AT = bar(5) + 2;
+const SC = [beat(20), beat(20.5), beat(21)];
+const SC_FILL = [1, 1, 0.57];
 
-// One grain = 10 MB. 2–4 GB is 200 solid grains plus 200 hollow ones ("up to");
-// Sendcast's 25.7 MB benchmark peak is two grains and 57% of a third.
-const FILL_AT = 14;
-const SC_AT = 62;
-const DIM_AT = 58;
-
-export const Contrast: React.FC = () => {
-  const frame = useCurrentFrame();
+export const Contrast: React.FC<{ start: number }> = ({ start }) => {
+  const g = useG(start);
   const { v } = useLayout();
   const cols = v ? 20 : 40;
   const pitch = v ? 42 : 34;
   const grain = v ? 34 : 27;
   const gridW = cols * pitch - (pitch - grain);
   const left = (v ? 1080 : 1920) / 2 - gridW / 2;
-  const top = v ? 640 : 370;
-  const rows = 400 / cols;
-  const gridH = rows * pitch;
-  const dim = interpolate(frame, [DIM_AT, DIM_AT + 12], [1, 0.28], clamp);
-  const labelSize = v ? 42 : 34;
+  const top = v ? 640 : 350;
+  const gridH = (400 / cols) * pitch;
+  const dim = interpolate(g, [beat(19), beat(19) + 6], [1, 0.25], clamp);
 
   const grains = [];
   for (let i = 0; i < 400; i++) {
     const r = Math.floor(i / cols);
     const c = i % cols;
-    const at = FILL_AT + (i / 400) * 26;
-    const p = interpolate(frame, [at, at + 3], [0, 1], clamp);
+    const at = FILL_AT + (i / 400) * 22;
+    const p = interpolate(g, [at, at + 2], [0, 1], clamp);
     const solid = i < 200;
     grains.push(
       <i
@@ -46,65 +43,37 @@ export const Contrast: React.FC = () => {
           background: solid ? C.bad : "transparent",
           boxShadow: solid ? "none" : `inset 0 0 0 ${v ? 3 : 2}px ${C.bad}`,
           opacity: p * (solid ? 0.9 : 0.75),
-          scale: String(0.5 + 0.5 * p),
         }}
       />,
     );
   }
-
-  const SC_FILL = [1, 1, 0.57];
-  const sc = [0, 1, 2].map((i) => interpolate(frame, [SC_AT + i * 4, SC_AT + i * 4 + 6], [0, 1], { ...clamp, easing: Easing.bezier(0.2, 0.9, 0.3, 1.5) }));
-  const scLabel = interpolate(frame, [SC_AT + 14, SC_AT + 24], [0, 1], clamp);
-  const foot = interpolate(frame, [SC_AT + 40, SC_AT + 50], [0, 1], clamp);
-  const typLabel = interpolate(frame, [FILL_AT, FILL_AT + 10], [0, 1], clamp);
+  const label = punch(g, SC[2] + 3, 5);
+  const foot = punch(g, beat(22), 5);
 
   return (
-    <AbsoluteFill style={{ background: C.wafer }}>
-      {Array.from({ length: 9 }).map((_, i) => (
-        <Sequence key={i} from={FILL_AT + i * 3} layout="none">
-          <Audio src={staticFile("sfx/tick.wav")} volume={0.5} />
-        </Sequence>
-      ))}
-      {[0, 1, 2].map((i) => (
-        <Sequence key={`p${i}`} from={SC_AT + i * 4} layout="none">
-          <Audio src={staticFile("sfx/pop.wav")} volume={0.7} />
-        </Sequence>
-      ))}
-
-      <Caption kicker="same job" lines={[{ at: 0, text: "Sendcast needs tens of MB." }]} />
-
-      <div style={{ position: "absolute", left, top: top - (v ? 70 : 56), width: gridW, display: "flex", justifyContent: "space-between", fontFamily: FONT_MONO, fontSize: labelSize, color: C.bad, opacity: typLabel * Math.max(dim, 0.5) }}>
+    <AbsoluteFill>
+      <Kicker kicker="same job" start={start} lines={[{ at: bar(5), text: "Typical scheduler: 2–4 GB." }, { at: bar(6), text: "Sendcast: tens of MB." }]} />
+      <div style={{ position: "absolute", left, top: top - (v ? 70 : 56), width: gridW, display: "flex", justifyContent: "space-between", fontFamily: FONT_MONO, fontSize: v ? 42 : 34, color: C.bad, opacity: Math.max(dim, 0.5) }}>
         <span>Typical scheduler</span>
         <span>2–4 GB</span>
       </div>
       <div style={{ position: "absolute", left, top, width: gridW, height: gridH, opacity: dim }}>{grains}</div>
-
       <div style={{ position: "absolute", left, top: top + gridH + (v ? 50 : 34), width: gridW, display: "flex", alignItems: "center", gap: v ? 28 : 24 }}>
         <div style={{ display: "flex", gap: pitch - grain }}>
-          {sc.map((p, i) => (
-            <i key={i} style={{ position: "relative", width: grain, height: grain, borderRadius: grain * 0.12, background: C.dim, display: "block", overflow: "hidden", opacity: p, scale: String(p) }}>
-              <i style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${SC_FILL[i] * 100}%`, background: C.sand, display: "block" }} />
-            </i>
-          ))}
+          {SC.map((at, i) => {
+            const p = punch(g, at, 4);
+            return (
+              <i key={i} style={{ position: "relative", width: grain, height: grain, borderRadius: grain * 0.12, background: C.dim, display: "block", overflow: "hidden", opacity: g >= at ? 1 : 0, scale: String(2 - p) }}>
+                <i style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${SC_FILL[i] * 100}%`, background: C.sand, display: "block" }} />
+              </i>
+            );
+          })}
         </div>
-        <div style={{ fontFamily: FONT_MONO, fontSize: v ? 46 : 52, color: C.sand, opacity: scLabel, translate: `${(1 - scLabel) * -20}px 0`, whiteSpace: "nowrap" }}>
+        <div style={{ fontFamily: FONT_MONO, fontSize: v ? 46 : 52, color: C.sand, opacity: g >= SC[2] + 3 ? 1 : 0, scale: String(1.3 - 0.3 * label), transformOrigin: "0% 50%", whiteSpace: "nowrap" }}>
           Sendcast <b style={{ fontWeight: 600 }}>25.7 MB</b> peak
         </div>
       </div>
-
-      <div
-        style={{
-          position: "absolute",
-          left,
-          width: gridW,
-          top: top + gridH + (v ? 190 : 120),
-          fontFamily: FONT_BODY,
-          fontSize: v ? 40 : 32,
-          lineHeight: 1.35,
-          color: C.muted,
-          opacity: foot,
-        }}
-      >
+      <div style={{ position: "absolute", left, width: gridW, top: top + gridH + (v ? 190 : 120), fontFamily: FONT_BODY, fontSize: v ? 40 : 32, lineHeight: 1.35, color: C.muted, opacity: Math.min(1, foot) }}>
         <span style={{ fontFamily: FONT_MONO, color: C.sand }}>1 grain = 10 MB.</span> Sendcast's CI benchmark peak, publishing a 500 MB video.
       </div>
     </AbsoluteFill>

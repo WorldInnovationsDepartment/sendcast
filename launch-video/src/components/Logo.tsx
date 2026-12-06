@@ -12,13 +12,16 @@ export const Logo: React.FC<{
   kind: Kind;
   width: number;
   assembleAt?: number;
+  spread?: number; // frames over which the grains start
+  dur?: number; // frames each grain takes to land
+  leaveAfter?: number; // frames from assembleAt until the leaving grain leaves
   style?: React.CSSProperties;
-}> = ({ kind, width, assembleAt, style }) => {
+}> = ({ kind, width, assembleAt, spread = 18, dur = 12, leaveAfter = 30, style }) => {
   const frame = useCurrentFrame();
   const d = LOGO[kind];
   const pitch = d.grain * 1.25;
   const anim = assembleAt !== undefined;
-  const leaveStart = (assembleAt ?? 0) + 30;
+  const leaveStart = (assembleAt ?? 0) + leaveAfter;
 
   return (
     <svg viewBox={`0 0 ${d.w} ${d.h}`} width={width} height={(width * d.h) / d.w} style={{ overflow: "visible", ...style }}>
@@ -31,14 +34,14 @@ export const Logo: React.FC<{
                 easing: Easing.bezier(0.16, 1, 0.3, 1),
               })
             : 1;
-          const op = anim ? interpolate(frame, [leaveStart - 6, leaveStart - 2], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 1;
+          const op = anim ? interpolate(frame, [Math.min(leaveStart - 2, (assembleAt ?? 0) + spread), leaveStart - 1], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 1;
           return (
             <rect key={i} x={x - pitch * (1 - t)} y={y + pitch * (1 - t)} width={d.grain} height={d.grain} rx={d.rx} fill={C.signal} opacity={op} />
           );
         }
-        const delay = (assembleAt ?? 0) + Math.floor(random(`d${i}`) * 18);
+        const delay = (assembleAt ?? 0) + Math.floor(random(`d${i}`) * spread);
         const p = anim
-          ? interpolate(frame, [delay, delay + 12], [0, 1], {
+          ? interpolate(frame, [delay, delay + dur], [0, 1], {
               extrapolateLeft: "clamp",
               extrapolateRight: "clamp",
               easing: Easing.bezier(0.16, 1, 0.3, 1),

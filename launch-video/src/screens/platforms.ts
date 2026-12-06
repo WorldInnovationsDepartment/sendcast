@@ -1,0 +1,41 @@
+// The 34 connectors on main, by the display name each one's descriptor gives
+// (src/connectors/*.rs: `name: NAME.into()` or `d.name = ...`). google.rs is a shared helper.
+export const PLATFORMS = [
+  "LinkedIn",
+  "X",
+  "Threads",
+  "Bluesky",
+  "Mastodon",
+  "YouTube",
+  "TikTok",
+  "Instagram (Instagram Login)",
+  "Discord",
+  "Facebook Page",
+  "Reddit",
+  "Telegram",
+  "Pinterest",
+  "Twitch",
+  "Kick",
+  "Tumblr",
+  "Medium",
+  "WordPress",
+  "DEV",
+  "Hashnode",
+  "Site",
+  "Slack",
+  "Farcaster",
+  "Nostr",
+  "Lemmy",
+  "Dribbble",
+  "LinkedIn Company Page",
+  "Instagram (through a Facebook Page)",
+  "Google Business Profile",
+  "Listmonk",
+  "MeWe",
+  "Skool",
+  "Whop",
+  "Moltbook",
+] as const;
+
+export const PERSONAL = { name: "Personal brand", members: ["LinkedIn", "X", "Threads", "Bluesky", "Mastodon"] };
+export const MUSIC = { name: "Music", members: ["YouTube", "TikTok", "Instagram (Instagram Login)", "Discord"] };

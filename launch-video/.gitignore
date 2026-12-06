@@ -6,3 +6,4 @@ build
 .remotion
 .DS_Store
 .env
+public/music/

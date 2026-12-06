@@ -29,7 +29,10 @@
     "dev": "remotion studio",
     "build": "remotion bundle",
     "upgrade": "remotion upgrade",
-    "lint": "eslint src && tsc"
+    "lint": "eslint src && tsc",
+    "music": "mkdir -p public/music && cp ../brand/launch/music/sendcast-theme.wav public/music/",
+    "predev": "npm run music",
+    "prebuild": "npm run music"
   },
   "allowScripts": {
     "esbuild": false
