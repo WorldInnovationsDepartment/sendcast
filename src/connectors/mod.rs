@@ -13,11 +13,47 @@ use serde_json::{Value, json};
 use crate::error::Problem;
 use crate::media::{ChunkReader, MediaKind};
 
+pub mod article;
+pub mod banned;
+pub mod bluesky;
+pub mod dev;
+pub mod discord;
+pub mod dribbble;
 pub mod errors;
+pub mod facebook_page;
 pub mod fake;
+pub mod farcaster;
 pub mod git_site;
+pub mod google;
+pub mod google_business;
+pub mod guides;
+pub mod hashnode;
+pub mod instagram;
+pub mod instagram_facebook;
+pub mod kick;
+pub mod lemmy;
 pub mod linkedin;
+pub mod linkedin_page;
+pub mod listmonk;
+pub mod mastodon;
+pub mod medium;
+pub mod meta;
+pub mod mewe;
+pub mod moltbook;
+pub mod nostr;
+pub mod pinterest;
+pub mod reddit;
+pub mod skool;
+pub mod slack;
+pub mod telegram;
+pub mod threads;
+pub mod tiktok;
+pub mod tumblr;
+pub mod twitch;
+pub mod whop;
+pub mod wordpress;
 pub mod x;
+pub mod youtube;
 
 pub use errors::{ConnectorError, ErrorClass};
 
@@ -97,6 +133,19 @@ pub struct MediaRules {
     pub max_video_secs: Option<u32>,
     pub image_types: Vec<String>,
     pub video_types: Vec<String>,
+    /// Most PDF documents per post or part; 0 when the connector takes none.
+    #[serde(default)]
+    pub max_documents: usize,
+    #[serde(default)]
+    pub max_document_bytes: u64,
+    /// Whether a document may be combined with images or video in one post or part.
+    #[serde(default)]
+    pub documents_mix: bool,
+    /// Kinds of media the platform fetches from a public link instead of taking an upload. A
+    /// target with such media is refused unless the instance's public address is https
+    /// (`crate::links`); the connector gets the links from `PublishCx::links`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_links: Vec<MediaKind>,
 }
 
 impl MediaRules {
@@ -111,6 +160,10 @@ impl MediaRules {
             max_video_secs: None,
             image_types: vec![],
             video_types: vec![],
+            max_documents: 0,
+            max_document_bytes: 0,
+            documents_mix: false,
+            public_links: vec![],
         }
     }
 }
@@ -130,6 +183,48 @@ pub struct OauthInfo {
     pub client_id_label: String,
     pub client_secret_label: String,
 }
+
+/// Whether real posts from a Sendcast instance are recorded in the connector's guide.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(tag = "label", rename_all = "snake_case")]
+pub enum Verification {
+    /// Real posts are recorded in the guide's "First real posts" section.
+    Verified {
+        /// When the first real post was published (`YYYY-MM-DD`).
+        date: String,
+        /// The guide section holding the record.
+        guide_section: String,
+    },
+    /// Built from the platform's documentation and the studied references; passes its stand-in
+    /// tests, not yet confirmed with real posts.
+    Unverified,
+}
+
+impl Verification {
+    pub fn is_verified(&self) -> bool {
+        matches!(self, Verification::Verified { .. })
+    }
+    /// The short label: `verified` or `unverified`.
+    pub fn label(&self) -> &'static str {
+        if self.is_verified() { "verified" } else { "unverified" }
+    }
+    /// The badge text shown to people.
+    pub fn badge(&self) -> &'static str {
+        if self.is_verified() { "Verified" } else { "Not yet verified in Sendcast" }
+    }
+}
+
+/// Where the guides are published: the repository's main branch.
+pub const DOCS_BASE: &str = "https://github.com/WorldInnovationsDepartment/sendcast/blob/main/";
+
+/// The address of a guide given by its path in the repository.
+pub fn guide_url(path: &str) -> String {
+    if path.starts_with("http") { path.to_string() } else { format!("{DOCS_BASE}{path}") }
+}
+
+/// The entry in [`Descriptor::hosts`] for a connector that calls an address the person enters
+/// (a Mastodon server, a WordPress site).
+pub const ENTERED_ADDRESS: &str = "the address the person enters";
 
 /// Everything a connector accepts, declared once.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -152,11 +247,32 @@ pub struct Descriptor {
     pub options_schema: Value,
     /// Editable per-account settings (a site's layout), if any.
     pub account_settings: Vec<Field>,
+    /// What can stop or limit the person, shown before the setup steps: platform reviews, account
+    /// types, paid plans, risks to the account, behaviour that differs from an ordinary post. When
+    /// nothing does, one item says so. The guide's "Before you start" lists the same items.
+    pub before_you_start: Vec<String>,
     /// Steps that prepare the platform side, shown in the connection flow. `{redirect_uri}` is
     /// replaced with this instance's redirect address.
     pub setup_steps: Vec<String>,
+    /// The developer app family whose app keys this connector uses (`meta` for Facebook, both
+    /// Instagram logins and Threads). `None`: the connector's own keys, stored under its id.
+    #[serde(default)]
+    pub app_family: Option<String>,
+    /// When a login finds several accounts (Pages, channels, locations), the person chooses which
+    /// to save instead of saving them all.
+    #[serde(default)]
+    pub choose_accounts: bool,
     /// Path of the connector's guide in the repository.
     pub guide: String,
+    /// Whether real posts are recorded in the guide.
+    pub verification: Verification,
+    /// The reference implementations read to confirm the platform's behaviour, each with the
+    /// version or date read (`"Postiz bluesky.provider.ts (read at v2.x, 2026-12-05)"`), or one
+    /// entry starting with `none` when there are none.
+    pub references: Vec<String>,
+    /// The platform API hosts the connector sends requests to, or [`ENTERED_ADDRESS`] for a
+    /// platform on an address the person enters.
+    pub hosts: Vec<String>,
 }
 
 impl Descriptor {
@@ -208,13 +324,52 @@ impl Descriptor {
         if self.options_schema.get("type").and_then(Value::as_str) != Some("object") {
             m.push("options_schema (an object schema)".into());
         }
+        if self.before_you_start.is_empty() {
+            m.push("before_you_start (or one item saying nothing limits the connector)".into());
+        }
         if self.setup_steps.is_empty() {
             m.push("setup_steps".into());
         }
         if blank(&self.guide) {
             m.push("guide".into());
         }
+        if self.references.is_empty() || self.references.iter().any(|r| blank(r)) {
+            m.push("references (the studied references, or one entry starting with \"none\")".into());
+        }
+        if self.hosts.is_empty() || self.hosts.iter().any(|h| blank(h)) {
+            m.push("hosts (the platform API hosts it calls)".into());
+        }
+        if let Verification::Verified { date, guide_section } = &self.verification
+            && (blank(date) || blank(guide_section))
+        {
+            m.push("verification (date and guide section of the first real posts)".into());
+        }
         m
+    }
+
+    /// `(option, source)` for every option whose values come from the platform.
+    pub fn choice_options(&self) -> Vec<(String, String)> {
+        self.options_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| {
+                        let src = v.get(X_CHOICES).or_else(|| v.get("items").and_then(|i| i.get(X_CHOICES)));
+                        src.and_then(Value::as_str).map(|s| (k.clone(), s.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether the platform values of `option` are an open list ([`X_CHOICES_OPEN`]).
+    pub fn choices_open(&self, option: &str) -> bool {
+        let Some(p) = self.options_schema.get("properties").and_then(|o| o.get(option)) else {
+            return false;
+        };
+        let open = |v: &Value| v.get(X_CHOICES_OPEN).and_then(Value::as_bool).unwrap_or(false);
+        open(p) || p.get("items").is_some_and(open)
     }
 
     /// Names of the declared options.
@@ -239,6 +394,29 @@ pub fn options_schema<T: schemars::JsonSchema>() -> Value {
         o.remove("title");
     }
     v
+}
+
+/// The schema keyword that marks an option whose allowed values come from the platform for an
+/// account (design decision 3). Its value names the source passed to [`Connector::choices`]:
+/// `#[schemars(extend("x-choices" = "boards"))]`.
+pub const X_CHOICES: &str = "x-choices";
+
+/// Schema mark beside [`X_CHOICES`] for an open list: the platform's values are suggestions
+/// (communities the account follows, tags it uses), and any other typed value is accepted.
+/// Validation does not refuse a value missing from an open list; the connector checks it itself.
+pub const X_CHOICES_OPEN: &str = "x-choices-open";
+
+/// One allowed value of an option whose values come from the platform.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+impl Choice {
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Choice {
+        Choice { value: value.into(), label: label.into() }
+    }
 }
 
 /// Options type for connectors that take none.
@@ -392,6 +570,8 @@ pub struct PublishCx {
     pub content: TargetContent,
     pub progress: Value,
     pub sink: Arc<dyn ProgressSink>,
+    /// Signed public links to the target's media, for platforms that fetch files themselves.
+    pub links: crate::links::MediaLinks,
 }
 
 impl PublishCx {
@@ -521,6 +701,18 @@ pub trait Connector: Send + Sync + 'static {
     /// Fill defaults into the options (a slug from the title) before validation and publishing.
     fn normalise_options(&self, _options: &mut Value, _content: &TargetContent) {}
 
+    /// The allowed values of an option marked with [`X_CHOICES`], for the account in `cx`.
+    /// `source` is the mark's value; `options` are the target's other options, for values that
+    /// depend on them (a subreddit's flairs). Values are fetched when asked for and not stored.
+    async fn choices(
+        &self,
+        _cx: &ValidateCx<'_>,
+        _source: &str,
+        _options: &Value,
+    ) -> Result<Vec<Choice>, ConnectorError> {
+        Ok(vec![])
+    }
+
     /// Checks beyond the declaration. Paths are relative to the target (`options.slug`, `parts[1]`).
     async fn validate(&self, _cx: &ValidateCx<'_>, _content: &TargetContent) -> Vec<Problem> {
         vec![]
@@ -553,6 +745,37 @@ pub const BUILTIN: &[fn() -> Arc<dyn Connector>] = &[
     || Arc::new(linkedin::LinkedIn::default()),
     || Arc::new(x::X::default()),
     || Arc::new(git_site::GitSite::default()),
+    || Arc::new(wordpress::WordPress),
+    || Arc::new(dev::Dev),
+    || Arc::new(skool::Skool::default()),
+    || Arc::new(moltbook::Moltbook::default()),
+    || Arc::new(telegram::Telegram::default()),
+    || Arc::new(discord::Discord::default()),
+    || Arc::new(slack::Slack::default()),
+    || Arc::new(bluesky::Bluesky::default()),
+    || Arc::new(farcaster::Farcaster::default()),
+    || Arc::new(mastodon::Mastodon),
+    || Arc::new(lemmy::Lemmy),
+    || Arc::new(hashnode::Hashnode::default()),
+    || Arc::new(medium::Medium::default()),
+    || Arc::new(listmonk::Listmonk),
+    || Arc::new(reddit::Reddit::default()),
+    || Arc::new(tumblr::Tumblr::default()),
+    || Arc::new(dribbble::Dribbble::default()),
+    || Arc::new(facebook_page::FacebookPage::default()),
+    || Arc::new(instagram_facebook::InstagramFacebook::default()),
+    || Arc::new(instagram::Instagram::default()),
+    || Arc::new(threads::Threads::default()),
+    || Arc::new(linkedin_page::LinkedInPage::default()),
+    || Arc::new(tiktok::TikTok::default()),
+    || Arc::new(pinterest::Pinterest::default()),
+    || Arc::new(whop::Whop::default()),
+    || Arc::new(mewe::MeWe::default()),
+    || Arc::new(twitch::Twitch::default()),
+    || Arc::new(kick::Kick::default()),
+    || Arc::new(youtube::YouTube::default()),
+    || Arc::new(google_business::GoogleBusiness::default()),
+    || Arc::new(nostr::Nostr::default()),
 ];
 
 #[derive(Clone)]
@@ -627,5 +850,27 @@ mod tests {
         assert!(m.iter().any(|p| p.starts_with("setup_steps")));
         assert!(m.iter().any(|p| p.starts_with("oauth")));
         assert!(m.iter().any(|p| p.starts_with("options_schema")));
+    }
+
+    #[test]
+    fn declaration_without_hosts_or_references_is_caught() {
+        let mut d = fake::Fake::new("http://x").descriptor();
+        d.hosts.clear();
+        d.references.clear();
+        d.verification = Verification::Verified { date: String::new(), guide_section: String::new() };
+        let m = d.missing_parts();
+        assert!(m.iter().any(|p| p.starts_with("hosts")), "{m:?}");
+        assert!(m.iter().any(|p| p.starts_with("references")), "{m:?}");
+        assert!(m.iter().any(|p| p.starts_with("verification")), "{m:?}");
+    }
+
+    #[test]
+    fn builtin_labels() {
+        let label = |id: &str| {
+            BUILTIN.iter().map(|f| f().descriptor()).find(|d| d.id == id).unwrap().verification.label()
+        };
+        assert_eq!(label("linkedin"), "verified");
+        assert_eq!(label("x"), "verified");
+        assert_eq!(label("git_site"), "unverified");
     }
 }

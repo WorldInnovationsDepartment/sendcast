@@ -152,6 +152,26 @@ pub struct ConnectorId {
     pub connector: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickAccounts {
+    /// The waiting login's token, from `list-pending-logins`.
+    pub pending: String,
+    /// Platform ids (`external_id`) of the found accounts to save.
+    pub accounts: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OptionValues {
+    pub account_id: String,
+    /// The option whose values come from the platform, such as `board` or `flair`.
+    pub option: String,
+    /// The target's other options, for values that depend on them (`{"subreddit": "rust"}`).
+    #[serde(default)]
+    pub options: Option<Value>,
+}
+
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct ConnectorInfo {
     pub descriptor: crate::connectors::Descriptor,
@@ -465,6 +485,41 @@ pub fn all() -> Vec<Op> {
             true,
             json!({"account_id": "acc_123"}),
             |app: Arc<App>, i: AccountId| async move { accounts::check(&app, &i.account_id).await },
+        ),
+        op(
+            "accounts",
+            "list-pending-logins",
+            "List logins waiting for an account choice, with the accounts each found",
+            "A login that finds several Pages, channels or locations waits up to 15 minutes for a choice. Names and ids only; credentials are never shown.",
+            false,
+            json!({}),
+            |app: Arc<App>, _: Nothing| async move { oauth::list_pending(&app) },
+        ),
+        op(
+            "accounts",
+            "pick-accounts",
+            "Save the chosen accounts of a waiting login and discard the others",
+            "Pass the login's token and the external ids of the accounts to keep.",
+            true,
+            json!({"pending": "the token from list-pending-logins", "accounts": ["1234567890"]}),
+            |app: Arc<App>, i: PickAccounts| async move { oauth::pick(&app, &i.pending, &i.accounts) },
+        ),
+        op(
+            "accounts",
+            "list-option-values",
+            "List the values an option takes for an account, fetched from the platform",
+            "For options whose values come from the platform (marked x-choices in the connector's options schema): boards, subreddits, flairs, playlists. Each value has a value and a label.",
+            false,
+            json!({"account_id": "acc_123", "option": "flair", "options": {"subreddit": "rust"}}),
+            |app: Arc<App>, i: OptionValues| async move {
+                accounts::option_values(
+                    &app,
+                    &i.account_id,
+                    &i.option,
+                    i.options.as_ref().unwrap_or(&Value::Null),
+                )
+                .await
+            },
         ),
         op(
             "accounts",

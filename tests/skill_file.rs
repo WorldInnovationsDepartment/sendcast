@@ -28,7 +28,9 @@ async fn every_command_in_the_skill_file_runs_as_written() {
     let cmds = commands(&skill);
     assert!(cmds.len() >= 12, "found only {} commands", cmds.len());
 
-    let (app, _d) = sendcast::testing::test_app().await;
+    // The fake connector's platform answers the board values the skill file lists.
+    let platform = sendcast::testing::fake_platform().await;
+    let (app, _d) = sendcast::testing::test_app_with(&platform.base).await;
     let account = sendcast::testing::connect_fake(&app, "a").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -42,7 +44,24 @@ async fn every_command_in_the_skill_file_runs_as_written() {
     let bin = Path::new(env!("CARGO_BIN_EXE_sendcast")).parent().unwrap().to_path_buf();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let at = sendcast::core::time::to_rfc3339(app.clock.now() + 86_400);
-    let mut vars: Vec<(String, String)> = vec![("ACCOUNT".into(), account), ("AT".into(), at)];
+    // A login that found two accounts and waits for the choice.
+    let found = |ext: &str| sendcast::connectors::NewAccount {
+        external_id: ext.into(),
+        name: format!("Page {ext}"),
+        handle: None,
+        picture: None,
+        secret: serde_json::json!({"access_token": format!("at-{ext}")}),
+        expires_in: None,
+        has_refresh: false,
+        settings: serde_json::json!({}),
+    };
+    let pending = sendcast::core::oauth::hold(&app, "fake", vec![found("page-1"), found("page-2")]).unwrap();
+    let mut vars: Vec<(String, String)> = vec![
+        ("ACCOUNT".into(), account),
+        ("AT".into(), at),
+        ("PENDING".into(), pending.token.clone()),
+        ("FOUND".into(), "page-2".into()),
+    ];
 
     for cmd in cmds {
         let mut c = Command::new("sh");
@@ -65,6 +84,17 @@ async fn every_command_in_the_skill_file_runs_as_written() {
         }
         if cmd.starts_with("sendcast validate-post") {
             assert_eq!(out["ok"], true, "`{cmd}`: {out}");
+        }
+        if cmd.starts_with("sendcast list-option-values") {
+            assert_eq!(out[0]["value"], "b-1", "`{cmd}`: {out}");
+        }
+        if cmd.starts_with("sendcast list-pending-logins") {
+            assert_eq!(out[0]["token"], pending.token.as_str(), "`{cmd}`: {out}");
+            assert!(!out.to_string().contains("at-page"), "`{cmd}` printed credentials");
+        }
+        if cmd.starts_with("sendcast pick-accounts") {
+            assert_eq!(out.as_array().map(Vec::len), Some(1), "`{cmd}`: {out}");
+            assert_eq!(out[0]["name"], "Page page-2", "`{cmd}`: {out}");
         }
         if cmd.starts_with("sendcast schedule-post") {
             vars.push(("POST_ID".into(), out["post"]["id"].as_str().unwrap().into()));

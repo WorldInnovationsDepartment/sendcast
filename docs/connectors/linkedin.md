@@ -1,6 +1,12 @@
 # LinkedIn: post to your personal profile
 
-The LinkedIn connector posts text, images and video to your own LinkedIn profile, through a LinkedIn developer app you create. Company Pages need a separately approved LinkedIn product and are not supported in this version.
+The LinkedIn connector posts text, images and video to your own LinkedIn profile, through a LinkedIn developer app you create. Company Pages have their own connector, LinkedIn Company Page, because they need a separately approved LinkedIn product.
+
+## Before you start
+
+1. This connector posts to your personal profile only. Company Pages need the LinkedIn Company Page connector and an app of their own.
+2. LinkedIn asks for a Company Page to associate with the developer app, and a page admin must verify the app before products can be added. Any page you administer works, including a small one made for this.
+3. LinkedIn gives most apps no refresh token: access lasts about 60 days, and Sendcast shows **reconnect soon** a week before it ends.
 
 ## Set up your app
 
@@ -20,17 +26,20 @@ Access lasts 60 days. LinkedIn gives refresh tokens only to approved partner app
 | Text | 3,000 characters | Not stated in the current docs; the limit Postiz and LinkedIn's own composer use. LinkedIn's "text too long" answer is shown as is if it differs |
 | Images | 1 to 20 per post, JPEG, PNG or GIF, up to 10 MB each | 2 to 20 for a multi-image post (multiImage API). The 10 MB cap is Sendcast's own until the first real posts confirm LinkedIn's |
 | Video | 1 per post, MP4, 3 s to 30 min, up to 500 MB | The Videos API page gives both 500 MB and 5 GB; the lower is used |
+| Document (carousel) | 1 PDF per post, up to 100 MB and 300 pages | Documents API. LinkedIn also takes PPT, PPTX, DOC and DOCX; Sendcast stores PDFs only |
 | Images and video together | Refused at validation | A post carries either images or one video |
+| A document with images or video | Refused at validation | A post carries either one document, images or one video |
 
 Each image's alternative text is sent as `altText`. Text is sent in LinkedIn's "little" text format: `\ | { } @ [ ] ( ) < > # * _ ~` are escaped, and `#word` becomes a clickable hashtag (a tag of digits only, like `#1`, stays plain text).
 
-Options per target: `visibility` (`public`, the default, or `connections`) and `video_title`.
+Options per target: `visibility` (`public`, the default, or `connections`), `video_title`, and `document_title`, the title shown on a document carousel (the file name when not set).
 
 ## How publishing works
 
 1. **Images:** each is registered (`POST /rest/images?action=initializeUpload`), then sent with one `PUT` to the address LinkedIn returns, streamed from disk. A personal token cannot ask whether an image is processed, so the post is created one polling interval (5 s) later; the target is `processing` meanwhile.
 2. **Video:** registered with its size (`POST /rest/videos?action=initializeUpload`). LinkedIn answers with the byte ranges to send; each range is sent with a `PUT` and its `ETag` is saved before the next one. After the last part, the upload is finalised with the ETags in order. The target is `processing` while Sendcast polls `GET /rest/videos/{urn}` every 10 s: `AVAILABLE` creates the post; `PROCESSING_FAILED` fails the target with LinkedIn's `processingFailureReason`.
-3. **Post:** `POST /rest/posts` with the author `urn:li:person:<id>`, the text, the visibility and the media. LinkedIn returns the post's id in the `x-restli-id` header. The target records it and its address, `https://www.linkedin.com/feed/update/<id>/`.
+3. **Document:** registered (`POST /rest/documents?action=initializeUpload`) and sent with one `PUT` to the address LinkedIn returns. The URN is saved, and the target is `processing` while Sendcast polls `GET /rest/documents/{urn}` every 10 s: `AVAILABLE` creates the post with `content.media` holding the title and the document URN; `PROCESSING_FAILED` fails the target.
+4. **Post:** `POST /rest/posts` with the author `urn:li:person:<id>`, the text, the visibility and the media. LinkedIn returns the post's id in the `x-restli-id` header. The target records it and its address, `https://www.linkedin.com/feed/update/<id>/`.
 
 Uploads are invisible on LinkedIn until a post refers to them. A restart in the middle of an upload therefore continues from the next part instead of stopping. Only once the post request has been sent does a restart put the target in `needs_attention`, so nothing is posted twice.
 
@@ -61,6 +70,7 @@ Checked on 2026-12-05.
 | Version header `LinkedIn-Version: YYYYMM` | https://learn.microsoft.com/en-us/linkedin/marketing/versioning |
 | Images API, `initializeUpload` | https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api |
 | Multi-image posts, 2 to 20 images | https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/multiimage-post-api |
+| Documents API: `initializeUpload`, one `PUT`, `status` (`PROCESSING`, `AVAILABLE`, `PROCESSING_FAILED`), 100 MB and 300 pages, `content.media` with `title` and `id` | https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/documents-api |
 | Videos API: initialise, upload parts, finalise with `uploadedPartIds`, `status`, `processingFailureReason`, 3 s to 30 min, MP4 | https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api |
 
 Not confirmed by the docs:
@@ -68,10 +78,14 @@ Not confirmed by the docs:
 1. The image upload method: the Vector Asset API page that describes it returned 404.
 2. The text limit.
 3. The video size limit: the Videos API page gives both 500 MB and 5 GB.
+4. Whether a personal token (`w_member_social`) may read a document's status with `GET /rest/documents/{urn}`. The page lists `w_member_social` for the API; if LinkedIn refuses the read, the target fails with LinkedIn's message and the guide is corrected.
+5. Documents were not part of the first real posts below; a document post is still to be recorded.
 
 The first real posts (below) settle them.
 
-## First real posts (task 10.5)
+## First real posts
+
+Recorded for task 10.5 of the first change.
 
 Published from the author's instance on a Raspberry Pi (aarch64, Debian 13, Sendcast 7d2f898), reached through Tailscale Serve.
 

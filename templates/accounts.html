@@ -3,6 +3,17 @@
 {% block page %}accounts{% endblock %}
 {% block content %}
 <h1>Accounts</h1>
+{% if !pending.is_empty() %}
+<section class="sect lead-sect" id="pending-logins" aria-labelledby="pending-head">
+  <div class="sect-head"><h2 id="pending-head">Waiting for your choice</h2></div>
+  <ul class="list rows">
+  {% for p in pending %}
+    <li><span class="what"><span class="name">{{ p.1 }}: {{ p.2 }} accounts found</span></span>
+      <span class="acts"><a class="button" href="/accounts/choose/{{ p.0 }}">Choose</a></span></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 <section class="sect lead-sect" aria-labelledby="connected-head">
   <div class="sect-head"><h2 id="connected-head">Connected</h2></div>
   {% if accounts.is_empty() %}<p class="empty">No account is connected yet.</p>{% endif %}
@@ -10,7 +21,7 @@
   {% for a in accounts %}
     <li data-account="{{ a.id }}">
       <span class="state-col"><span class="badge {{ a.state }}">{{ a.state_label }}</span></span>
-      <span class="what"><span class="name">{{ a.name }}</span> <span class="muted">{{ a.connector_name }}</span>{% if !a.groups.is_empty() %}<span class="note">Groups: {{ a.groups }}</span>{% endif %}{% if !a.note.is_empty() %}<span class="note">{{ a.note }}</span>{% endif %}<span class="result"></span></span>
+      <span class="what"><span class="name">{{ a.name }}</span> <span class="muted">{{ a.connector_name }}</span>{% if !a.groups.is_empty() %}<span class="note">Groups: {{ a.groups }}</span>{% endif %}{% if !a.verified && !a.badge.is_empty() %}<span class="note" data-verification>{{ a.connector_name }} connector: {{ a.badge }}. <a href="{{ a.guide }}" target="_blank" rel="noopener">Guide</a></span>{% endif %}{% if !a.note.is_empty() %}<span class="note">{{ a.note }}</span>{% endif %}<span class="result"></span></span>
       <span class="acts">
         <button type="button" class="secondary" data-op="check-account" data-account-id="{{ a.id }}">Check</button>
         {% if a.has_settings %}<a class="button secondary" href="/accounts/{{ a.id }}/settings">Settings</a>{% endif %}
@@ -24,7 +35,7 @@
   <div class="sect-head"><h2 id="connect-head">Connect an account</h2></div>
   <ul class="list rows">
   {% for c in connectors %}
-    <li><span class="what"><span class="name">{{ c.name }}</span><span class="note">{{ c.summary }}</span></span>
+    <li><span class="what"><span class="name">{{ c.name }}</span> <span class="badge {% if c.verified %}ok{% else %}unverified{% endif %}" data-verification>{{ c.badge }}</span><span class="note">{{ c.summary }}</span></span>
       <span class="acts"><a class="button secondary" href="/accounts/connect/{{ c.id }}" data-connect="{{ c.id }}">Connect</a></span></li>
   {% endfor %}
   </ul>

@@ -807,6 +807,10 @@ impl Connector for GitSite {
                 max_video_secs: None,
                 image_types: vec!["image/jpeg".into(), "image/png".into(), "image/webp".into(), "image/gif".into()],
                 video_types: vec!["video/mp4".into(), "video/quicktime".into()],
+                max_documents: 0,
+                max_document_bytes: 0,
+                documents_mix: false,
+                public_links: vec![],
             },
             thread: None,
             processing_timeout_secs: 60,
@@ -847,6 +851,10 @@ impl Connector for GitSite {
                 )
                 .default(json!(d.max_file_mb)),
             ],
+            before_you_start: vec![
+                "The site's repository must be on GitHub, and you need a fine-grained token that can write its contents.".into(),
+                "Sendcast commits the article and does not wait for the site's own build: a target is published when GitHub accepts the commit.".into(),
+            ],
             setup_steps: vec![
                 "On GitHub open Settings, Developer settings, Personal access tokens, Fine-grained tokens, and choose Generate new token.".into(),
                 "Under Repository access choose Only select repositories and pick the site's repository.".into(),
@@ -854,7 +862,12 @@ impl Connector for GitSite {
                 "Generate the token and paste it here with the repository and branch.".into(),
                 "After connecting, open the account's settings to match the site's layout and use Test connection to see where a sample article would go.".into(),
             ],
+            app_family: None,
+            choose_accounts: false,
             guide: "docs/connectors/git-site.md".into(),
+            verification: Verification::Unverified,
+            references: vec!["none: a Sendcast-specific connector with no counterpart in Postiz or siar".into()],
+            hosts: vec!["api.github.com".into()],
         }
     }
 

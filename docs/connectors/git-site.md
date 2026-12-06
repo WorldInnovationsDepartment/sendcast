@@ -2,13 +2,20 @@
 
 The git-site connector publishes an article by committing a markdown file, with its images and video, to the site's GitHub repository. Everything goes into one commit on the branch the site builds from, and the site's own build (GitHub Pages, Netlify, Cloudflare Pages, a workflow) publishes it. Sendcast does not wait for that build. The target becomes `published` when GitHub accepts the commit, and records the commit and the address the article will have.
 
+## Before you start
+
+1. The site's repository must be on GitHub, and you need a fine-grained personal access token that can write its contents. Other git hosts are not supported.
+2. Sendcast commits the article and does not wait for the site's own build. A target is `published` when GitHub accepts the commit; a failing site build does not show in Sendcast.
+
 ## Set up the token
 
 1. On GitHub open **Settings → Developer settings → Personal access tokens → Fine-grained tokens** and choose **Generate new token**.
 2. **Repository access:** choose **Only select repositories** and pick the site's repository.
 3. **Repository permissions:** set **Contents** to **Read and write**. **Metadata** becomes Read-only by itself. Add nothing else.
-4. Pick an expiry you will remember. When the token expires, the account shows `reconnect required`.
-5. In Sendcast open **Accounts → Connect → Site**, then enter the repository (`owner/name` or its address), the branch (default `main`), the token and the site's address (for example `https://danylovorvul.com`).
+4. Pick an expiry you will remember, generate the token, and in Sendcast open **Accounts → Connect → Site**. Enter the repository (`owner/name` or its address), the branch (default `main`), the token and the site's address (for example `https://danylovorvul.com`).
+5. After connecting, open the account's **Settings** to match the site's layout (below) and use **Test connection** to see where a sample article would go.
+
+When the token expires, the account shows `reconnect required`.
 
 Before saving the account, Sendcast checks that the token can read the repository and the branch, then stores an empty blob to prove it can write. A blob that no commit refers to never appears on the site. If the token can only read, the account is not saved and the error names the missing permission.
 
@@ -59,7 +66,11 @@ cover_alt: {cover_alt}
 ---
 ```
 
-## Article fields
+## What a post can carry
+
+A site post is an article: the target's text is its markdown body, with the options below and any images and video attached. Each file may be up to the account's size limit (25 MB by default, at most 100 MB, GitHub's limit for one file).
+
+### Article fields
 
 A site target takes these options; in the composer they appear under **Options** on the site's card.
 
@@ -76,7 +87,7 @@ A site target takes these options; in the composer they appear under **Options**
 
 The target's text is written after the header unchanged, as markdown. In the composer, **Insert** on a site card puts an attached file into the article's own text: a markdown image for an image, a `<video>` element for a video. Each points at the address the file will have on the site. Inserting gives the site its own text, so the other accounts keep the shared text.
 
-## What validation checks
+### What validation checks
 
 1. The title is present and the slug is usable.
 2. Every attached file is within the site's size limit. The error gives the file's size and the limit.
@@ -118,6 +129,10 @@ cover_alt: {cover_alt}
 
 An article "Mind the Mug" with `cover.webp` and `launch.mp4` becomes `content/blog/mind-the-mug.md`, `static/images/mind-the-mug-cover.webp` and `static/video/mind-the-mug-launch.mp4`. The video is inserted as `<video controls playsinline preload="metadata" src="/static/video/mind-the-mug-launch.mp4"></video>`, matching how the site's existing articles embed video. The site's videos are 3 to 7 MB, well inside the 25 MB default.
 
+## Decisions taken from Postiz and siar
+
+None. Neither Postiz nor siar publishes to a git-hosted site, so there was nothing to read for this connector. Its behaviour comes from GitHub's documentation alone.
+
 ## Checked against GitHub's documentation
 
 Checked on 2026-12-05. The pages showed no last-updated date.
@@ -137,6 +152,6 @@ Checked on 2026-12-05. The pages showed no last-updated date.
 
 The status GitHub returns when a branch update is not a fast-forward is not stated on the refs page. The connector treats both 409 and 422 from the move as "the branch moved" and rebuilds, which is safe because it never forces.
 
-## First real article (task 12.6)
+## Real article still to publish
 
-Not yet run. This needs the author's token: publish one article with an image and a video to a test branch of the site's repository, build the site from that branch locally, and record the result here.
+Task 12.6 of the first change, not yet run. This needs the author's token: publish one article with an image and a video to a test branch of the site's repository, build the site from that branch locally, and record the result here.

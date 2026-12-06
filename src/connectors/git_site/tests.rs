@@ -185,6 +185,7 @@ fn content(text: &str, media: Vec<MediaFile>, options: Value) -> TargetContent {
 fn cx(http: &reqwest::Client, settings: Value, content: TargetContent) -> (PublishCx, Arc<Sink>) {
     let sink = Arc::new(Sink(Mutex::new(vec![])));
     let cx = PublishCx {
+        links: Default::default(),
         http: http.clone(),
         account: view(settings),
         secret: secret(),

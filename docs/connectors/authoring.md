@@ -8,10 +8,12 @@ Every code sample on this page is compiled and run as a test (`cargo test --doc`
 
 | Part | What it is | Who uses it |
 |---|---|---|
-| `descriptor()` | The declaration: name, login kind, text and media limits, thread support, an options schema, setup steps | Validation, composer, `list-connectors`, CLI help |
+| `descriptor()` | The declaration: name, login kind, text and media limits, thread support, an options schema, what limits the person, setup steps, verification label, references and hosts | Validation, composer, the connection screen, `list-connectors`, CLI help |
 | Login | `authorize_url` and `complete_login` for a browser login, or `connect_credentials` for entered credentials | The connect screen and `connect-account` |
 | `refresh` and `check` | Renew access, and confirm it still works | The scheduler before expiry, `check-account` |
 | `count`, `normalise_options`, `validate` | Platform rules the declaration cannot express | `validate-post` and every save |
+| `warnings` | Notes that do not block saving (a platform that shows links as plain text) | The composer, next to the target |
+| `choices` | The values of an option that come from the platform for one account | The composer's lists, `list-option-values`, validation |
 | `publish` and `poll` | The publishing steps, saving progress after each one | The scheduler |
 | `nothing_sent`, `published_partly` | Reading saved progress after a restart | Start-up recovery |
 
@@ -60,8 +62,10 @@ let d = Fake::new("http://127.0.0.1:9").descriptor();
 assert_eq!(d.login, LoginKind::Oauth);
 assert_eq!(d.text.max, 200);
 assert_eq!(d.thread.as_ref().map(|t| t.max_parts), Some(3));
-// The options type became a schema with one field and its allowed values.
-assert_eq!(d.option_names(), vec!["visibility".to_string()]);
+// The options type became a schema: `visibility` with its allowed values, and `board`, whose
+// values come from the platform for each account.
+assert_eq!(d.option_names(), vec!["board".to_string(), "visibility".to_string()]);
+assert_eq!(d.choice_options(), vec![("board".to_string(), "boards".to_string())]);
 // Every required part of the declaration is present.
 assert!(d.missing_parts().is_empty(), "{:?}", d.missing_parts());
 ```
@@ -116,13 +120,23 @@ impl Connector for Notes {
                 max_video_secs: None,
                 image_types: vec![],
                 video_types: vec![],
+                max_documents: 0,
+                max_document_bytes: 0,
+                documents_mix: false,
+                public_links: vec![],
             },
             thread: None,
             processing_timeout_secs: 60,
             options_schema: options_schema::<NotesOptions>(),
             account_settings: vec![],
+            before_you_start: vec!["Nothing limits this connector.".into()],
             setup_steps: vec!["Create an access token with permission to write notes.".into()],
+            app_family: None,
+            choose_accounts: false,
             guide: "docs/connectors/notes.md".into(),
+            verification: Verification::Unverified,
+            references: vec!["none: a made-up service for this example".into()],
+            hosts: vec![ENTERED_ADDRESS.into()],
         }
     }
 
@@ -222,6 +236,7 @@ fn main() {
             },
             progress: json!({}),
             sink: Arc::new(NoSink),
+            links: Default::default(),
         };
         assert!(Notes.nothing_sent(&cx.progress));
         let out = Notes.publish(&mut cx).await.unwrap();
@@ -235,20 +250,110 @@ fn main() {
 }
 ```
 
+## Values from the platform, account choice and shared apps
+
+Three parts of the declaration cover what many platforms share.
+
+**Options whose values come from the platform.** Boards, subreddits, lists, playlists and communities differ for each account. Mark the option in its type with `#[schemars(extend("x-choices" = "<source>"))]` and implement `choices`, which receives the source, the account's credentials and the target's other options (a subreddit's flairs depend on the subreddit). The composer shows a list, `sendcast list-option-values --account-id … --option …` returns the same `value` and `label` pairs, and validation refuses a value not among them and names the valid ones. When the values cannot be fetched, the typed value is kept with a warning.
+
+When the platform's values are only suggestions, such as the communities an account follows while any community can be posted to, add `"x-choices-open" = true` beside the mark. The composer then offers the values but takes any typed value, validation does not refuse it, and the connector checks the value itself if it can. For an array option, put both marks on the items: `#[schemars(extend("items" = {"type": "string", "x-choices": "tags", "x-choices-open": true}))]`.
+
+```rust
+use sendcast::connectors::Connector;
+use sendcast::connectors::{lemmy::Lemmy, listmonk::Listmonk};
+
+// Lemmy's communities are suggestions; Listmonk's lists are the only values allowed.
+let lemmy = Lemmy.descriptor();
+assert_eq!(lemmy.choice_options(), vec![("community".to_string(), "communities".to_string())]);
+assert!(lemmy.choices_open("community"));
+let listmonk = Listmonk.descriptor();
+assert_eq!(listmonk.choice_options(), vec![("lists".to_string(), "lists".to_string())]);
+assert!(!listmonk.choices_open("lists"));
+```
+
+**Account choice.** When one login can find several accounts (a person's Facebook Pages, YouTube channels or Tumblr blogs), set `choose_accounts: true` and return every account `complete_login` finds. With more than one, Sendcast holds them for 15 minutes, sealed, and shows the choice screen; agents list them with `sendcast list-pending-logins` and save some with `sendcast pick-accounts --pending … --accounts …`. Only the chosen accounts are saved. `testing::Pages` is a stand-in connector that finds several pages.
+
+**Shared apps.** Connectors that use one developer app (Meta's, Google's) set the same `app_family`. The app keys are then saved once for the family, and the keys form names every connector that will use them before they change.
+
+## Media the platform fetches from an address
+
+Some platforms (Instagram, Threads, TikTok photo posts, Google Business Profile) take no upload: they fetch each file from a public https address. For those:
+
+1. List the kinds in `MediaRules.public_links`, for example `vec![MediaKind::Image]`. Validation then refuses such media on the connector's targets while `SENDCAST_PUBLIC_URL` is not https, so `publish` never starts without an address.
+2. In `publish`, call `cx.links.url(file)?`. It gives a link that serves only that file, without signing in, for two days (`src/links.rs`).
+3. In tests, build the context with `links: MediaLinks::for_tests("https://sendcast.example")` and check that the platform received a link starting with `https://sendcast.example/public/media/`.
+
+## What the declaration says about trust
+
+Three parts of the declaration tell people and reviewers how far to trust a connector:
+
+1. **`verification`.** `Verification::Unverified` for every new connector: it is built from the platform's documentation and the references, and passes its stand-in tests. It becomes `Verification::Verified { date, guide_section }` only when real posts published from a Sendcast instance are recorded in the guide's "First real posts" section. The connection screen shows "Not yet verified in Sendcast" or "Verified", and so do `list-connectors`, the account list and the connectors index.
+2. **`references`.** The reference implementations read to confirm the platform's behaviour, each with what was read and when: `"Postiz libraries/nestjs-libraries/src/integrations/social/bluesky.provider.ts (read at <commit>, 2026-12-05)"`. Read them for behaviour only (endpoints, upload order, limits, error bodies); never copy code. With no reference, write one entry starting with `none:` and say why.
+3. **`hosts`.** Every platform API host the connector sends requests to, such as `"bsky.social"`. A connector for a platform on an address the person enters (a Mastodon server, a WordPress site) lists `ENTERED_ADDRESS`. `docs/security.md` can list outbound hosts from it, and the ban test reads it.
+
+`before_you_start` lists what can stop or limit the person before they begin: a platform review, an account type, a paid plan, a risk to the account, a behaviour that differs from an ordinary post. The connection screen shows it before the setup steps. When nothing limits the connector, one item says so.
+
+```rust
+use sendcast::connectors::{Connector, ENTERED_ADDRESS, Verification};
+use sendcast::connectors::fake::Fake;
+
+let d = Fake::new("http://127.0.0.1:9").descriptor();
+assert_eq!(d.verification, Verification::Unverified);
+assert_eq!(d.verification.badge(), "Not yet verified in Sendcast");
+assert_eq!(d.hosts, vec![ENTERED_ADDRESS.to_string()]);
+assert!(d.references[0].starts_with("none"));
+assert!(!d.before_you_start.is_empty());
+```
+
+## Platforms that are never supported
+
+Sendcast never ships a connector for a Russian platform: VKontakte, Odnoklassniki, Dzen, Rutube, Mail.ru, Yandex or any other. This is project policy, and changes adding one are not accepted. `src/connectors/banned.rs` lists banned names and host suffixes (including the `.ru` and `.su` domains), and a test fails when a registered connector's id, name, hosts, developer portal or a login field's default address matches:
+
+```rust
+use sendcast::connectors::banned;
+use sendcast::connectors::Connector;
+use sendcast::connectors::fake::Fake;
+
+let mut d = Fake::new("http://127.0.0.1:9").descriptor();
+d.hosts = vec!["api.vk.com".into()];
+assert!(banned::violations(&d)[0].contains("vk.com"));
+```
+
+The ban does not filter addresses people enter at run time, such as a Mastodon server.
+
+## The guide
+
+Every connector has a guide at the path its declaration names, `docs/connectors/<id>.md`, with these `## ` sections in this order:
+
+1. **Before you start**: a numbered list with the same items as `before_you_start`.
+2. **Set up**: a numbered list with the same steps as `setup_steps`, with the redirect address where the declaration has `{redirect_uri}`.
+3. **What a post can carry**: text, media and option limits, each with its source.
+4. **How publishing works**: the requests in order, what is saved after each, and how a restart is handled.
+5. **Decisions taken from Postiz and siar**: what the references settled, which files and versions were read, and that no code was copied.
+6. **Checked against the platform's documentation** (the heading names the platform: "Checked against Bluesky's documentation"): the facts the connector relies on, with links and the date checked, and the facts the documentation did not confirm.
+7. **First real posts**: only when the connector is verified, with at least one published post and the Sendcast version used.
+
+Other sections may sit between them. Platforms that share one developer app (Meta, Google) have one shared setup page that each connector's guide links to.
+
+The connector also gets a row in the connectors index, `docs/connectors/README.md`, with its login type, what the person needs, the setup time, any platform review, and its label written exactly as the badge: `Verified` or `Not yet verified in Sendcast`.
+
+The guide test (`connectors::guides`) fails when a guide is missing, lacks a section or has them out of order, lists a different number of setup steps or "Before you start" items than the declaration, or disagrees with the label. The index test fails when a connector has no row or its row shows another label.
+
 ## Registering it
 
 1. Put the type in `src/connectors/<id>.rs` and add `pub mod <id>;` to `src/connectors/mod.rs`.
 2. Add its constructor to `BUILTIN`: `|| Arc::new(notes::Notes)`.
-3. Write `docs/connectors/<id>.md`: the steps to prepare the platform (its developer app and the permissions it needs, or where a token is created), the limits you declared and the pages of the platform's documentation you checked them against, with the date.
+3. Write `docs/connectors/<id>.md` with the sections above, and add its row to `docs/connectors/README.md`.
 4. Add stand-in tests next to the connector for each scenario: connecting, a refused login, each kind of post, each limit, a rejected post, and a retry after a step that was already done.
 
-The registry test (`connectors::tests`) refuses a declaration with a missing part and names the part, so an incomplete connector never reaches the composer.
+The registry test (`connectors::tests`) refuses a declaration with a missing part and names the part, so an incomplete connector never reaches the composer. The guide, index and ban tests run with it.
 
 ## Checklist
 
-1. Every limit in the declaration comes from the platform's current documentation, cited in the connector's guide.
-2. Files are read with `MediaFile::reader`, which yields chunks; never read a whole video into memory.
-3. Progress is saved after every step that changes the platform, and `publish` skips finished steps.
-4. Every error has a class; a request whose outcome is unknown is `Unknown`, never `Temporary`.
-5. Secrets go into `NewAccount::secret` or `Renewed::secret` only; never into settings, progress or messages.
-6. `nothing_sent` is true only when progress proves nothing reached the platform.
+1. Every limit in the declaration comes from the platform's current documentation, cited in the connector's guide. A limit the documentation does not state says where it came from.
+2. The connector is labelled `Unverified`, names its references and lists its hosts.
+3. Files are read with `MediaFile::reader`, which yields chunks; never read a whole video into memory.
+4. Progress is saved after every step that changes the platform, and `publish` skips finished steps.
+5. Every error has a class; a request whose outcome is unknown is `Unknown`, never `Temporary`.
+6. Secrets go into `NewAccount::secret` or `Renewed::secret` only; never into settings, progress or messages.
+7. `nothing_sent` is true only when progress proves nothing reached the platform.

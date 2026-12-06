@@ -131,6 +131,18 @@ function onPage(name, fn) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  onPage('choose', () => {
+    const form = document.getElementById('pick-accounts');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const accounts = [...form.querySelectorAll('input[name="account"]:checked')].map((i) => i.value);
+      try {
+        const saved = await api('pick-accounts', { pending: form.dataset.pending, accounts });
+        flash('Connected: ' + saved.map((a) => a.name).join(', '));
+        location.href = '/accounts';
+      } catch (err) { showErrors('pick-errors', err); }
+    });
+  });
   onPage('connect', () => {
     document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
       const input = document.getElementById(b.dataset.copy);

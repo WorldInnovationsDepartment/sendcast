@@ -96,6 +96,7 @@ fn file(
 
 fn cx(text: &str, media: Vec<MediaFile>) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),
@@ -334,6 +335,97 @@ async fn video_and_image_together_fail_validation() {
     let r = &validate_targets(&app, &shared, &[c], None).await[0];
     let p = r.problems.iter().find(|p| p.code == "mixed_media").expect("mixed media");
     assert!(p.message.contains("either images or one video"), "{}", p.message);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Documents
+
+fn document_routes(s: &Standin, states: Vec<Value>) {
+    s.on("POST", "/rest/documents", |r| {
+        assert_eq!(r.query.get("action").map(String::as_str), Some("initializeUpload"));
+        assert_eq!(r.json()["initializeUploadRequest"]["owner"], "urn:li:person:782bbtaQ");
+        let base = r.headers["host"].clone();
+        Reply::ok(json!({"value": {
+            "uploadUrl": format!("http://{base}/upload/document/1"),
+            "document": "urn:li:document:D1",
+        }}))
+    });
+    s.on("PUT", "/upload/document/{}", |_| Reply::json(201, Value::Null));
+    s.on_seq("GET", "/rest/documents/{}", states.into_iter().map(Reply::ok).collect());
+}
+
+#[tokio::test]
+async fn document_post_carries_its_title_after_processing() {
+    let s = linkedin().await;
+    document_routes(&s, vec![json!({"status": "PROCESSING"}), json!({"status": "AVAILABLE"})]);
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = file(dir.path(), "deck.pdf", MediaKind::Document, "application/pdf", 2048, None);
+    let c = connector(&s);
+    let mut cx = cx("Our plan", vec![pdf]);
+    cx.content.options = json!({"document_title": "Plan for 2027"});
+    assert!(matches!(c.publish(&mut cx).await.unwrap(), Outcome::Processing { .. }));
+    assert_eq!(s.calls("PUT", "/upload/document/1")[0].headers["content-type"], "application/pdf");
+    assert!(s.calls("POST", "/rest/posts").is_empty(), "posted before LinkedIn processed the document");
+    cx.progress = json!({"document": "urn:li:document:D1"});
+    assert!(matches!(c.poll(&mut cx).await.unwrap(), Outcome::Processing { .. }));
+    let done = c.poll(&mut cx).await.unwrap();
+    assert!(matches!(done, Outcome::Published { .. }), "{done:?}");
+    let b = s.calls("POST", "/rest/posts")[0].json();
+    assert_eq!(b["content"]["media"], json!({"title": "Plan for 2027", "id": "urn:li:document:D1"}));
+    assert_eq!(b["commentary"], "Our plan");
+}
+
+#[tokio::test]
+async fn document_title_defaults_to_the_file_name() {
+    let s = linkedin().await;
+    document_routes(&s, vec![json!({"status": "AVAILABLE"})]);
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = file(dir.path(), "deck.pdf", MediaKind::Document, "application/pdf", 2048, None);
+    let c = connector(&s);
+    let mut cx = cx("Deck", vec![pdf]);
+    c.publish(&mut cx).await.unwrap();
+    cx.progress = json!({"document": "urn:li:document:D1"});
+    c.poll(&mut cx).await.unwrap();
+    assert_eq!(s.calls("POST", "/rest/posts")[0].json()["content"]["media"]["title"], "deck.pdf");
+}
+
+#[tokio::test]
+async fn document_linkedin_cannot_process_fails_without_posting() {
+    let s = linkedin().await;
+    document_routes(&s, vec![json!({"status": "PROCESSING_FAILED"})]);
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = file(dir.path(), "deck.pdf", MediaKind::Document, "application/pdf", 2048, None);
+    let c = connector(&s);
+    let mut cx = cx("Deck", vec![pdf]);
+    cx.progress = json!({"document": "urn:li:document:D1"});
+    let e = c.poll(&mut cx).await.unwrap_err();
+    assert!(e.message.contains("could not process the document"), "{}", e.message);
+    assert!(s.calls("POST", "/rest/posts").is_empty());
+}
+
+#[tokio::test]
+async fn document_and_video_together_fail_validation() {
+    let s = linkedin().await;
+    let (app, _d) = crate::testing::test_app_using(vec![Arc::new(connector(&s))]).await;
+    let new = connector(&s).complete_login(&http_client(), &keys(), "https://me/cb", "c", "v").await.unwrap();
+    let acc = crate::core::accounts::save_new(&app, "linkedin", new).unwrap()[0].id.clone();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("deck.pdf"), b"%PDF-1.4\n%fake\n").unwrap();
+    std::fs::write(dir.path().join("v.mp4"), crate::media::tests::sample_mp4(b"isom", 640, 360, 10, 1000))
+        .unwrap();
+    let pdf = app.media.ingest_path(&app.store, &dir.path().join("deck.pdf")).await.unwrap();
+    let mp4 = app.media.ingest_path(&app.store, &dir.path().join("v.mp4")).await.unwrap();
+    let shared = PartInput {
+        text: "Both".into(),
+        media: vec![
+            crate::core::validation::MediaRef { id: pdf.id, alt: None },
+            crate::core::validation::MediaRef { id: mp4.id, alt: None },
+        ],
+    };
+    let c = Candidate { account_id: acc, target_id: None, own: None, options: json!({}) };
+    let r = &validate_targets(&app, &shared, &[c], None).await[0];
+    let p = r.problems.iter().find(|p| p.code == "mixed_media").expect("mixed media");
+    assert!(p.message.contains("either one document, images or one video"), "{}", p.message);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -33,6 +33,9 @@ pub struct LinkedInOptions {
     /// A title for a video post.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_title: Option<String>,
+    /// The title shown on a document carousel; the file name when not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
@@ -54,6 +57,9 @@ struct Progress {
     images_settling: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     video: Option<VideoProgress>,
+    /// The LinkedIn document URN of an uploaded PDF; the post waits until LinkedIn has processed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document: Option<String>,
     /// Set just before the post is created: if the answer is lost, a restart must not post again.
     #[serde(default)]
     posting: bool,
@@ -76,8 +82,11 @@ struct VideoProgress {
 }
 
 pub struct LinkedIn {
-    www: String,
+    pub(crate) www: String,
     api: String,
+    /// Adds the step that fixes a refusal LinkedIn explains; the Company Page connector names its
+    /// own product.
+    explain: fn(ConnectorError) -> ConnectorError,
 }
 
 impl Default for LinkedIn {
@@ -89,10 +98,19 @@ impl Default for LinkedIn {
 impl LinkedIn {
     /// A connector talking to stand-ins instead of LinkedIn (tests).
     pub fn new(www: &str, api: &str) -> LinkedIn {
-        LinkedIn { www: www.trim_end_matches('/').into(), api: api.trim_end_matches('/').into() }
+        LinkedIn::explained_by(www, api, explain)
     }
 
-    fn rest(
+    /// The same client with other hints for refusals (the Company Page connector).
+    pub(crate) fn explained_by(
+        www: &str,
+        api: &str,
+        explain: fn(ConnectorError) -> ConnectorError,
+    ) -> LinkedIn {
+        LinkedIn { www: www.trim_end_matches('/').into(), api: api.trim_end_matches('/').into(), explain }
+    }
+
+    pub(crate) fn rest(
         &self,
         http: &reqwest::Client,
         method: reqwest::Method,
@@ -108,25 +126,32 @@ impl LinkedIn {
     async fn profile(&self, http: &reqwest::Client, access: &str) -> Result<Value, ConnectorError> {
         send_json(NAME, http.get(format!("{}/v2/userinfo", self.api)).bearer_auth(access))
             .await
-            .map_err(explain)
+            .map_err(self.explain)
     }
 
-    async fn upload_image(
+    /// Upload an image (`asset` "image") or a document ("document") in one request: initialise,
+    /// then send the file to the address LinkedIn gives. Returns the asset's URN.
+    async fn upload_asset(
         &self,
         cx: &PublishCx,
         owner: &str,
         f: &MediaFile,
+        asset: &str,
     ) -> Result<String, ConnectorError> {
         let auth = cx.bearer()?;
         let init = send_json(
             NAME,
-            self.rest(&cx.http, reqwest::Method::POST, "images?action=initializeUpload", &auth)
+            self.rest(&cx.http, reqwest::Method::POST, &format!("{asset}s?action=initializeUpload"), &auth)
                 .json(&json!({"initializeUploadRequest": {"owner": owner}})),
         )
         .await
-        .map_err(explain)?;
-        let url = init["value"]["uploadUrl"].as_str().ok_or_else(|| missing("an image upload address"))?;
-        let urn = init["value"]["image"].as_str().ok_or_else(|| missing("an image id"))?.to_string();
+        .map_err(self.explain)?;
+        let a = if asset == "image" { "an" } else { "a" };
+        let url = init["value"]["uploadUrl"]
+            .as_str()
+            .ok_or_else(|| missing(&format!("{a} {asset} upload address")))?;
+        let urn =
+            init["value"][asset].as_str().ok_or_else(|| missing(&format!("{a} {asset} id")))?.to_string();
         let reader = f.reader(READ_CHUNK).await?;
         send_json(
             NAME,
@@ -138,7 +163,7 @@ impl LinkedIn {
                 .body(reqwest::Body::wrap_stream(reader.into_stream())),
         )
         .await
-        .map_err(explain)?;
+        .map_err(self.explain)?;
         Ok(urn)
     }
 
@@ -166,7 +191,7 @@ impl LinkedIn {
                 ),
             )
             .await
-            .map_err(explain)?;
+            .map_err(self.explain)?;
             let v = &init["value"];
             let parts = v["uploadInstructions"]
                 .as_array()
@@ -230,7 +255,7 @@ impl LinkedIn {
                 ),
             )
             .await
-            .map_err(explain)?;
+            .map_err(self.explain)?;
             if let Some(v) = progress.video.as_mut() {
                 v.finalized = true;
             }
@@ -243,21 +268,32 @@ impl LinkedIn {
         &self,
         cx: &mut PublishCx,
         progress: &mut Progress,
+        author: &str,
+        visibility: &str,
     ) -> Result<Outcome, ConnectorError> {
         let auth = cx.bearer()?;
         let part = cx.content.parts.first().cloned().unwrap_or(Part { text: String::new(), media: vec![] });
         let options: LinkedInOptions = serde_json::from_value(cx.content.options.clone()).unwrap_or_default();
         let mut body = json!({
-            "author": person_urn(&cx.account.external_id),
+            "author": author,
             "commentary": little_text(&part.text),
-            "visibility": match options.visibility { Some(LinkedInVisibility::Connections) => "CONNECTIONS", _ => "PUBLIC" },
+            "visibility": visibility,
             "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [], "thirdPartyDistributionChannels": []},
             "lifecycleState": "PUBLISHED",
             "isReshareDisabledByAuthor": false,
         });
         let alt = |m: &MediaFile| m.alt.clone().filter(|a| !a.trim().is_empty());
         let images: Vec<&MediaFile> = part.media.iter().filter(|m| m.kind == MediaKind::Image).collect();
-        if let Some(v) = &progress.video {
+        if let Some(urn) = &progress.document {
+            let file = part.media.iter().find(|m| m.kind == MediaKind::Document);
+            let title = options
+                .document_title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| file.map(|f| f.name.clone()))
+                .unwrap_or_else(|| "Document".into());
+            body["content"] = json!({"media": {"title": title, "id": urn}});
+        } else if let Some(v) = &progress.video {
             let mut media = json!({"id": v.urn});
             if let Some(t) = options.video_title.filter(|t| !t.trim().is_empty()) {
                 media["title"] = json!(t);
@@ -297,7 +333,7 @@ impl LinkedIn {
             // The post was refused, so nothing is public: a retry may post.
             progress.posting = false;
             cx.save_progress(serde_json::to_value(&*progress).unwrap_or_default())?;
-            return Err(explain(ConnectorError::from_status(NAME, status, &text, None)));
+            return Err((self.explain)(ConnectorError::from_status(NAME, status, &text, None)));
         }
         let id = id.ok_or_else(|| missing("the new post's id"))?;
         progress.post = Some(id.clone());
@@ -391,7 +427,7 @@ impl Connector for LinkedIn {
             }),
             text: TextRules { max: 3000, counting: Counting::Chars, required: false },
             media: MediaRules {
-                kinds: vec![MediaKind::Image, MediaKind::Video],
+                kinds: vec![MediaKind::Image, MediaKind::Video, MediaKind::Document],
                 max_images: 20,
                 max_videos: 1,
                 mix: false,
@@ -400,19 +436,38 @@ impl Connector for LinkedIn {
                 max_video_secs: Some(30 * 60),
                 image_types: vec!["image/jpeg".into(), "image/png".into(), "image/gif".into()],
                 video_types: vec!["video/mp4".into()],
+                max_documents: 1,
+                max_document_bytes: 100 * MB,
+                documents_mix: false,
+                public_links: vec![],
             },
             thread: None,
             processing_timeout_secs: 30 * 60,
             options_schema: options_schema::<LinkedInOptions>(),
             account_settings: vec![],
+            before_you_start: vec![
+                "This connector posts to your personal profile only. Company Pages need the LinkedIn Company Page connector and an app of their own.".into(),
+                "LinkedIn asks for a Company Page to associate with the developer app, and a page admin must verify the app before products can be added. Any page you administer works.".into(),
+                "LinkedIn gives most apps no refresh token: access lasts about 60 days, and Sendcast shows \"reconnect soon\" a week before it ends.".into(),
+            ],
             setup_steps: vec![
                 "Open https://www.linkedin.com/developers/apps and choose Create app. LinkedIn asks for a Company Page to associate; any page you administer works, including a small one made for this.".into(),
                 "On the Products tab add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\". Both are granted at once.".into(),
                 "On the Auth tab add {redirect_uri} under Authorized redirect URLs.".into(),
                 "Copy the Client ID and the Primary Client Secret from the Auth tab into Sendcast.".into(),
-                "LinkedIn gives most apps no refresh token: access lasts about 60 days, and Sendcast shows \"reconnect soon\" a week before it ends.".into(),
             ],
+            app_family: None,
+            choose_accounts: false,
             guide: "docs/connectors/linkedin.md".into(),
+            verification: Verification::Verified {
+                date: "2026-12-05".into(),
+                guide_section: "First real posts".into(),
+            },
+            references: vec![
+                "Postiz libraries/nestjs-libraries/src/integrations/social/linkedin.provider.ts (read for the first change, by 2026-12-05)".into(),
+                "siar LinkedIn connector (read for the first change, by 2026-12-05)".into(),
+            ],
+            hosts: vec!["www.linkedin.com".into(), "api.linkedin.com".into()],
         }
     }
 
@@ -465,7 +520,7 @@ impl Connector for LinkedIn {
             ]),
         )
         .await
-        .map_err(explain)?;
+        .map_err(self.explain)?;
         let granted = token["scope"].as_str().unwrap_or(SCOPES);
         if !granted.split([' ', ',']).any(|s| s == "w_member_social") {
             return Err(ConnectorError::invalid(
@@ -549,23 +604,64 @@ impl Connector for LinkedIn {
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {
+        let (owner, visibility) = profile_author(cx);
+        self.publish_as(cx, &owner, visibility).await
+    }
+
+    async fn poll(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {
+        let (owner, visibility) = profile_author(cx);
+        self.poll_as(cx, &owner, visibility).await
+    }
+
+    fn nothing_sent(&self, progress: &Value) -> bool {
+        let p: Progress = serde_json::from_value(progress.clone()).unwrap_or_default();
+        !p.posting && p.post.is_none()
+    }
+}
+
+/// The member posting and the visibility chosen in the target's options.
+fn profile_author(cx: &PublishCx) -> (String, &'static str) {
+    let options: LinkedInOptions = serde_json::from_value(cx.content.options.clone()).unwrap_or_default();
+    let visibility = match options.visibility {
+        Some(LinkedInVisibility::Connections) => "CONNECTIONS",
+        _ => "PUBLIC",
+    };
+    (person_urn(&cx.account.external_id), visibility)
+}
+
+impl LinkedIn {
+    /// Publish as `owner` (a person or an organization URN) with `visibility`.
+    pub(crate) async fn publish_as(
+        &self,
+        cx: &mut PublishCx,
+        owner: &str,
+        visibility: &str,
+    ) -> Result<Outcome, ConnectorError> {
         let mut progress: Progress = serde_json::from_value(cx.progress.clone()).unwrap_or_default();
         if let Some(id) = &progress.post {
             return Ok(Outcome::Published { url: Some(post_url(id)), id: id.clone() });
         }
-        let owner = person_urn(&cx.account.external_id);
         let media: Vec<MediaFile> = cx.content.parts.first().map(|p| p.media.clone()).unwrap_or_default();
         if let Some(video) = media.iter().find(|m| m.kind == MediaKind::Video) {
-            self.upload_video(cx, &mut progress, &owner, video).await?;
+            self.upload_video(cx, &mut progress, owner, video).await?;
             cx.mark_processing()?;
             return Ok(Outcome::Processing { poll_after_secs: 10 });
+        }
+        if let Some(doc) = media.iter().find(|m| m.kind == MediaKind::Document) {
+            if progress.document.is_none() {
+                let urn = self.upload_asset(cx, owner, doc, "document").await?;
+                progress.document = Some(urn);
+                cx.save_progress(serde_json::to_value(&progress).unwrap_or_default())?;
+            }
+            cx.mark_processing()?;
+            return Ok(Outcome::Processing { poll_after_secs: 5 });
         }
         let mut uploaded = false;
         for f in media.iter().filter(|m| m.kind == MediaKind::Image) {
             if progress.images.contains_key(&f.id) {
                 continue;
             }
-            let urn = self.upload_image(cx, &owner, f).await?;
+            let urn = self.upload_asset(cx, owner, f, "image").await?;
             progress.images.insert(f.id.clone(), urn);
             uploaded = true;
             cx.save_progress(serde_json::to_value(&progress).unwrap_or_default())?;
@@ -576,20 +672,41 @@ impl Connector for LinkedIn {
             cx.mark_processing()?;
             return Ok(Outcome::Processing { poll_after_secs: 5 });
         }
-        self.create_post(cx, &mut progress).await
+        self.create_post(cx, &mut progress, owner, visibility).await
     }
 
-    async fn poll(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {
+    /// Continue a publish waiting for LinkedIn to process its media.
+    pub(crate) async fn poll_as(
+        &self,
+        cx: &mut PublishCx,
+        owner: &str,
+        visibility: &str,
+    ) -> Result<Outcome, ConnectorError> {
         let mut progress: Progress = serde_json::from_value(cx.progress.clone()).unwrap_or_default();
         if let Some(id) = &progress.post {
             return Ok(Outcome::Published { url: Some(post_url(id)), id: id.clone() });
         }
-        if let Some(v) = progress.video.clone().filter(|v| v.finalized) {
+        if let Some(urn) = progress.document.clone() {
+            let auth = cx.bearer()?;
+            let path = format!("documents/{}", urlencode(&urn));
+            let st = send_json(NAME, self.rest(&cx.http, reqwest::Method::GET, &path, &auth))
+                .await
+                .map_err(self.explain)?;
+            match st["status"].as_str() {
+                Some("AVAILABLE") => {}
+                Some("PROCESSING_FAILED") => {
+                    return Err(ConnectorError::invalid(
+                        "LinkedIn could not process the document; check that it opens and has at most 300 pages",
+                    ));
+                }
+                _ => return Ok(Outcome::Processing { poll_after_secs: 10 }),
+            }
+        } else if let Some(v) = progress.video.clone().filter(|v| v.finalized) {
             let auth = cx.bearer()?;
             let path = format!("videos/{}", urlencode(&v.urn));
             let st = send_json(NAME, self.rest(&cx.http, reqwest::Method::GET, &path, &auth))
                 .await
-                .map_err(explain)?;
+                .map_err(self.explain)?;
             match st["status"].as_str() {
                 Some("AVAILABLE") => {}
                 Some("PROCESSING_FAILED") => {
@@ -602,15 +719,10 @@ impl Connector for LinkedIn {
             }
         } else if progress.video.is_some() {
             // The upload stopped before it was finalised; continue it.
-            return self.publish(cx).await;
+            return self.publish_as(cx, owner, visibility).await;
         }
         progress.images_settling = false;
-        self.create_post(cx, &mut progress).await
-    }
-
-    fn nothing_sent(&self, progress: &Value) -> bool {
-        let p: Progress = serde_json::from_value(progress.clone()).unwrap_or_default();
-        !p.posting && p.post.is_none()
+        self.create_post(cx, &mut progress, owner, visibility).await
     }
 }
 

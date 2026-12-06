@@ -90,6 +90,9 @@ pub const ACTIONS: &[(&str, Option<&str>)] = &[
     ("accounts: settings", Some("update-account-settings")),
     ("accounts: save app keys", Some("set-platform-app")),
     ("accounts: connect", Some("connect-account")),
+    ("accounts: choose found accounts", Some("pick-accounts")),
+    ("accounts: waiting choices", Some("list-pending-logins")),
+    ("compose: option values from the platform", Some("list-option-values")),
     ("accounts: connectors", Some("list-connectors")),
     ("accounts: setup steps", Some("get-connector")),
     ("groups: list", Some("list-groups")),
@@ -118,6 +121,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/accounts/connect/{connector}", get(connect_page))
         .route("/accounts/{id}/settings", get(account_settings))
         .route("/connect/{connector}/callback", get(callback))
+        .route("/accounts/choose/{token}", get(choose_page))
         .route("/groups", get(groups_page))
         .route("/settings", get(settings_page))
         .route("/settings/tokens", post(create_token))
@@ -514,6 +518,9 @@ struct AccountRow {
     note: String,
     groups: String,
     has_settings: bool,
+    verified: bool,
+    badge: String,
+    guide: String,
 }
 
 struct AttentionRow {
@@ -557,6 +564,9 @@ fn account_row(app: &App, a: &accounts::Account) -> AccountRow {
         state,
         note: a.note.clone().unwrap_or_default(),
         groups: a.groups.join(", "),
+        verified: d.as_ref().is_some_and(|d| d.verification.is_verified()),
+        badge: d.as_ref().map(|d| d.verification.badge().to_string()).unwrap_or_default(),
+        guide: d.as_ref().map(|d| crate::connectors::guide_url(&d.guide)).unwrap_or_default(),
         has_settings: d.is_some_and(|d| !d.account_settings.is_empty()),
     }
 }
@@ -635,6 +645,8 @@ struct ConnectorRow {
     id: String,
     name: String,
     summary: String,
+    verified: bool,
+    badge: String,
 }
 
 #[derive(Template)]
@@ -644,6 +656,8 @@ struct AccountsPage {
     chrome: Chrome,
     accounts: Vec<AccountRow>,
     connectors: Vec<ConnectorRow>,
+    /// Logins waiting for an account choice: (token, connector name, number found).
+    pending: Vec<(String, String, usize)>,
 }
 
 async fn accounts_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
@@ -657,12 +671,23 @@ async fn accounts_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Respo
             signed_in: true,
             chrome: Chrome::new(&app, "accounts"),
             accounts: accs.iter().map(|a| account_row(&app, a)).collect(),
+            pending: oauth::list_pending(&app)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| (p.token, p.connector_name, p.accounts.len()))
+                .collect(),
             connectors: app
                 .registry
                 .all()
                 .iter()
                 .map(|c| c.descriptor())
-                .map(|d| ConnectorRow { id: d.id, name: d.name, summary: d.summary })
+                .map(|d| ConnectorRow {
+                    verified: d.verification.is_verified(),
+                    badge: d.verification.badge().to_string(),
+                    id: d.id,
+                    name: d.name,
+                    summary: d.summary,
+                })
                 .collect(),
         },
     )
@@ -729,6 +754,12 @@ struct ConnectPage {
     client_id_label: String,
     client_secret_label: String,
     fields: Vec<FieldRow>,
+    verified: bool,
+    badge: String,
+    before_you_start: Vec<String>,
+    guide: String,
+    /// Names of every connector sharing these app keys, when more than this one.
+    shared_with: Vec<String>,
 }
 
 async fn connect_page(
@@ -767,6 +798,14 @@ async fn connect_page(
             client_id_label: o.as_ref().map(|o| o.client_id_label.clone()).unwrap_or_default(),
             client_secret_label: o.as_ref().map(|o| o.client_secret_label.clone()).unwrap_or_default(),
             fields: field_rows(&d.login_fields, &json!({})),
+            verified: d.verification.is_verified(),
+            badge: d.verification.badge().to_string(),
+            before_you_start: d.before_you_start.clone(),
+            shared_with: {
+                let m = accounts::family_members(&app, &accounts::app_family(&app, &connector));
+                if m.len() > 1 { m } else { vec![] }
+            },
+            guide: crate::connectors::guide_url(&d.guide),
             id: d.id,
             name: d.name,
         },
@@ -815,6 +854,108 @@ async fn account_settings(
     )
 }
 
+struct FoundRow {
+    external_id: String,
+    name: String,
+    handle: String,
+    /// A `data:` address: pictures are fetched here, because pages load nothing from elsewhere.
+    picture: String,
+    initial: String,
+}
+
+#[derive(Template)]
+#[template(path = "choose.html")]
+struct ChoosePage {
+    signed_in: bool,
+    chrome: Chrome,
+    token: String,
+    connector_name: String,
+    expires: String,
+    accounts: Vec<FoundRow>,
+}
+
+/// A small profile picture as a `data:` address, or empty when it cannot be fetched quickly.
+async fn picture_data(http: &reqwest::Client, url: &str) -> String {
+    use base64::Engine;
+    const MAX: usize = 256 * 1024;
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return String::new();
+    }
+    let Ok(Ok(resp)) = tokio::time::timeout(std::time::Duration::from_secs(5), http.get(url).send()).await
+    else {
+        return String::new();
+    };
+    let mime = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !resp.status().is_success()
+        || !["image/jpeg", "image/png", "image/gif", "image/webp"].contains(&mime.as_str())
+        || resp.content_length().is_some_and(|n| n as usize > MAX)
+    {
+        return String::new();
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(5), resp.bytes()).await {
+        Ok(Ok(b)) if b.len() <= MAX => {
+            format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&b))
+        }
+        _ => String::new(),
+    }
+}
+
+async fn choose_screen(app: &App, signed_in: bool, p: oauth::PendingLogin) -> Response {
+    let mut rows = vec![];
+    for a in p.accounts {
+        let picture = match &a.picture {
+            Some(u) => picture_data(&app.http, u).await,
+            None => String::new(),
+        };
+        rows.push(FoundRow {
+            initial: a.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(),
+            external_id: a.external_id,
+            name: a.name,
+            handle: a.handle.unwrap_or_default(),
+            picture,
+        });
+    }
+    let expires = chrono::DateTime::parse_from_rfc3339(&p.expires_at)
+        .map(|t| t.with_timezone(&app.time_zone()).format("%H:%M").to_string())
+        .unwrap_or(p.expires_at);
+    let page = ChoosePage {
+        signed_in,
+        chrome: Chrome::new(app, "accounts"),
+        token: p.token,
+        connector_name: p.connector_name,
+        expires,
+        accounts: rows,
+    };
+    if signed_in { render_page(app, page) } else { render(page) }
+}
+
+async fn choose_page(State(app): State<Arc<App>>, headers: HeaderMap, Path(token): Path<String>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r;
+    }
+    match oauth::get_pending(&app, &token) {
+        Ok(p) => choose_screen(&app, true, p).await,
+        Err(e) => message(
+            &app,
+            StatusCode::NOT_FOUND,
+            true,
+            "This choice has expired",
+            &e.errors[0].message,
+            e.errors[0].hint.clone(),
+            Some(("/accounts", "Back to accounts")),
+        ),
+    }
+}
+
 async fn callback(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -835,8 +976,9 @@ async fn callback(
         error: cb.error,
         error_description: cb.error_description,
     };
-    match oauth::complete(&app, &connector, &cb).await {
-        Ok(saved) => {
+    match oauth::finish(&app, &connector, &cb).await {
+        Ok(oauth::Completed::Choose { pending }) => choose_screen(&app, signed_in, pending).await,
+        Ok(oauth::Completed::Saved { accounts: saved }) => {
             let names: Vec<String> = saved.iter().map(|a| a.name.clone()).collect();
             message(
                 &app,
@@ -865,9 +1007,13 @@ async fn callback(
 
 #[derive(Deserialize)]
 struct CallbackQuery {
+    /// MeWe names the code `loginRequestToken`.
+    #[serde(alias = "loginRequestToken")]
     code: Option<String>,
     state: Option<String>,
     error: Option<String>,
+    /// MeWe names it `errorDescription`.
+    #[serde(alias = "errorDescription")]
     error_description: Option<String>,
 }
 

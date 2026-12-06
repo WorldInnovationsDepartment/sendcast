@@ -195,21 +195,33 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
     content.options = opts;
 
     let counts = declaration_checks(&connector, &d, &view, &content, &mut problems, &prefix);
+    if !d.media.public_links.is_empty() && !app.media_links().available() {
+        problems.extend(public_link_problems(&d, &content, &prefix));
+    }
     for p in check_options(&d, &content.options) {
         problems.push(p.under(&prefix));
     }
 
     // The connector's own checks run only when the declaration is satisfied, so they can rely on it.
+    let mut unchecked = vec![];
     if problems.is_empty() {
         let secret = accounts::secret(app, &account.id).ok();
+        let view = accounts::view(app, &account.id).unwrap_or_else(|_| view.clone());
         let cx = ValidateCx { http: &app.http, account: &view, secret: secret.as_ref() };
         for p in connector.validate(&cx, &content).await {
             problems.push(p.under(&prefix));
         }
+        if secret.is_some() {
+            let (p, w) = check_choices(&connector, &d, &cx, &content.options).await;
+            problems.extend(p.into_iter().map(|p| p.under(&prefix)));
+            unchecked.extend(w.into_iter().map(|w| w.under(&prefix)));
+        }
     }
 
     let inserts = connector.insert_snippets(&view, &content);
-    let warnings = connector.warnings(&view, &content).into_iter().map(|w| w.under(&prefix)).collect();
+    let mut warnings: Vec<Problem> =
+        connector.warnings(&view, &content).into_iter().map(|w| w.under(&prefix)).collect();
+    warnings.extend(unchecked);
     TargetReport {
         account_id: account.id,
         account_name: account.name,
@@ -220,6 +232,74 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
         inserts,
         warnings,
     }
+}
+
+/// Check every option whose values come from the platform against the values fetched for the
+/// account. Returns problems for values that are not among them, and warnings for options whose
+/// values could not be fetched (the value is kept).
+async fn check_choices(
+    connector: &Arc<dyn Connector>,
+    d: &Descriptor,
+    cx: &ValidateCx<'_>,
+    options: &Value,
+) -> (Vec<Problem>, Vec<Problem>) {
+    let (mut problems, mut warnings) = (vec![], vec![]);
+    for (name, source) in d.choice_options() {
+        if d.choices_open(&name) {
+            continue;
+        }
+        let text = |v: &Value| match v {
+            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        };
+        let given: Vec<String> = match options.get(&name) {
+            Some(Value::Array(a)) => a.iter().filter_map(text).collect(),
+            Some(v) => match text(v) {
+                Some(t) => vec![t],
+                None => continue,
+            },
+            None => continue,
+        };
+        if given.is_empty() {
+            continue;
+        }
+        match connector.choices(cx, &source, options).await {
+            Ok(values) => {
+                let bad: Vec<&String> =
+                    given.iter().filter(|g| !values.iter().any(|v| &v.value == *g)).collect();
+                if bad.is_empty() {
+                    continue;
+                }
+                let list = if values.is_empty() {
+                    "none".to_string()
+                } else {
+                    values.iter().map(|v| format!("{} ({})", v.value, v.label)).collect::<Vec<_>>().join(", ")
+                };
+                let bad = bad.iter().map(|b| format!("'{b}'")).collect::<Vec<_>>().join(", ");
+                problems.push(
+                    Problem::new(
+                        "option_not_allowed",
+                        format!("{bad} is not one of this {} account's values for {name}", d.name),
+                    )
+                    .at(format!("options.{name}"))
+                    .hint(format!("Valid values: {list}.")),
+                );
+            }
+            Err(e) => warnings.push(
+                Problem::new(
+                    "option_unchecked",
+                    format!(
+                        "Could not load the {name} values from {} to check this value: {}",
+                        d.name, e.message
+                    ),
+                )
+                .at(format!("options.{name}"))
+                .hint("The value is kept as typed."),
+            ),
+        }
+    }
+    (problems, warnings)
 }
 
 fn declaration_checks(
@@ -279,6 +359,30 @@ fn declaration_checks(
     counts
 }
 
+/// Problems for media the platform fetches from a public link when the instance has none.
+fn public_link_problems(d: &Descriptor, content: &TargetContent, prefix: &str) -> Vec<Problem> {
+    let mut out = vec![];
+    for (i, part) in content.parts.iter().enumerate() {
+        if part.media.iter().any(|m| d.media.public_links.contains(&m.kind)) {
+            out.push(
+                Problem::new(
+                    "public_address_needed",
+                    format!(
+                        "{} fetches this media from Sendcast's public address, which must be an https address it can reach",
+                        d.name
+                    ),
+                )
+                .at(format!("{prefix}.parts[{i}].media"))
+                .hint("Set SENDCAST_PUBLIC_URL to this instance's https address (docs/configuration.md)."),
+            );
+        }
+    }
+    out
+}
+
+/// The one document type.
+static PDF: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| vec!["application/pdf".into()]);
+
 fn media_checks(d: &Descriptor, part: &Part, at: &dyn Fn(&str) -> String, problems: &mut Vec<Problem>) {
     let rules = &d.media;
     let name = &d.name;
@@ -293,6 +397,50 @@ fn media_checks(d: &Descriptor, part: &Part, at: &dyn Fn(&str) -> String, proble
         problems.push(
             Problem::new("media_not_supported", format!("{name} does not take video")).at(at(".media")),
         );
+    }
+    let documents: Vec<&MediaFile> = part.media.iter().filter(|m| m.kind == MediaKind::Document).collect();
+    if !documents.is_empty() && (rules.max_documents == 0 || !rules.kinds.contains(&MediaKind::Document)) {
+        let takes = match (rules.kinds.contains(&MediaKind::Image), rules.kinds.contains(&MediaKind::Video)) {
+            (true, true) => "images and video only",
+            (true, false) => "images only",
+            (false, true) => "video only",
+            (false, false) => "no media",
+        };
+        problems.push(
+            Problem::new(
+                "media_not_supported",
+                format!("{name} does not take documents; it accepts {takes}"),
+            )
+            .at(at(".media")),
+        );
+    } else if !documents.is_empty() {
+        if documents.len() > rules.max_documents {
+            problems.push(
+                Problem::new(
+                    "too_many_documents",
+                    format!(
+                        "{name} takes at most {} document{}; this has {}",
+                        rules.max_documents,
+                        if rules.max_documents == 1 { "" } else { "s" },
+                        documents.len()
+                    ),
+                )
+                .at(at(".media")),
+            );
+        }
+        if !rules.documents_mix && (!images.is_empty() || !videos.is_empty()) {
+            let what = match (rules.max_images > 0, rules.max_videos > 0) {
+                (true, true) => "either one document, images or one video",
+                (true, false) => "either one document or images",
+                (false, true) => "either one document or one video",
+                (false, false) => "one document",
+            };
+            problems.push(
+                Problem::new("mixed_media", format!("A {name} post carries {what}, not a mix"))
+                    .at(at(".media"))
+                    .hint("Remove the document or the other media, or give this account its own content."),
+            );
+        }
     }
     if !images.is_empty() && !videos.is_empty() && !rules.mix {
         problems.push(
@@ -325,6 +473,7 @@ fn media_checks(d: &Descriptor, part: &Part, at: &dyn Fn(&str) -> String, proble
         let (max, types) = match m.kind {
             MediaKind::Image => (rules.max_image_bytes, &rules.image_types),
             MediaKind::Video => (rules.max_video_bytes, &rules.video_types),
+            MediaKind::Document => (rules.max_document_bytes, &*PDF),
         };
         if !rules.kinds.contains(&m.kind) {
             continue;
@@ -445,11 +594,168 @@ fn check_value(prop: &Value, v: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connectors::Connector;
     use crate::testing::{connect_fake, test_app};
     use serde_json::json;
 
     fn shared(text: &str) -> PartInput {
         PartInput { text: text.into(), media: vec![] }
+    }
+
+    async fn board_report(app: &App, acc: &str, board: &str) -> TargetReport {
+        let c = Candidate {
+            account_id: acc.into(),
+            target_id: None,
+            own: None,
+            options: json!({"board": board}),
+        };
+        validate_targets(app, &shared("hello"), &[c], None).await.remove(0)
+    }
+
+    #[tokio::test]
+    async fn an_option_takes_its_values_from_the_platform() {
+        let platform = crate::testing::fake_platform().await;
+        let (app, _d) = crate::testing::test_app_with(&platform.base).await;
+        let a = connect_fake(&app, "a").await;
+
+        // Values for an account: ids and names, fetched with the account's credentials.
+        let v =
+            crate::ops::call(app.clone(), "list-option-values", json!({"account_id": a, "option": "board"}))
+                .await
+                .unwrap();
+        assert_eq!(v, json!([{"value": "b-1", "label": "Recipes"}, {"value": "b-2", "label": "Travel"}]));
+        assert_eq!(platform.calls("GET", "/boards")[0].headers["authorization"], "Bearer at-a");
+
+        // A value among them passes.
+        let r = board_report(&app, &a, "b-2").await;
+        assert!(r.problems.is_empty() && r.warnings.is_empty(), "{:?} {:?}", r.problems, r.warnings);
+
+        // A value not among them fails, names the option and lists the valid values.
+        let r = board_report(&app, &a, "b-9").await;
+        assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
+        let p = &r.problems[0];
+        assert_eq!(p.code, "option_not_allowed");
+        assert!(p.path.as_deref().unwrap().ends_with("options.board"));
+        assert!(p.message.contains("'b-9'") && p.message.contains("board"));
+        assert!(p.hint.as_deref().unwrap().contains("b-1 (Recipes), b-2 (Travel)"));
+    }
+
+    #[tokio::test]
+    async fn a_typed_value_is_kept_when_the_values_cannot_be_fetched() {
+        let platform = crate::testing::fake_platform().await;
+        platform.on("GET", "/boards", |_| crate::testing::Reply::json(503, json!({"error": "down"})));
+        let (app, _d) = crate::testing::test_app_with(&platform.base).await;
+        let a = connect_fake(&app, "a").await;
+        let r = board_report(&app, &a, "typed-board").await;
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+        assert_eq!(r.options["board"], "typed-board");
+        assert_eq!(r.warnings.len(), 1);
+        assert_eq!(r.warnings[0].code, "option_unchecked");
+        assert!(r.warnings[0].message.contains("Could not load the board values"));
+
+        let e =
+            crate::ops::call(app.clone(), "list-option-values", json!({"account_id": a, "option": "board"}))
+                .await
+                .unwrap_err();
+        assert_eq!(e.errors[0].code, "option_values_unavailable");
+    }
+
+    #[tokio::test]
+    async fn an_option_without_platform_values_says_where_its_values_are() {
+        let (app, _d) = test_app().await;
+        let a = connect_fake(&app, "a").await;
+        let e = crate::ops::call(
+            app.clone(),
+            "list-option-values",
+            json!({"account_id": a, "option": "visibility"}),
+        )
+        .await
+        .unwrap_err();
+        let p = &e.errors[0];
+        assert_eq!(p.code, "option_without_platform_values");
+        assert!(p.message.contains("'visibility'"));
+        assert!(p.hint.as_deref().unwrap().contains("declaration"));
+    }
+
+    fn pdf(size: u64) -> MediaFile {
+        MediaFile {
+            id: "med_pdf".into(),
+            name: "deck.pdf".into(),
+            kind: MediaKind::Document,
+            mime: "application/pdf".into(),
+            size,
+            width: None,
+            height: None,
+            duration_ms: None,
+            alt: None,
+            path: None,
+        }
+    }
+
+    #[test]
+    fn a_connector_without_documents_refuses_a_pdf() {
+        let mut d = crate::connectors::x::X::default().descriptor();
+        d.name = "X".into();
+        let part = Part { text: "deck".into(), media: vec![pdf(1000)] };
+        let mut problems = vec![];
+        media_checks(&d, &part, &|f: &str| format!("parts[0]{f}"), &mut problems);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].code, "media_not_supported");
+        assert_eq!(problems[0].message, "X does not take documents; it accepts images and video only");
+    }
+
+    #[test]
+    fn a_document_over_the_limit_or_mixed_with_video_is_refused() {
+        let mut d = crate::connectors::fake::Fake::new("http://x").descriptor();
+        d.media.kinds.push(MediaKind::Document);
+        d.media.max_documents = 1;
+        d.media.max_document_bytes = 100 * 1024 * 1024;
+        let mut problems = vec![];
+        let part = Part { text: "deck".into(), media: vec![pdf(150 * 1024 * 1024)] };
+        media_checks(&d, &part, &|f: &str| format!("parts[0]{f}"), &mut problems);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].code, "media_too_large");
+        assert!(problems[0].message.contains("150.0 MB") && problems[0].message.contains("100.0 MB"));
+
+        let mut video = pdf(1000);
+        video.kind = MediaKind::Video;
+        video.mime = "video/mp4".into();
+        let part = Part { text: "deck".into(), media: vec![pdf(1000), video] };
+        let mut problems = vec![];
+        media_checks(&d, &part, &|f: &str| format!("parts[0]{f}"), &mut problems);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.code == "mixed_media"
+                    && p.message.contains("either one document, images or one video")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn media_fetched_from_a_public_link_needs_an_https_address() {
+        let mut d = crate::connectors::fake::Fake::new("http://x").descriptor();
+        d.name = "Instagram".into();
+        d.media.public_links = vec![MediaKind::Image];
+        let mut image = pdf(1000);
+        image.kind = MediaKind::Image;
+        image.mime = "image/jpeg".into();
+        let content = |media: Vec<MediaFile>| TargetContent {
+            target_id: String::new(),
+            parts: vec![Part { text: "a".into(), media: vec![] }, Part { text: "b".into(), media }],
+            options: Value::Null,
+            publish_at: None,
+            utc_offset_secs: 0,
+        };
+        let p = public_link_problems(&d, &content(vec![image]), "targets[a]");
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(p[0].code, "public_address_needed");
+        assert_eq!(p[0].path.as_deref(), Some("targets[a].parts[1].media"));
+        assert!(p[0].message.starts_with("Instagram fetches"), "{p:?}");
+        assert!(
+            public_link_problems(&d, &content(vec![pdf(10)]), "targets[a]").is_empty(),
+            "documents are uploaded"
+        );
     }
 
     #[tokio::test]

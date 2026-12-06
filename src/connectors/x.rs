@@ -326,6 +326,10 @@ impl Connector for X {
                 max_video_secs: Some(20 * 60),
                 image_types: vec!["image/jpeg".into(), "image/png".into(), "image/gif".into(), "image/webp".into()],
                 video_types: vec!["video/mp4".into(), "video/quicktime".into()],
+                max_documents: 0,
+                max_document_bytes: 0,
+                documents_mix: false,
+                public_links: vec![],
             },
             thread: Some(ThreadRules { max_parts: 25 }),
             processing_timeout_secs: 30 * 60,
@@ -340,14 +344,28 @@ impl Connector for X {
                 )
                 .default(json!(false)),
             ],
+            before_you_start: vec![
+                "X charges per request, and your app needs credits or a plan that allows creating posts. A post with a link costs more than one without; see the guide for the current prices.".into(),
+                "Posts longer than 280 counted characters need an X Premium subscription on the account.".into(),
+            ],
             setup_steps: vec![
                 "Open the X developer console (https://console.x.com), create a project and an app, and give the app credits or a plan that allows creating posts.".into(),
                 "In the app's User authentication settings choose OAuth 2.0, type \"Web App, Automated App or Bot\" (a confidential client), and permissions \"Read and write\".".into(),
                 "Add {redirect_uri} as the Callback URI / Redirect URL, and any website address.".into(),
                 "Copy the OAuth 2.0 Client ID and Client Secret into Sendcast.".into(),
-                "X charges per request; a post with a link costs more than one without. See the guide for the current prices.".into(),
             ],
+            app_family: None,
+            choose_accounts: false,
             guide: GUIDE.into(),
+            verification: Verification::Verified {
+                date: "2026-12-05".into(),
+                guide_section: "First real posts".into(),
+            },
+            references: vec![
+                "Postiz libraries/nestjs-libraries/src/integrations/social/x.provider.ts (read for the first change, by 2026-12-05)".into(),
+                "siar X connector (read for the first change, by 2026-12-05)".into(),
+            ],
+            hosts: vec!["x.com".into(), "api.x.com".into()],
         }
     }
 

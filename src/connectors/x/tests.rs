@@ -85,6 +85,7 @@ fn file(
 
 fn cx(parts: Vec<Part>) -> PublishCx {
     PublishCx {
+        links: Default::default(),
         http: http_client(),
         account: AccountView {
             id: "acc_1".into(),

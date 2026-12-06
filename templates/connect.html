@@ -2,8 +2,14 @@
 {% block title %}Connect {{ name }}{% endblock %}
 {% block page %}connect{% endblock %}
 {% block content %}
-<h1>Connect {{ name }}</h1>
-<section class="sect lead-sect step" data-connector="{{ id }}" aria-labelledby="step-1">
+<h1>Connect {{ name }} <span class="badge {% if verified %}ok{% else %}unverified{% endif %}" data-verification>{{ badge }}</span></h1>
+<section class="sect lead-sect" id="before-you-start" aria-labelledby="before-head">
+  <div class="sect-head"><h2 id="before-head">Before you start</h2></div>
+  {% if !verified %}<p class="muted para">Nobody has yet recorded real posts with this connector. It is built from {{ name }}'s documentation and tested against a stand-in; tell us how it goes.</p>{% endif %}
+  <ul class="limits">{% for l in before_you_start %}<li>{{ l }}</li>{% endfor %}</ul>
+  <p class="small"><a href="{{ guide }}" target="_blank" rel="noopener">Full guide</a></p>
+</section>
+<section class="sect step" data-connector="{{ id }}" aria-labelledby="step-1">
   <div class="sect-head"><h2 id="step-1">1. Prepare {{ name }}</h2></div>
   <ol class="steps">{% for s in steps %}<li>{{ s }}</li>{% endfor %}</ol>
   {% if oauth %}
@@ -17,6 +23,7 @@
 <section class="sect step form-sect" aria-labelledby="step-2">
   <div class="sect-head"><h2 id="step-2">2. App keys</h2></div>
   {% if has_keys %}<p class="ok para">Keys are saved (client ID <code>{{ client_id }}</code>). Enter them again to replace them.</p>{% endif %}
+  {% if !shared_with.is_empty() %}<p class="muted para" id="shared-keys">One developer app serves these connectors, so these keys are shared by: {% for n in shared_with %}{% if !loop.first %}, {% endif %}{{ n }}{% endfor %}. Changing them affects all of them.</p>{% endif %}
   <form id="app-keys" data-connector="{{ id }}">
     <label>{{ client_id_label }} <input name="client_id" required autocomplete="off"></label>
     <label>{{ client_secret_label }} <input name="client_secret" type="password" required autocomplete="off"></label>

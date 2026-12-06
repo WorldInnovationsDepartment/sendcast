@@ -333,3 +333,14 @@ progress { width: 100%; accent-color: var(--ink); }
 }
 .symbol .leave { fill: var(--signal); }
 .target header h2 { font-size: var(--text-md); }
+
+/* ---- connector catalogue: verification labels, limits, platform choices, found accounts */
+.hint { color: var(--muted); }
+.hint.warn { color: var(--ink); }
+.badge.unverified { color: var(--muted); border-color: var(--edge); border-style: dashed; }
+.limits { margin: 0 0 var(--space-sm); padding-left: var(--space-lg); max-width: 65ch; }
+.limits li { margin: var(--space-2xs) 0; }
+.choices { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-md); align-items: center; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
+.avatar.initial { display: inline-flex; align-items: center; justify-content: center; background: var(--panel); border: var(--rule-hair) solid var(--hairline); font-weight: 600; }
+.found-account { gap: var(--space-sm); align-items: center; }
