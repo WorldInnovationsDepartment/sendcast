@@ -1,5 +1,5 @@
-// Bars 5–8. Bars 5–6: a typical scheduler's 2–4 GB as a grid of grains, one grain = 10 MB,
-// filling calmly row by row. Bars 7–8: Sendcast's 5.7 MB idle, on a Raspberry Pi.
+// Bars 5–8. Bars 5–6: those 2–4 GB as a grid of grains, one grain = 10 MB, filling calmly row
+// by row. Bars 7–8: Sendcast's 5.7 MB idle, and where that lets it run.
 import React from "react";
 import { AbsoluteFill, Easing, interpolate } from "remotion";
 import { C, FONT_MONO, useLayout } from "../brand/tokens";
@@ -63,7 +63,7 @@ export const Memory: React.FC<{ start: number }> = ({ start }) => {
   const grain = v ? 34 : 32;
   const gridW = cols * pitch - (pitch - grain);
   const left = W / 2 - gridW / 2;
-  const top = v ? 520 : 250;
+  const top = v ? 560 : 230;
   const gridOut = 1 - ease(g, bar(7) - 10, 10);
   const pi = bar(7) + 4;
   const legend = enter(g, bar(5) + 30);
@@ -97,12 +97,20 @@ export const Memory: React.FC<{ start: number }> = ({ start }) => {
       <Headline
         start={start}
         lines={[
-          { at: bar(5), text: <>Typical scheduler: <span style={{ color: C.bad }}>2–4 GB.</span></> },
-          { at: bar(7), text: "Sendcast: 5.7 MB idle." },
+          {
+            at: bar(7),
+            text: (
+              <>
+                Sendcast: 5.7 MB idle.
+                <div style={{ marginTop: v ? 24 : 16, fontSize: "0.62em", lineHeight: 1.2, color: C.muted }}>Runs on a Raspberry Pi. Or your Mac, unnoticed.</div>
+              </>
+            ),
+          },
         ]}
       />
       {g < bar(7) ? (
         <>
+          <div style={{ position: "absolute", left, top: top - (v ? 80 : 66), fontFamily: FONT_MONO, fontWeight: 600, fontSize: v ? 52 : 44, color: C.bad, ...enter(g, bar(5) + 4), opacity: Number(enter(g, bar(5) + 4).opacity) * gridOut }}>2–4 GB</div>
           <div style={{ position: "absolute", left, top, width: gridW, height: rows * pitch, opacity: gridOut }}>{grains}</div>
           <div style={{ position: "absolute", left, top: top + rows * pitch + (v ? 30 : 24), fontFamily: FONT_MONO, fontSize: v ? 34 : 28, color: C.muted, ...legend, opacity: Number(legend.opacity) * gridOut }}>
             1 grain = 10 MB
@@ -110,8 +118,8 @@ export const Memory: React.FC<{ start: number }> = ({ start }) => {
         </>
       ) : (
         <>
-          <div style={{ position: "absolute", left: 0, right: 0, top: v ? 560 : 290, display: "flex", flexDirection: "column", alignItems: "center", gap: v ? 60 : 50, ...enter(g, pi, Infinity, 14) }}>
-            <Board width={v ? 860 : 660} g={g} />
+          <div style={{ position: "absolute", left: 0, right: 0, top: v ? 640 : 350, display: "flex", flexDirection: "column", alignItems: "center", gap: v ? 60 : 50, ...enter(g, pi, Infinity, 14) }}>
+            <Board width={v ? 820 : 600} g={g} />
             <div style={{ fontFamily: FONT_MONO, fontSize: v ? 34 : 30, color: C.muted, textAlign: "center", padding: "0 80px" }}>Idle memory, measured on a Raspberry Pi 4.</div>
           </div>
         </>
