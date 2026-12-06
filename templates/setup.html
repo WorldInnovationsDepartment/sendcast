@@ -2,7 +2,8 @@
 {% block title %}Set up{% endblock %}
 {% block page %}setup{% endblock %}
 {% block content %}
-<section class="card narrow">
+<section class="narrow">
+  {% include "mark.html" %}
   <h1>Welcome to Sendcast</h1>
   <p>Choose the password for this instance and the time zone you write posts in.</p>
   {% if let Some(e) = error %}<p class="error" role="alert">{{ e }}</p>{% endif %}
@@ -11,7 +12,7 @@
     <label>Password <input type="password" name="password" minlength="10" autocomplete="new-password" required autofocus></label>
     <label>Time zone <input name="time_zone" value="{{ time_zone }}" list="zones" required></label>
     <datalist id="zones">{% for z in zones %}<option value="{{ z }}">{% endfor %}</datalist>
-    <button type="submit">Finish setup</button>
+    <button type="submit" class="signal">Finish setup</button>
   </form>
 </section>
 {% endblock %}

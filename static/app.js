@@ -70,7 +70,14 @@ function flash(text, bad) {
   flash.t = setTimeout(() => { f.hidden = true; }, 6000);
 }
 
-window.sendcast = { api, upload, el, showErrors, flash, problems };
+// A target strip, the same markup as templates/strip.html: one grain per target, each
+// `{ state: 'queued' | 'sent' | 'failed' | 'empty', fresh }`. Without a label it is decoration.
+function strip(grains, label) {
+  return el('span', { class: 'strip', role: label ? 'img' : null, 'aria-label': label || null, 'aria-hidden': label ? null : 'true' },
+    grains.map((g) => el('i', { class: 'grain ' + g.state + (g.fresh ? ' fresh' : ''), 'data-state': g.state })));
+}
+
+window.sendcast = { api, upload, el, showErrors, flash, problems, strip };
 
 function formData(form) {
   const out = {};

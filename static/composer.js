@@ -4,7 +4,7 @@
 
 document.addEventListener('DOMContentLoaded', () => {
   if (document.body.dataset.page !== 'compose') return;
-  const { api, upload, el, showErrors, flash, problems } = window.sendcast;
+  const { api, upload, el, showErrors, flash, problems, strip } = window.sendcast;
   const boot = JSON.parse(document.getElementById('boot').textContent);
   const connectors = Object.fromEntries(boot.connectors.map((c) => [c.id, c]));
   const accounts = Object.fromEntries(boot.accounts.filter((a) => a.state !== 'disconnected').map((a) => [a.id, a]));
@@ -60,11 +60,18 @@ document.addEventListener('DOMContentLoaded', () => {
   const accBox = document.getElementById('accounts');
   const groupBox = document.getElementById('groups');
   function chips() {
-    accBox.replaceChildren(...Object.values(accounts).map((a) => el('button', {
-      type: 'button', class: 'chip', 'data-account-id': a.id, 'aria-pressed': String(state.selected.includes(a.id)),
-      title: a.state === 'reconnect_required' ? 'Needs reconnecting' : null,
-      onclick: () => { toggle(a.id); },
-    }, a.name + ' · ' + (connectors[a.connector] ? connectors[a.connector].name : a.connector), a.state === 'reconnect_required' ? ' ⚠' : '')));
+    accBox.replaceChildren(...Object.values(accounts).map((a) => {
+      const on = state.selected.includes(a.id);
+      const reconnect = a.state === 'reconnect_required';
+      // One grain marks the chip: on the grid when selected, an empty slot when not, hollow when it needs reconnecting.
+      return el('button', {
+        type: 'button', class: 'chip', 'data-account-id': a.id, 'aria-pressed': String(on),
+        title: reconnect ? 'Needs reconnecting' : null,
+        onclick: () => { toggle(a.id); },
+      }, strip([{ state: reconnect ? 'failed' : on ? 'queued' : 'empty' }]),
+      a.name + ' · ' + (connectors[a.connector] ? connectors[a.connector].name : a.connector),
+      reconnect ? el('span', { class: 'visually-hidden' }, ', needs reconnecting') : null);
+    }));
     groupBox.replaceChildren(...boot.groups.map((g) => el('button', {
       type: 'button', class: 'chip group', 'data-group-id': g.id,
       onclick: () => {
@@ -214,8 +221,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const a = accounts[acc];
     const c = connectors[a.connector] || { text: { max: 0 }, media: {}, options_schema: {} };
     const own = state.own[acc];
-    const box = el('section', { class: 'card target', 'data-account-id': acc });
-    const header = el('header', {}, el('strong', {}, a.name), el('span', { class: 'badge' }, c.name || a.connector),
+    const box = el('section', { class: 'sect target', 'data-account-id': acc });
+    const header = el('header', {}, el('h2', {}, a.name), el('span', { class: 'badge' }, c.name || a.connector),
       a.state !== 'ok' ? el('span', { class: 'badge ' + a.state }, a.state.replace(/_/g, ' ')) : null,
       el('span', { class: 'grow' }),
       el('label', { class: 'small' }, el('input', { type: 'checkbox', checked: !!own, 'data-own': acc, onchange: (e) => {
@@ -252,8 +259,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (opts.length) box.append(el('details', { open: Object.keys(state.options[acc] || {}).length ? true : null }, el('summary', {}, 'Options'), ...opts));
     const t = existing[acc];
     if (t && t.state !== 'cancelled') {
-      box.append(el('p', { class: 'small muted' }, 'State: ', el('span', { class: 'badge ' + t.state }, t.state.replace(/_/g, ' ')),
-        t.url ? el('a', { href: t.url, rel: 'noopener', target: '_blank' }, ' published item') : null,
+      box.append(el('p', { class: 'state small muted' }, 'State:', el('span', { class: 'badge ' + t.state }, t.state.replace(/_/g, ' ')),
+        t.url ? el('a', { href: t.url, rel: 'noopener', target: '_blank' }, 'published item') : null,
         editable.includes(t.state) ? el('button', { type: 'button', class: 'danger', 'data-cancel-target': t.id, onclick: async () => {
           if (!confirm('Cancel this post for ' + a.name + '?')) return;
           try { await api('cancel-target', { target_id: t.id }); location.reload(); } catch (err) { flash(problems(err)[0].message, true); }

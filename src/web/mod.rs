@@ -25,6 +25,48 @@ pub const APP_CSS: &str = include_str!("../../static/app.css");
 pub const APP_JS: &str = include_str!("../../static/app.js");
 pub const COMPOSER_JS: &str = include_str!("../../static/composer.js");
 
+/// The brand files the instance serves itself (`brand/logo/final/web`, plus the stacked mark for
+/// the sign-in column): served name, content type, bytes. Embedded, so offline is no problem.
+pub const BRAND: &[(&str, &str, &[u8])] = &[
+    ("favicon.ico", "image/x-icon", include_bytes!("../../static/brand/favicon.ico")),
+    ("favicon.svg", "image/svg+xml", include_bytes!("../../static/brand/favicon.svg")),
+    ("favicon-16.png", "image/png", include_bytes!("../../static/brand/favicon-16.png")),
+    ("favicon-32.png", "image/png", include_bytes!("../../static/brand/favicon-32.png")),
+    ("favicon-48.png", "image/png", include_bytes!("../../static/brand/favicon-48.png")),
+    ("apple-touch-icon.png", "image/png", include_bytes!("../../static/brand/apple-touch-icon.png")),
+    ("icon-192.png", "image/png", include_bytes!("../../static/brand/icon-192.png")),
+    ("icon-512.png", "image/png", include_bytes!("../../static/brand/icon-512.png")),
+    ("maskable-512.png", "image/png", include_bytes!("../../static/brand/maskable-512.png")),
+    ("site.webmanifest", "application/manifest+json", include_bytes!("../../static/brand/site.webmanifest")),
+    (
+        "sendcast-stacked-dark.svg",
+        "image/svg+xml",
+        include_bytes!("../../static/brand/sendcast-stacked-dark.svg"),
+    ),
+    (
+        "sendcast-stacked-light.svg",
+        "image/svg+xml",
+        include_bytes!("../../static/brand/sendcast-stacked-light.svg"),
+    ),
+];
+
+/// JetBrains Mono (SIL OFL 1.1, Latin subset) for times, counters, state labels and the nav, and
+/// its licence, which travels with the font files.
+pub const FONTS: &[(&str, &str, &[u8])] = &[
+    ("jetbrains-mono-400.woff2", "font/woff2", include_bytes!("../../static/fonts/jetbrains-mono-400.woff2")),
+    ("jetbrains-mono-600.woff2", "font/woff2", include_bytes!("../../static/fonts/jetbrains-mono-600.woff2")),
+    ("OFL.txt", "text/plain; charset=utf-8", include_bytes!("../../static/fonts/OFL.txt")),
+];
+
+fn embedded(files: &'static [(&str, &str, &[u8])], name: &str, cache: &'static str) -> Response {
+    match files.iter().find(|(n, _, _)| *n == name) {
+        Some((_, ty, bytes)) => {
+            ([(header::CONTENT_TYPE, *ty), (header::CACHE_CONTROL, cache)], *bytes).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 /// Every action the screens offer and the operation it calls (`None`: a web-only action that is
 /// deliberately not an operation, with the reason). The coverage test checks this list against
 /// the scripts and the registry.
@@ -97,6 +139,17 @@ pub fn router(app: Arc<App>) -> Router {
             "/static/composer.js",
             get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], COMPOSER_JS) }),
         )
+        .route(
+            "/static/brand/{file}",
+            get(|Path(file): Path<String>| async move { embedded(BRAND, &file, "public, max-age=86400") }),
+        )
+        .route("/favicon.ico", get(|| async { embedded(BRAND, "favicon.ico", "public, max-age=86400") }))
+        .route(
+            "/static/fonts/{file}",
+            get(|Path(file): Path<String>| async move {
+                embedded(FONTS, &file, "public, max-age=31536000, immutable")
+            }),
+        )
         .with_state(app)
 }
 
@@ -110,10 +163,134 @@ fn render(t: impl Template) -> Response {
     }
 }
 
+/// The page chrome every screen gets: which destination is current, and the footer line of a
+/// signed-in screen (`sendcast 0.1.0  up 3 d 4 h  14 MB`).
+struct Chrome {
+    page: &'static str,
+    version: &'static str,
+    uptime: String,
+    /// Resident memory, where the operating system reports it (Linux).
+    rss_mb: Option<u32>,
+}
+
+impl Chrome {
+    fn new(app: &App, page: &'static str) -> Chrome {
+        Chrome {
+            page,
+            version: env!("CARGO_PKG_VERSION"),
+            uptime: uptime_label(app.started.elapsed().as_secs()),
+            rss_mb: rss_mb(),
+        }
+    }
+}
+
+/// The largest two units: `40 s`, `12 min`, `4 h 12 min`, `3 d 4 h`.
+fn uptime_label(secs: u64) -> String {
+    let (d, h, m) = (secs / 86_400, secs % 86_400 / 3600, secs % 3600 / 60);
+    if d > 0 {
+        format!("{d} d {h} h")
+    } else if h > 0 {
+        format!("{h} h {m} min")
+    } else if m > 0 {
+        format!("{m} min")
+    } else {
+        format!("{secs} s")
+    }
+}
+
+fn rss_mb() -> Option<u32> {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/self/status").ok().and_then(|s| vm_rss_mb(&s))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Resident memory in megabytes from the text of `/proc/self/status` (`VmRSS:   14336 kB`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn vm_rss_mb(status: &str) -> Option<u32> {
+    let kb: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .trim()
+        .strip_suffix("kB")?
+        .trim()
+        .parse()
+        .ok()?;
+    u32::try_from((kb + 512) / 1024).ok()
+}
+
+/// The cookie holding when this browser last viewed a signed-in screen (Unix seconds). A target
+/// published after it is "fresh" and plays the leave once (design decision 6).
+const SEEN_COOKIE: &str = "sc_seen";
+
+fn last_seen(headers: &HeaderMap) -> Option<i64> {
+    cookie_value(headers, SEEN_COOKIE).and_then(|v| v.parse().ok())
+}
+
+/// Render a signed-in screen and move this browser's last visit to now.
+fn render_page(app: &App, t: impl Template) -> Response {
+    let mut r = render(t);
+    let secure = if app.config.public_https() { "; Secure" } else { "" };
+    let cookie =
+        format!("{SEEN_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000{secure}", app.now());
+    if let Ok(v) = cookie.parse() {
+        r.headers_mut().append(header::SET_COOKIE, v);
+    }
+    r
+}
+
+/// One grain of a target strip: `queued`, `sent`, `failed` or `empty` (design decision 5).
+struct GrainView {
+    state: &'static str,
+    fresh: bool,
+}
+
+/// One grain per target, in the post's target order, and the text that names each one.
+struct StripView {
+    grains: Vec<GrainView>,
+    label: String,
+}
+
+fn grain_state(s: TState) -> &'static str {
+    match s {
+        TState::Draft | TState::Scheduled | TState::Publishing | TState::Processing => "queued",
+        TState::Published => "sent",
+        TState::Partial | TState::Failed | TState::NeedsAttention => "failed",
+        TState::Cancelled => "empty",
+    }
+}
+
+/// The strip of a post's targets. With `seen` (the last visit), a target published after it is fresh.
+fn strip(targets: &[posts::Target], seen: Option<i64>) -> StripView {
+    let published_after = |t: &posts::Target| {
+        let at = t.published_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+        matches!((at, seen), (Some(at), Some(seen)) if at.timestamp() > seen)
+    };
+    StripView {
+        grains: targets
+            .iter()
+            .map(|t| GrainView {
+                state: grain_state(t.state),
+                fresh: t.state == TState::Published && published_after(t),
+            })
+            .collect(),
+        label: targets
+            .iter()
+            .map(|t| format!("{}: {}", t.account_name, state_label(t.state.as_str())))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
 #[derive(Template)]
 #[template(path = "message.html")]
 struct Message {
     signed_in: bool,
+    chrome: Chrome,
     heading: String,
     message: String,
     hint: Option<String>,
@@ -121,6 +298,7 @@ struct Message {
 }
 
 fn message(
+    app: &App,
     status: StatusCode,
     signed_in: bool,
     heading: &str,
@@ -130,6 +308,7 @@ fn message(
 ) -> Response {
     let mut r = render(Message {
         signed_in,
+        chrome: Chrome::new(app, ""),
         heading: heading.into(),
         message: message.into(),
         hint,
@@ -148,6 +327,7 @@ fn session_cookie(app: &App, token: &str, max_age: i64) -> String {
 fn guard(app: &App, headers: &HeaderMap) -> Result<String, Response> {
     if !auth::setup_done(app).unwrap_or(false) {
         return Err(message(
+            app,
             StatusCode::OK,
             false,
             "Finish setup first",
@@ -168,6 +348,7 @@ fn check_form_origin(app: &App, headers: &HeaderMap) -> Result<(), Response> {
         Ok(())
     } else {
         Err(message(
+            app,
             StatusCode::FORBIDDEN,
             false,
             "Refused",
@@ -194,6 +375,7 @@ fn boot_json(v: &Value) -> String {
 #[template(path = "signin.html")]
 struct SignIn {
     signed_in: bool,
+    chrome: Chrome,
     error: Option<String>,
 }
 
@@ -201,7 +383,7 @@ async fn signin_page(State(app): State<Arc<App>>) -> Response {
     if !auth::setup_done(&app).unwrap_or(false) {
         return guard(&app, &HeaderMap::new()).err().unwrap_or_else(|| Redirect::to("/").into_response());
     }
-    render(SignIn { signed_in: false, error: None })
+    render(SignIn { signed_in: false, chrome: Chrome::new(&app, ""), error: None })
 }
 
 #[derive(Deserialize)]
@@ -223,7 +405,11 @@ async fn signin(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<P
             r
         }
         Err(e) => {
-            let mut r = render(SignIn { signed_in: false, error: Some(e.errors[0].message.clone()) });
+            let mut r = render(SignIn {
+                signed_in: false,
+                chrome: Chrome::new(&app, ""),
+                error: Some(e.errors[0].message.clone()),
+            });
             *r.status_mut() = StatusCode::from_u16(e.kind.http_status()).unwrap_or(StatusCode::UNAUTHORIZED);
             r
         }
@@ -246,6 +432,7 @@ async fn signout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
 #[template(path = "setup.html")]
 struct Setup {
     signed_in: bool,
+    chrome: Chrome,
     token: String,
     time_zone: String,
     zones: Vec<&'static str>,
@@ -257,8 +444,9 @@ struct SetupQuery {
     token: Option<String>,
 }
 
-fn setup_refused() -> Response {
+fn setup_refused(app: &App) -> Response {
     message(
+        app,
         StatusCode::FORBIDDEN,
         false,
         "Setup link needed",
@@ -271,10 +459,11 @@ fn setup_refused() -> Response {
 async fn setup_page(State(app): State<Arc<App>>, Query(q): Query<SetupQuery>) -> Response {
     let token = q.token.unwrap_or_default();
     if !auth::setup_token_valid(&app, &token).unwrap_or(false) {
-        return setup_refused();
+        return setup_refused(&app);
     }
     render(Setup {
         signed_in: false,
+        chrome: Chrome::new(&app, ""),
         token,
         time_zone: app.config.time_zone.name().into(),
         zones: chrono_tz::TZ_VARIANTS.iter().map(|z| z.name()).collect(),
@@ -294,7 +483,7 @@ async fn setup(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<Se
         return r;
     }
     if !auth::setup_token_valid(&app, &f.token).unwrap_or(false) {
-        return setup_refused();
+        return setup_refused(&app);
     }
     match auth::complete_setup(&app, &f.token, &f.password, &f.time_zone) {
         Ok(session) => {
@@ -307,6 +496,7 @@ async fn setup(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<Se
         }
         Err(e) => render(Setup {
             signed_in: false,
+            chrome: Chrome::new(&app, ""),
             token: f.token,
             time_zone: f.time_zone,
             zones: chrono_tz::TZ_VARIANTS.iter().map(|z| z.name()).collect(),
@@ -348,12 +538,14 @@ struct Upcoming {
     when: String,
     text: String,
     targets: String,
+    strip: StripView,
 }
 
 #[derive(Template)]
 #[template(path = "home.html")]
 struct Home {
     signed_in: bool,
+    chrome: Chrome,
     targets: Vec<AttentionRow>,
     accounts: Vec<AccountRow>,
     upcoming: Vec<Upcoming>,
@@ -388,6 +580,7 @@ async fn home(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r;
     }
+    let seen = last_seen(&headers);
     let att = posts::attention(&app).unwrap_or(posts::Attention { targets: vec![], accounts: vec![] });
     let tz = app.time_zone();
     let now = app.now();
@@ -404,40 +597,45 @@ async fn home(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     .unwrap_or_default();
     let mut upcoming = upcoming;
     upcoming.reverse();
-    render(Home {
-        signed_in: true,
-        targets: att
-            .targets
-            .into_iter()
-            .map(|t| {
-                let st = t.state.as_str().to_string();
-                AttentionRow {
-                    post_id: t.post_id,
-                    target_id: t.target_id,
-                    account_name: t.account_name,
-                    state_label: state_label(&st),
-                    state: st,
-                    reason: t.reason.unwrap_or_default(),
-                    text: short(&t.text, 80),
-                }
-            })
-            .collect(),
-        accounts: att.accounts.iter().map(|a| account_row(&app, a)).collect(),
-        upcoming: upcoming
-            .into_iter()
-            .map(|p| Upcoming {
-                when: p
-                    .scheduled_at
-                    .as_deref()
-                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                    .map(|t| to_local_display(t.timestamp(), tz))
-                    .unwrap_or_default(),
-                text: short(&p.text, 80),
-                targets: p.targets.iter().map(|t| t.account_name.clone()).collect::<Vec<_>>().join(", "),
-                id: p.id,
-            })
-            .collect(),
-    })
+    render_page(
+        &app,
+        Home {
+            signed_in: true,
+            chrome: Chrome::new(&app, "home"),
+            targets: att
+                .targets
+                .into_iter()
+                .map(|t| {
+                    let st = t.state.as_str().to_string();
+                    AttentionRow {
+                        post_id: t.post_id,
+                        target_id: t.target_id,
+                        account_name: t.account_name,
+                        state_label: state_label(&st),
+                        state: st,
+                        reason: t.reason.unwrap_or_default(),
+                        text: short(&t.text, 80),
+                    }
+                })
+                .collect(),
+            accounts: att.accounts.iter().map(|a| account_row(&app, a)).collect(),
+            upcoming: upcoming
+                .into_iter()
+                .map(|p| Upcoming {
+                    when: p
+                        .scheduled_at
+                        .as_deref()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                        .map(|t| to_local_display(t.timestamp(), tz))
+                        .unwrap_or_default(),
+                    text: short(&p.text, 80),
+                    targets: p.targets.iter().map(|t| t.account_name.clone()).collect::<Vec<_>>().join(", "),
+                    strip: strip(&p.targets, seen),
+                    id: p.id,
+                })
+                .collect(),
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -455,6 +653,7 @@ struct ConnectorRow {
 #[template(path = "accounts.html")]
 struct AccountsPage {
     signed_in: bool,
+    chrome: Chrome,
     accounts: Vec<AccountRow>,
     connectors: Vec<ConnectorRow>,
     /// Logins waiting for an account choice: (token, connector name, number found).
@@ -466,28 +665,32 @@ async fn accounts_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Respo
         return r;
     }
     let accs = accounts::list(&app).unwrap_or_default();
-    render(AccountsPage {
-        signed_in: true,
-        accounts: accs.iter().map(|a| account_row(&app, a)).collect(),
-        pending: oauth::list_pending(&app)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| (p.token, p.connector_name, p.accounts.len()))
-            .collect(),
-        connectors: app
-            .registry
-            .all()
-            .iter()
-            .map(|c| c.descriptor())
-            .map(|d| ConnectorRow {
-                verified: d.verification.is_verified(),
-                badge: d.verification.badge().to_string(),
-                id: d.id,
-                name: d.name,
-                summary: d.summary,
-            })
-            .collect(),
-    })
+    render_page(
+        &app,
+        AccountsPage {
+            signed_in: true,
+            chrome: Chrome::new(&app, "accounts"),
+            accounts: accs.iter().map(|a| account_row(&app, a)).collect(),
+            pending: oauth::list_pending(&app)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| (p.token, p.connector_name, p.accounts.len()))
+                .collect(),
+            connectors: app
+                .registry
+                .all()
+                .iter()
+                .map(|c| c.descriptor())
+                .map(|d| ConnectorRow {
+                    verified: d.verification.is_verified(),
+                    badge: d.verification.badge().to_string(),
+                    id: d.id,
+                    name: d.name,
+                    summary: d.summary,
+                })
+                .collect(),
+        },
+    )
 }
 
 struct FieldRow {
@@ -539,6 +742,7 @@ fn field_rows(fields: &[crate::connectors::Field], values: &Value) -> Vec<FieldR
 #[template(path = "connect.html")]
 struct ConnectPage {
     signed_in: bool,
+    chrome: Chrome,
     id: String,
     name: String,
     steps: Vec<String>,
@@ -568,6 +772,7 @@ async fn connect_page(
     }
     let Some(c) = app.registry.get(&connector) else {
         return message(
+            &app,
             StatusCode::NOT_FOUND,
             true,
             "Unknown connector",
@@ -579,34 +784,39 @@ async fn connect_page(
     let d = c.descriptor();
     let keys = accounts::app_keys(&app, &connector).ok().flatten();
     let o = d.oauth.clone();
-    render(ConnectPage {
-        signed_in: true,
-        steps: oauth::setup_steps(&app, &connector).unwrap_or_default(),
-        oauth: d.login == crate::connectors::LoginKind::Oauth,
-        redirect_uri: app.redirect_uri(&connector),
-        scopes: o.as_ref().map(|o| o.scopes.join(", ")).unwrap_or_default(),
-        has_keys: keys.is_some(),
-        client_id: keys.map(|k| k.client_id).unwrap_or_default(),
-        client_id_label: o.as_ref().map(|o| o.client_id_label.clone()).unwrap_or_default(),
-        client_secret_label: o.as_ref().map(|o| o.client_secret_label.clone()).unwrap_or_default(),
-        fields: field_rows(&d.login_fields, &json!({})),
-        verified: d.verification.is_verified(),
-        badge: d.verification.badge().to_string(),
-        before_you_start: d.before_you_start.clone(),
-        shared_with: {
-            let m = accounts::family_members(&app, &accounts::app_family(&app, &connector));
-            if m.len() > 1 { m } else { vec![] }
+    render_page(
+        &app,
+        ConnectPage {
+            signed_in: true,
+            chrome: Chrome::new(&app, "accounts"),
+            steps: oauth::setup_steps(&app, &connector).unwrap_or_default(),
+            oauth: d.login == crate::connectors::LoginKind::Oauth,
+            redirect_uri: app.redirect_uri(&connector),
+            scopes: o.as_ref().map(|o| o.scopes.join(", ")).unwrap_or_default(),
+            has_keys: keys.is_some(),
+            client_id: keys.map(|k| k.client_id).unwrap_or_default(),
+            client_id_label: o.as_ref().map(|o| o.client_id_label.clone()).unwrap_or_default(),
+            client_secret_label: o.as_ref().map(|o| o.client_secret_label.clone()).unwrap_or_default(),
+            fields: field_rows(&d.login_fields, &json!({})),
+            verified: d.verification.is_verified(),
+            badge: d.verification.badge().to_string(),
+            before_you_start: d.before_you_start.clone(),
+            shared_with: {
+                let m = accounts::family_members(&app, &accounts::app_family(&app, &connector));
+                if m.len() > 1 { m } else { vec![] }
+            },
+            guide: crate::connectors::guide_url(&d.guide),
+            id: d.id,
+            name: d.name,
         },
-        guide: crate::connectors::guide_url(&d.guide),
-        id: d.id,
-        name: d.name,
-    })
+    )
 }
 
 #[derive(Template)]
 #[template(path = "account_settings.html")]
 struct AccountSettingsPage {
     signed_in: bool,
+    chrome: Chrome,
     id: String,
     name: String,
     fields: Vec<FieldRow>,
@@ -622,6 +832,7 @@ async fn account_settings(
     }
     let Ok(a) = accounts::get(&app, &id) else {
         return message(
+            &app,
             StatusCode::NOT_FOUND,
             true,
             "Unknown account",
@@ -631,12 +842,16 @@ async fn account_settings(
         );
     };
     let fields = app.registry.get(&a.connector).map(|c| c.descriptor().account_settings).unwrap_or_default();
-    render(AccountSettingsPage {
-        signed_in: true,
-        fields: field_rows(&fields, &a.settings),
-        id: a.id,
-        name: a.name,
-    })
+    render_page(
+        &app,
+        AccountSettingsPage {
+            signed_in: true,
+            chrome: Chrome::new(&app, "accounts"),
+            fields: field_rows(&fields, &a.settings),
+            id: a.id,
+            name: a.name,
+        },
+    )
 }
 
 struct FoundRow {
@@ -652,6 +867,7 @@ struct FoundRow {
 #[template(path = "choose.html")]
 struct ChoosePage {
     signed_in: bool,
+    chrome: Chrome,
     token: String,
     connector_name: String,
     expires: String,
@@ -711,13 +927,15 @@ async fn choose_screen(app: &App, signed_in: bool, p: oauth::PendingLogin) -> Re
     let expires = chrono::DateTime::parse_from_rfc3339(&p.expires_at)
         .map(|t| t.with_timezone(&app.time_zone()).format("%H:%M").to_string())
         .unwrap_or(p.expires_at);
-    render(ChoosePage {
+    let page = ChoosePage {
         signed_in,
+        chrome: Chrome::new(app, "accounts"),
         token: p.token,
         connector_name: p.connector_name,
         expires,
         accounts: rows,
-    })
+    };
+    if signed_in { render_page(app, page) } else { render(page) }
 }
 
 async fn choose_page(State(app): State<Arc<App>>, headers: HeaderMap, Path(token): Path<String>) -> Response {
@@ -727,6 +945,7 @@ async fn choose_page(State(app): State<Arc<App>>, headers: HeaderMap, Path(token
     match oauth::get_pending(&app, &token) {
         Ok(p) => choose_screen(&app, true, p).await,
         Err(e) => message(
+            &app,
             StatusCode::NOT_FOUND,
             true,
             "This choice has expired",
@@ -762,6 +981,7 @@ async fn callback(
         Ok(oauth::Completed::Saved { accounts: saved }) => {
             let names: Vec<String> = saved.iter().map(|a| a.name.clone()).collect();
             message(
+                &app,
                 StatusCode::OK,
                 signed_in,
                 "Connected",
@@ -773,6 +993,7 @@ async fn callback(
         Err(e) => {
             let p = &e.errors[0];
             message(
+                &app,
                 StatusCode::BAD_REQUEST,
                 signed_in,
                 "The connection failed",
@@ -810,6 +1031,7 @@ struct GroupRow {
 #[template(path = "groups.html")]
 struct GroupsPage {
     signed_in: bool,
+    chrome: Chrome,
     groups: Vec<GroupRow>,
 }
 
@@ -819,26 +1041,30 @@ async fn groups_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
     }
     let accs = accounts::list(&app).unwrap_or_default();
     let gs = groups::list(&app).unwrap_or_default();
-    render(GroupsPage {
-        signed_in: true,
-        groups: gs
-            .into_iter()
-            .map(|g| GroupRow {
-                members: accs
-                    .iter()
-                    .map(|a| {
-                        (
-                            a.id.clone(),
-                            format!("{} ({})", a.name, a.connector),
-                            g.accounts.iter().any(|m| m.id == a.id),
-                        )
-                    })
-                    .collect(),
-                id: g.id,
-                name: g.name,
-            })
-            .collect(),
-    })
+    render_page(
+        &app,
+        GroupsPage {
+            signed_in: true,
+            chrome: Chrome::new(&app, "groups"),
+            groups: gs
+                .into_iter()
+                .map(|g| GroupRow {
+                    members: accs
+                        .iter()
+                        .map(|a| {
+                            (
+                                a.id.clone(),
+                                format!("{} ({})", a.name, a.connector),
+                                g.accounts.iter().any(|m| m.id == a.id),
+                            )
+                        })
+                        .collect(),
+                    id: g.id,
+                    name: g.name,
+                })
+                .collect(),
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -848,6 +1074,7 @@ async fn groups_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
 #[template(path = "compose.html")]
 struct ComposePage {
     signed_in: bool,
+    chrome: Chrome,
     boot: String,
 }
 
@@ -870,6 +1097,7 @@ async fn compose(
             Ok(p) => Some(p),
             Err(_) => {
                 return message(
+                    &app,
                     StatusCode::NOT_FOUND,
                     true,
                     "Unknown post",
@@ -914,7 +1142,10 @@ async fn compose(
         "time_zone": tz.name(),
         "when": when,
     });
-    render(ComposePage { signed_in: true, boot: boot_json(&boot) })
+    render_page(
+        &app,
+        ComposePage { signed_in: true, chrome: Chrome::new(&app, "compose"), boot: boot_json(&boot) },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -924,13 +1155,22 @@ struct DayPost {
     id: String,
     time: String,
     text: String,
+    /// The longer text for the day sheet on a phone.
+    full_text: String,
     status: String,
     problem: bool,
+    strip: StripView,
 }
 
 struct Day {
     label: String,
+    /// `2026-12-05`, for the day sheet's anchor.
+    iso: String,
+    /// `Saturday 5 December`.
+    long: String,
     in_month: bool,
+    /// The current day in the instance's time zone.
+    today: bool,
     posts: Vec<DayPost>,
 }
 
@@ -950,12 +1190,14 @@ struct ListPost {
     text: String,
     problem: bool,
     targets: Vec<TargetRow>,
+    strip: StripView,
 }
 
 #[derive(Template)]
 #[template(path = "calendar.html")]
 struct CalendarPage {
     signed_in: bool,
+    chrome: Chrome,
     view: String,
     month: String,
     month_label: String,
@@ -995,8 +1237,10 @@ async fn calendar(
     if let Err(r) = guard(&app, &headers) {
         return r;
     }
+    let seen = last_seen(&headers);
     let tz = app.time_zone();
     let now_local = tz.timestamp_opt(app.now(), 0).single().unwrap();
+    let today = now_local.date_naive();
     let view = if q.view.as_deref() == Some("list") { "list" } else { "month" }.to_string();
     let first = q
         .month
@@ -1073,8 +1317,13 @@ async fn calendar(
                                 id: p.id.clone(),
                                 time: local.format("%H:%M").to_string(),
                                 text: short(&p.text, 40),
+                                full_text: short(
+                                    if p.text.is_empty() { "(own content per account)" } else { &p.text },
+                                    100,
+                                ),
                                 status: p.summary.status.clone(),
                                 problem: has_problem(p),
+                                strip: strip(&p.targets, seen),
                             },
                         )
                     })
@@ -1083,7 +1332,10 @@ async fn calendar(
             day_posts.sort_by_key(|(t, _)| *t);
             days.push(Day {
                 label: d.day().to_string(),
+                iso: d.format("%Y-%m-%d").to_string(),
+                long: d.format("%A %-d %B").to_string(),
                 in_month: d.month() == first.month(),
+                today: d == today,
                 posts: day_posts.into_iter().map(|x| x.1).collect(),
             });
             d += chrono::Duration::days(1);
@@ -1096,6 +1348,7 @@ async fn calendar(
             when: post_time(p).map(|t| to_local_display(t, tz)).unwrap_or_else(|| "draft".into()),
             text: short(if p.text.is_empty() { "(own content per account)" } else { &p.text }, 100),
             problem: has_problem(p),
+            strip: strip(&p.targets, seen),
             targets: p
                 .targets
                 .iter()
@@ -1124,25 +1377,29 @@ async fn calendar(
         }
         s
     };
-    render(CalendarPage {
-        signed_in: true,
-        drafts,
-        month_link: qs("month", first),
-        list_link: qs("list", first),
-        prev_link: qs("month", prev_first),
-        next_link: qs("month", next_first),
-        prev_label: prev_first.format("%b").to_string(),
-        next_label: next_first.format("%b").to_string(),
-        month_label: first.format("%B %Y").to_string(),
-        month: first.format("%Y-%m").to_string(),
-        view,
-        account: account.unwrap_or_default(),
-        group: group.unwrap_or_default(),
-        accounts: accounts::list(&app).unwrap_or_default().into_iter().map(|a| (a.id, a.name)).collect(),
-        groups: groups::list(&app).unwrap_or_default().into_iter().map(|g| g.name).collect(),
-        days,
-        posts: posts_rows,
-    })
+    render_page(
+        &app,
+        CalendarPage {
+            signed_in: true,
+            chrome: Chrome::new(&app, "calendar"),
+            drafts,
+            month_link: qs("month", first),
+            list_link: qs("list", first),
+            prev_link: qs("month", prev_first),
+            next_link: qs("month", next_first),
+            prev_label: prev_first.format("%b").to_string(),
+            next_label: next_first.format("%b").to_string(),
+            month_label: first.format("%B %Y").to_string(),
+            month: first.format("%Y-%m").to_string(),
+            view,
+            account: account.unwrap_or_default(),
+            group: group.unwrap_or_default(),
+            accounts: accounts::list(&app).unwrap_or_default().into_iter().map(|a| (a.id, a.name)).collect(),
+            groups: groups::list(&app).unwrap_or_default().into_iter().map(|g| g.name).collect(),
+            days,
+            posts: posts_rows,
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1152,6 +1409,7 @@ async fn calendar(
 #[template(path = "settings.html")]
 struct SettingsPage {
     signed_in: bool,
+    chrome: Chrome,
     listen: String,
     public_url: String,
     https: bool,
@@ -1162,16 +1420,20 @@ struct SettingsPage {
 }
 
 fn settings_view(app: &App, new_token: Option<String>, password_message: Option<String>) -> Response {
-    render(SettingsPage {
-        signed_in: true,
-        listen: app.config.listen.to_string(),
-        public_url: app.config.public_url.clone(),
-        https: app.config.public_https(),
-        time_zone: app.time_zone().name().into(),
-        tokens: auth::list_tokens(app).unwrap_or_default(),
-        new_token,
-        password_message,
-    })
+    render_page(
+        app,
+        SettingsPage {
+            signed_in: true,
+            chrome: Chrome::new(app, "settings"),
+            listen: app.config.listen.to_string(),
+            public_url: app.config.public_url.clone(),
+            https: app.config.public_https(),
+            time_zone: app.time_zone().name().into(),
+            tokens: auth::list_tokens(app).unwrap_or_default(),
+            new_token,
+            password_message,
+        },
+    )
 }
 
 async fn settings_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
