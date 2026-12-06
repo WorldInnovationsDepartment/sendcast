@@ -99,7 +99,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const m = media[ref.id] || { id: ref.id, kind: 'image', name: ref.id };
       const src = '/media/' + encodeURIComponent(ref.id);
       box.append(el('figure', { 'data-media-id': ref.id },
-        m.kind === 'video' ? el('video', { src, muted: true, preload: 'metadata' }) : el('img', { src, alt: ref.alt || m.alt || '' }),
+        // The thumbnail is cropped; it opens the whole file in a new tab, so the post stays as it is.
+        el('a', { class: 'thumb', href: src, target: '_blank', rel: 'noopener', 'aria-label': 'Open ' + m.name },
+          m.kind === 'video' ? el('video', { src, muted: true, preload: 'metadata' }) : el('img', { src, alt: ref.alt || m.alt || '' })),
         el('figcaption', {}, m.name,
           m.kind === 'image' ? el('input', { placeholder: 'Alt text', value: ref.alt || m.alt || '', 'aria-label': 'Alt text for ' + m.name,
             oninput: (e) => { ref.alt = e.target.value; onChange(false); },
@@ -240,9 +242,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const mbox = el('div');
         const redraw = () => { mbox.replaceChildren(mediaList(part.media, (re) => { if (re) redraw(); validateSoon(); })); };
         redraw();
+        // Native append writes null as the text "null", so the heading is only spread in when there is one.
         pbox.append(
-          own.length > 1 ? el('div', { class: 'row' }, el('strong', { class: 'grow small' }, `Part ${i + 1}`),
-            el('button', { type: 'button', class: 'secondary', onclick: () => { own.splice(i, 1); render(); } }, 'Remove part')) : null,
+          ...(own.length > 1 ? [el('div', { class: 'row' }, el('strong', { class: 'grow small' }, `Part ${i + 1}`),
+            el('button', { type: 'button', class: 'secondary', onclick: () => { own.splice(i, 1); render(); } }, 'Remove part'))] : []),
           ta, el('div', { class: 'counter', 'data-counter': i }), mbox,
           el('label', { class: 'upload small' }, 'Add image, video or PDF', el('input', { type: 'file', accept: 'image/*,video/*,application/pdf', multiple: true, onchange: (e) => {
             addFiles([...e.target.files], part.media, () => { redraw(); validateSoon(); }, pbox); e.target.value = '';

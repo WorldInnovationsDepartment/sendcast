@@ -1,5 +1,5 @@
 // 9.4 and 9.5: the composer.
-import { test, expect, png, localInput } from './fixtures.mjs';
+import { test, expect, png, mp4, localInput } from './fixtures.mjs';
 
 test.use({ instanceArgs: ['--accounts', 'a,b,c', '--group', 'Music=a,b'] });
 
@@ -149,4 +149,47 @@ test('schedule with an error: nothing is scheduled and the error is next to its 
     await expect(card(page, id).locator('.errors [data-code="text_too_long"]')).toBeVisible();
   }
   expect(await api('list-posts', { include_unscheduled: true })).toEqual([]);
+});
+
+test('an attached image opens at full size in a new tab and the post stays as it was', async ({ signedIn: page, instance }) => {
+  await page.goto(instance.url + '/compose');
+  await page.locator(`#accounts [data-account-id="${instance.accounts.a}"]`).click();
+  await page.locator('#shared-text').fill('Look at the cover');
+  await page.locator('#shared-upload').setInputFiles(png());
+  const link = page.locator('#shared-media figure').getByRole('link', { name: 'Open cover.png' });
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('href', /^\/media\/[^/]+$/);
+
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), link.click()]);
+  await tab.waitForLoadState();
+  expect(tab.url()).toBe(instance.url + await link.getAttribute('href'));
+  // The browser shows the file itself, uncropped: a PNG document with the whole 4x3 image.
+  expect(await tab.evaluate(() => document.contentType)).toBe('image/png');
+  expect(await tab.evaluate(() => [document.images[0].naturalWidth, document.images[0].naturalHeight])).toEqual([4, 3]);
+  await tab.close();
+  await expect(page.locator('#shared-text')).toHaveValue('Look at the cover');
+  await expect(page.locator('#shared-media figure')).toHaveCount(1);
+});
+
+test('an attached video opens in a new tab and its thumbnail does not play', async ({ signedIn: page, instance }) => {
+  await page.goto(instance.url + '/compose');
+  await page.locator(`#accounts [data-account-id="${instance.accounts.a}"]`).click();
+  await page.locator('#shared-upload').setInputFiles(mp4());
+  const link = page.locator('#shared-media figure').getByRole('link', { name: 'Open demo.mp4' });
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link.locator('video')).not.toHaveAttribute('controls', /.*/);
+  const res = await page.request.get(instance.url + await link.getAttribute('href'));
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toBe('video/mp4');
+});
+
+test("a target's own content: its images open too, and no stray text shows above the box", async ({ signedIn: page, instance }) => {
+  await page.goto(instance.url + '/compose');
+  await page.locator(`#accounts [data-account-id="${instance.accounts.a}"]`).click();
+  const a = card(page, instance.accounts.a);
+  await a.getByLabel('Own text').check();
+  await a.locator('.part input[type=file]').setInputFiles(png('own.png'));
+  await expect(a.locator('.part').getByRole('link', { name: 'Open own.png' })).toHaveAttribute('href', /^\/media\//);
+  const stray = await a.locator('.part').evaluate((p) => [...p.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim()).map((n) => n.textContent));
+  expect(stray).toEqual([]);
 });
