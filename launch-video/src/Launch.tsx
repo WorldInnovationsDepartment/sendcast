@@ -1,18 +1,15 @@
 // The cut, on the music's grid (124 BPM, 24 bars, 1394 frames). Every scene starts on a bar
-// downbeat; the background grain field and a small camera push hit on each kick.
+// downbeat. Only the background grain field moves with the music: it brightens on each kick.
 import React from "react";
-import { AbsoluteFill, getStaticFiles, Sequence, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, getStaticFiles, interpolate, Sequence, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { Audio } from "@remotion/media";
 import { C } from "./brand/tokens";
-import { bar, BEAT, hit, sinceBeat, TOTAL } from "./beat";
-import { Whip } from "./components/Kinetic";
+import { bar, BEAT, hit, TOTAL } from "./beat";
 import { Hook } from "./scenes/Hook";
-import { Contrast } from "./scenes/Contrast";
-import { Pi } from "./scenes/Pi";
+import { Memory } from "./scenes/Memory";
 import { Drop } from "./scenes/Drop";
 import { Wall } from "./scenes/Wall";
 import { Channels } from "./scenes/Channels";
-import { Compose } from "./scenes/Composer";
 import { Schedule } from "./scenes/Schedule";
 import { Cta } from "./scenes/Cta";
 
@@ -35,7 +32,7 @@ const Field: React.FC = () => {
   const pitch = 60;
   const cols = Math.ceil(width / pitch);
   const rows = Math.ceil(height / pitch);
-  const op = 0.05 + 0.1 * kick + 0.25 * big;
+  const op = 0.05 + 0.06 * kick + 0.1 * big;
   return (
     <AbsoluteFill
       style={{
@@ -56,24 +53,21 @@ const Field: React.FC = () => {
   );
 };
 
-const Push: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+// Each scene fades out over its last frames; the next one fades its own content in.
+const FadeOut: React.FC<{ len: number; last: boolean; children: React.ReactNode }> = ({ len, last, children }) => {
   const frame = useCurrentFrame();
-  const kick = kickOn(frame) ? Math.max(0, 1 - sinceBeat(frame) / 8) : 0;
-  const big = Math.max(0, ...BIG.map((b) => (frame >= b ? 1 - (frame - b) / 14 : 0)));
-  return <AbsoluteFill style={{ scale: String(1 + 0.008 * kick + 0.035 * big) }}>{children}</AbsoluteFill>;
+  const op = last ? 1 : interpolate(frame, [len - 8, len], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  return <AbsoluteFill style={{ opacity: op }}>{children}</AbsoluteFill>;
 };
 
-// [component, first bar, bars, whip direction]
 const SCENES = [
-  { name: "Hook: 4 GB?!", C: Hook, from: 1, bars: 4, whip: null },
-  { name: "Contrast: grains", C: Contrast, from: 5, bars: 2, whip: "bottom" },
-  { name: "Raspberry Pi", C: Pi, from: 7, bars: 2, whip: "right" },
-  { name: "Logo drop + one binary", C: Drop, from: 9, bars: 4, whip: null },
-  { name: "34 platforms", C: Wall, from: 13, bars: 4, whip: null },
-  { name: "Groups to channels", C: Channels, from: 17, bars: 2, whip: "right" },
-  { name: "Compose", C: Compose, from: 19, bars: 1, whip: "bottom" },
-  { name: "Calendar: sends", C: Schedule, from: 20, bars: 1, whip: "right" },
-  { name: "CTA", C: Cta, from: 21, bars: 4, whip: "top" },
+  { name: "4 GB of RAM?", C: Hook, from: 1, bars: 4 },
+  { name: "Memory and the Pi", C: Memory, from: 5, bars: 4 },
+  { name: "Logo, one binary", C: Drop, from: 9, bars: 4 },
+  { name: "34 platforms", C: Wall, from: 13, bars: 4 },
+  { name: "Groups", C: Channels, from: 17, bars: 2 },
+  { name: "Calendar", C: Schedule, from: 19, bars: 2 },
+  { name: "End card", C: Cta, from: 21, bars: 4 },
 ] as const;
 
 export const Launch: React.FC = () => {
@@ -82,24 +76,18 @@ export const Launch: React.FC = () => {
     <AbsoluteFill style={{ background: C.wafer }}>
       {hasMusic ? <Audio src={staticFile(MUSIC)} volume={1} /> : null}
       <Field />
-      <Push>
         {SCENES.map((s) => {
           const start = bar(s.from);
           const end = s.from + s.bars > 24 ? TOTAL : bar(s.from + s.bars);
           const Scene = s.C;
           return (
             <Sequence key={s.name} name={s.name} from={start} durationInFrames={end - start}>
-              {s.whip ? (
-                <Whip start={start} from={s.whip}>
-                  <Scene start={start} />
-                </Whip>
-              ) : (
+              <FadeOut len={end - start} last={s.from + s.bars > 24}>
                 <Scene start={start} />
-              )}
+              </FadeOut>
             </Sequence>
           );
         })}
-      </Push>
     </AbsoluteFill>
   );
 };

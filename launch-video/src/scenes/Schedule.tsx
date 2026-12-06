@@ -1,12 +1,12 @@
-// Bar 20: templates/calendar.html in its List view. From beat 1½ the post's nine targets go
-// out on sixteenths: each grain plays the leave and its badge turns "published".
+// Bars 19–20: templates/calendar.html in its List view. The post's nine targets go out one
+// after another across the two bars: each grain plays the leave and its badge turns "published".
 import React from "react";
 import { AbsoluteFill, interpolate } from "remotion";
 import { C, FONT_MONO } from "../brand/tokens";
 import { bar, beat } from "../beat";
 import { AppWindow } from "../components/AppWindow";
 import { useStage } from "../components/Caption";
-import { Kicker, useG } from "../components/Kinetic";
+import { enter, Headline, useG } from "../components/Kinetic";
 import { Badge, Button, Field, GrainState, H1, S, Strip, T } from "../components/ui";
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
@@ -22,7 +22,7 @@ const TARGETS = [
   "nightshift · Instagram (Instagram Login)",
   "Night Shift · Discord",
 ];
-const sendAt = (i: number) => beat(76.5 + 0.25 * i);
+const sendAt = (i: number) => beat(74 + 0.6 * i);
 
 const Select: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div style={{ flex: "0 1 192px", minWidth: 150 }}>
@@ -40,12 +40,12 @@ export const Schedule: React.FC<{ start: number }> = ({ start }) => {
   const st = useStage();
   const phone = st.logicalWidth <= 700;
   const grains: GrainState[] = TARGETS.map((_, i) => (g >= sendAt(i) ? "sent" : "queued"));
-  const leaves = TARGETS.map((_, i) => (g >= sendAt(i) ? interpolate(g, [sendAt(i), sendAt(i) + 8], [0, 1], clamp) : undefined));
+  const leaves = TARGETS.map((_, i) => (g >= sendAt(i) ? interpolate(g, [sendAt(i), sendAt(i) + 12], [0, 1], clamp) : undefined));
 
   return (
     <AbsoluteFill>
-      <Kicker kicker="calendar" start={start} lines={[{ at: bar(20), text: "09:30. Out it goes." }, { at: beat(78.5), text: "Exactly once. With retries." }]} />
-      <AppWindow page="calendar" path="/calendar?view=list" {...st}>
+      <Headline start={start} lines={[{ at: bar(19), text: "Write once. Posted everywhere." }]} />
+      <AppWindow page="calendar" path="/calendar?view=list" {...st} style={enter(g, bar(19) + 6, Infinity, 14)}>
         <H1>Calendar</H1>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: S.xs, margin: `0 0 ${S.md}px`, padding: `${S.xs}px ${S.sm}px`, background: C.panel, borderRadius: 2 }}>
           <Select>All accounts</Select>
@@ -67,7 +67,7 @@ export const Schedule: React.FC<{ start: number }> = ({ start }) => {
           <ul style={{ listStyle: "none", margin: `${S.xs}px 0 0`, padding: `0 0 0 ${phone ? 0 : 208 + S.md}px` }}>
             {TARGETS.map((t, i) => {
               const at = sendAt(i);
-              const state = g < at - 4 ? "scheduled" : g < at ? "publishing" : "published";
+              const state = g < at ? "scheduled" : "published";
               return (
                 <li key={t} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: `${S.x2s}px ${S.xs}px`, padding: `${S.x2s}px 0` }}>
                   <Badge state={state} />
