@@ -20,7 +20,7 @@ The application password is not your login password. WordPress shows it in group
 
 Before saving the account, Sendcast checks what you entered:
 
-1. The address is trimmed, a trailing `/` is removed and `https://` is added to a bare host. Anything other than an `http` or `https` address is refused before any request.
+1. The address is trimmed, a trailing `/` is removed and `https://` is added to a bare host. Anything other than an `https` address is refused before any request: the application password goes with every request, so plain `http` would expose it. Plain `http` is accepted only for a site on the same machine (`localhost`, `127.0.0.1`, `::1`).
 2. Sendcast reads the site's REST API index at `/wp-json/`. Sites without pretty permalinks answer at `/?rest_route=/` instead, and Sendcast remembers which one works.
 3. If the index says the site offers no application passwords, the account is refused with a note on how to create one and that security plugins may turn them off.
 4. Sendcast reads `/wp/v2/users/me` with the username and application password. A refusal shows WordPress's own message, how to create an application password, and that some security plugins and hosts disable application passwords or remove the `Authorization` header. A page that is not the REST API (a security plugin's block page, a maintenance page) is refused the same way.

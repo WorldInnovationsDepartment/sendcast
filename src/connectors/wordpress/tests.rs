@@ -258,7 +258,14 @@ async fn addresses_that_are_not_http_are_refused_without_a_request() {
     }
     assert!(s.requests().is_empty());
     assert_eq!(normalise_address("blog.example/").unwrap(), "https://blog.example");
-    assert_eq!(normalise_address(" http://blog.example/news// ").unwrap(), "http://blog.example/news");
+    assert_eq!(normalise_address(" https://blog.example/news// ").unwrap(), "https://blog.example/news");
+    // The application password goes with every request: plain http only on this machine.
+    let e = normalise_address("http://blog.example").unwrap_err();
+    assert!(e.message.contains("not an https address"), "{}", e.message);
+    assert_eq!(normalise_address("http://localhost:8080/wp").unwrap(), "http://localhost:8080/wp");
+    assert_eq!(normalise_address("http://127.0.0.1:9000").unwrap(), "http://127.0.0.1:9000");
+    assert_eq!(normalise_address("http://[::1]:9000").unwrap(), "http://[::1]:9000");
+    assert!(normalise_address("http://127.0.0.1.example.com").is_err());
 }
 
 #[tokio::test]

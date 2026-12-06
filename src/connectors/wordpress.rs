@@ -156,7 +156,9 @@ impl Site {
 }
 
 /// The site's address with surrounding spaces and trailing slashes removed, `https://` added to a
-/// bare host, and anything other than http or https refused.
+/// bare host, and anything other than https refused. Plain http is accepted only on this machine
+/// (`localhost`, `127.0.0.1`, `::1`): the application password goes with every request, and over
+/// http anyone on the way could read it.
 pub fn normalise_address(input: &str) -> Result<String, ConnectorError> {
     let s = input.trim().trim_end_matches('/');
     if s.is_empty() {
@@ -168,10 +170,22 @@ pub fn normalise_address(input: &str) -> Result<String, ConnectorError> {
         .ok()
         .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()));
     match url {
+        Some(u) if u.scheme() == "http" && !is_loopback(&u) => Err(ConnectorError::invalid(format!(
+            "'{}' is not an https address",
+            input.trim()
+        ))
+        .hint("The application password is sent with every request, so the site must use https. Enter its address as https://… (WordPress offers application passwords only over https too).")),
         Some(u) if u.query().is_none() && u.fragment().is_none() => Ok(with_scheme),
         _ => Err(ConnectorError::invalid(format!("'{}' is not an http or https address", input.trim()))
             .hint("Enter the address of the site's home page, like https://example.com.")),
     }
+}
+
+/// Whether the address points at this machine, where plain http does not leave it.
+fn is_loopback(url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or("");
+    let ip = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost") || ip.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Send a request to the site. Refusals carry WordPress's own message and code. When `unsure`
