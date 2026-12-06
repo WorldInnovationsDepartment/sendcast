@@ -179,6 +179,7 @@ async fn settings_screen_links_the_limits_and_shows_both_addresses() {
         "No built-in `https`",
         "secret key",
         "full control",
+        "other programs can read",
         "outside review",
     ] {
         assert!(doc.contains(limit), "security.md lacks {limit}");

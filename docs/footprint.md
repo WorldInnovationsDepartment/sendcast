@@ -33,6 +33,10 @@ The 2026-12-06 row has every connector of groups 2 to 5 registered (task 5.3 of 
 
 On the author's Raspberry Pi (aarch64, Debian 13) the installed service used 5.1 MB right after start with no posts, and 7.7 MB (7,900 KB RSS) after setup, two connected accounts and two published posts, 12 minutes after start (2026-12-05, 7d2f898).
 
+The same Pi after the move to the user install (2026-12-06, install-without-sudo): the user service started at boot with nobody logged in, and used 9.4 MB (9,616 KB RSS) right after the reboot.
+
+**`MemoryMax=256M` is not enforced on Raspberry Pi OS.** Its kernel boots with `cgroup_disable=memory`, so the memory controller is off and systemd cannot apply the limit, in the user install or the system install. Sendcast stays far below it anyway. To enforce it, add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` and reboot.
+
 What keeps memory flat today, checked by tests:
 
 1. Media is streamed in fixed-size chunks for hashing, storing and uploading; a 200 MiB file read through the chunk reader grows resident memory by less than 24 MiB (`tests/memory_chunk_reader.rs`).

@@ -97,7 +97,7 @@ pub fn complete_setup(app: &App, token: &str, password: &str, time_zone: &str) -
         return Err(Error::new(
             ErrorKind::Unauthorized,
             Problem::new("setup_link_invalid", "This setup link is not valid or was already used")
-                .hint("Restart Sendcast to print a new setup link, if setup is not finished."),
+                .hint("Print a new setup link with `sendcast setup-link`, if setup is not finished."),
         ));
     }
     check_password(password)?;

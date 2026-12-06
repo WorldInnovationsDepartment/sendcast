@@ -88,4 +88,55 @@ fn docs_list_every_command() {
     for op in sendcast::ops::registry() {
         assert!(doc.contains(&format!("| `{}` |", op.name)), "docs/cli.md does not list {}", op.name);
     }
+    for c in sendcast::cli::tools().as_array().unwrap() {
+        let name = c["command"].as_str().unwrap();
+        if c["area"] == "program" {
+            assert!(doc.contains(&format!("`sendcast {name}")), "docs/cli.md does not list sendcast {name}");
+        }
+    }
+}
+
+#[test]
+fn setup_link_prints_a_fresh_link_until_setup_is_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+
+    // No instance yet: nothing is created, and the hint says where it looked.
+    let r = sendcast(d, &[], &["setup-link"]);
+    assert_eq!(r.code, 4, "{:?}", r.err);
+    assert_eq!(r.err["errors"][0]["code"], "no_instance");
+    assert!(r.err["errors"][0]["hint"].as_str().unwrap().contains("journalctl"));
+    assert!(!d.join("data").exists(), "setup-link creates no data directory");
+
+    // An instance exists: each call prints a working link and ends the one before.
+    sendcast(d, &[], &["list-groups"]);
+    let token_of =
+        |r: &Run| r.out["setup_link"].as_str().unwrap().split("token=").nth(1).unwrap().to_string();
+    let first = sendcast(d, &[], &["setup-link"]);
+    assert_eq!(first.code, 0, "{:?}", first.err);
+    assert!(first.out["setup_link"].as_str().unwrap().starts_with("http://127.0.0.1:9/setup?token="));
+    let second = sendcast(d, &[], &["setup-link"]);
+    let app = sendcast::app::App::open(sendcast::config::Config::for_dir(d.join("data"))).unwrap();
+    assert!(!sendcast::core::auth::setup_token_valid(&app, &token_of(&first)).unwrap());
+    assert!(sendcast::core::auth::setup_token_valid(&app, &token_of(&second)).unwrap());
+
+    // Setup done: a conflict, and no link.
+    sendcast::core::auth::complete_setup(&app, &token_of(&second), "correct horse battery", "UTC").unwrap();
+    let r = sendcast(d, &[], &["setup-link"]);
+    assert_eq!(r.code, 5, "{:?}", r.err);
+    assert_eq!(r.err["errors"][0]["code"], "setup_done");
+    assert!(r.out.is_null());
+}
+
+#[test]
+fn setup_link_uses_the_public_address_from_the_settings_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join(".config/sendcast")).unwrap();
+    std::fs::write(d.join(".config/sendcast/env"), "SENDCAST_PUBLIC_URL=https://pi.example.ts.net\n")
+        .unwrap();
+    sendcast(d, &[], &["list-groups"]);
+    let r = sendcast(d, &[], &["setup-link"]);
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    assert!(r.out["setup_link"].as_str().unwrap().starts_with("https://pi.example.ts.net/setup?token="));
 }

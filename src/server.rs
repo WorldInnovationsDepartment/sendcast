@@ -76,6 +76,9 @@ async fn security_headers(
 
 pub async fn serve(config: Config) -> Result<()> {
     let app = App::open(config)?;
+    // Made before listening, so once the port answers, a `sendcast setup-link` run by the
+    // installer replaces this link rather than being replaced by it.
+    let setup_link = crate::core::auth::setup_link(&app)?;
     let listener = tokio::net::TcpListener::bind(app.config.listen).await.map_err(|e| {
         crate::Error::internal(format!("cannot listen on {}: {e}", app.config.listen)).with_hint(
             "Another program uses this port; set SENDCAST_LISTEN to another one, for example 127.0.0.1:8485.",
@@ -83,7 +86,7 @@ pub async fn serve(config: Config) -> Result<()> {
     })?;
     eprintln!("Sendcast {} is running at {}", env!("CARGO_PKG_VERSION"), app.config.public_url);
     eprintln!("Data directory: {}", app.config.data_dir.display());
-    if let Some(link) = crate::core::auth::setup_link(&app)? {
+    if let Some(link) = setup_link {
         eprintln!();
         eprintln!("First start. Open this one-time link to set your password:");
         eprintln!("  {link}");

@@ -5,26 +5,59 @@ Sendcast is one binary. It keeps everything (database, secret key, media) in one
 ## Linux with systemd (a Raspberry Pi or a small server)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/main/install.sh | sh -s -- --service
+curl -fsSL https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/main/install.sh | sh
 ```
 
-The script:
+No sudo. The script prints its plan first, then:
 
 1. Downloads the release binary for the machine (x86-64 or 64-bit ARM Linux, or Apple-silicon macOS) and checks its SHA-256.
-2. Puts it in `/usr/local/bin/sendcast`.
-3. With `--service`, installs `packaging/sendcast.service` as `/etc/systemd/system/sendcast.service`, writes `/etc/sendcast.env` with the machine's time zone, and starts the service.
+2. Puts it in `~/.local/bin/sendcast` (or `SENDCAST_BIN_DIR`), and says how to add the folder to `PATH` if it is not there.
+3. Writes a user service, `~/.config/systemd/user/sendcast.service`, and the settings file `~/.config/sendcast/env` with the machine's time zone (see `docs/configuration.md`).
+4. If the machine allows it, adds `~/.config/systemd/user/sendcast.service.d/isolation.conf`, which hides the rest of your home folder and the system from the service. It tells you whether you got this full isolation or the basic sandbox.
+5. Starts the service and turns on lingering (`loginctl enable-linger`), so Sendcast starts at boot and keeps running after you log out. If your system does not allow that without a password, the script says so and prints the `sudo loginctl enable-linger` command. Without it, Sendcast stops when you log out.
+6. Prints the one-time link to choose your password.
 
-The service runs as a dynamic user without a login. Its data directory is `/var/lib/sendcast` (mode 700), and settings come from `/etc/sendcast.env` (see `docs/configuration.md`). Read the log with:
+Data lives in `~/.local/share/sendcast` (mode 700). The commands you run in a shell use the same data and settings as the service.
 
 ```sh
-journalctl -u sendcast -f
+sendcast setup-link                     # a fresh one-time setup link, until setup is done
+systemctl --user status sendcast
+journalctl --user -u sendcast -f        # its log; may be empty where the journal is kept in memory only
 ```
 
-On its first start Sendcast logs a one-time link to set your password:
+Options: `--dry-run` prints the plan and changes nothing, `--version v0.1.0` installs that release, `--no-service` installs only the program. `--help` lists them all.
+
+### Read it before you run it
+
+The installer is one file. Everything it writes is in it, and it downloads nothing else but the release binary and its checksum. The body is wrapped in a function that runs on the last line, so a download cut off halfway runs nothing. To read it first, take it from a release tag rather than `main`:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/v0.1.0/install.sh
+less install.sh          # or ask your AI assistant to review it
+sh install.sh --dry-run  # what it would do
+sh install.sh
+```
+
+The checksum guards against a broken download. It does not prove who built the binary, because it comes from the same place.
+
+### The system install (`--system`), and why it needs sudo
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/main/install.sh | sh -s -- --system
+```
+
+The system install runs Sendcast as its own user, made up by systemd for the service (`DynamicUser`), inside a sandbox:
+
+1. Your other programs cannot read its secret key, database and platform tokens. In the user install, anything running as you can.
+2. It cannot see your home folder or write anywhere but its data directory.
+
+Creating that service in `/etc/systemd/system` is what needs sudo. The script shows which steps use sudo and asks before it starts; `--yes` answers for scripts. It puts the binary in `/usr/local/bin/sendcast`, the unit in `/etc/systemd/system/sendcast.service`, settings in `/etc/sendcast.env`, and data in `/var/lib/sendcast` (mode 700). Read the log, and the first-start setup link, with:
 
 ```sh
 sudo journalctl -u sendcast | grep -A1 'First start'
 ```
+
+Running the script as root also gives the system install.
 
 ## Reach it from your phone and laptop: Tailscale Serve
 
@@ -39,7 +72,17 @@ Tailscale Serve gives the instance an `https` address that only your own devices
    tailscale serve status
    ```
 
-4. Put the address `tailscale serve status` shows in `/etc/sendcast.env` and restart. Platform logins and the secure cookie depend on it.
+4. Put the address `tailscale serve status` shows in the settings file and restart. Platform logins and the secure cookie depend on it.
+
+   User install:
+
+   ```sh
+   echo 'SENDCAST_PUBLIC_URL=https://<machine>.<tailnet>.ts.net' >> ~/.config/sendcast/env
+   systemctl --user restart sendcast
+   sendcast setup-link                 # a fresh setup link with the https address
+   ```
+
+   System install:
 
    ```sh
    echo 'SENDCAST_PUBLIC_URL=https://<machine>.<tailnet>.ts.net' | sudo tee -a /etc/sendcast.env
@@ -70,13 +113,45 @@ Rust 1.88 or newer is needed. A static Linux binary for the machine you are on: 
 
 ## Upgrade
 
-Run the install script again (without `--service` if the unit is already there), then `sudo systemctl restart sendcast`. Database migrations run on start. Back up first, see `docs/backup.md`.
+Run the install script again. It finds the install you have and upgrades it in place: a user install is restarted for you; a system install keeps its unit and the script restarts it (with sudo; add `--service` to also rewrite the unit). Database migrations run on start. Back up first, see `docs/backup.md`.
+
+The script never switches modes by itself. With a system install present it refuses `--user`, because a user install next to it would be a second, empty instance on the same port.
+
+## Move from a system install to a user install
+
+Back up first (`docs/backup.md`). Then, as the user who will own Sendcast:
+
+```sh
+sudo systemctl disable --now sendcast
+mkdir -p ~/.local/share ~/.config/sendcast
+sudo cp -a /var/lib/private/sendcast ~/.local/share/sendcast       # includes secret.key
+sudo chown -R "$(id -un):$(id -gn)" ~/.local/share/sendcast
+chmod 700 ~/.local/share/sendcast
+sudo cat /etc/sendcast.env > ~/.config/sendcast/env && chmod 600 ~/.config/sendcast/env
+sudo rm /etc/systemd/system/sendcast.service /etc/sendcast.env /usr/local/bin/sendcast
+sudo systemctl daemon-reload
+curl -fsSL https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/main/install.sh | sh
+```
+
+Check that your posts and accounts are there, then remove the old data: `sudo rm -rf /var/lib/private/sendcast`.
 
 ## Uninstall
+
+User install:
+
+```sh
+systemctl --user disable --now sendcast
+rm -rf ~/.config/systemd/user/sendcast.service ~/.config/systemd/user/sendcast.service.d ~/.local/bin/sendcast
+systemctl --user daemon-reload
+rm -rf ~/.config/sendcast ~/.local/share/sendcast   # deletes every post, account and media file
+```
+
+System install:
 
 ```sh
 sudo systemctl disable --now sendcast
 sudo rm /etc/systemd/system/sendcast.service /usr/local/bin/sendcast /etc/sendcast.env
 sudo rm -rf /var/lib/private/sendcast   # deletes every post, account and media file
-sudo tailscale serve reset              # removes the tailnet address; check status first if Serve publishes anything else
 ```
+
+Either way, `sudo tailscale serve reset` removes the tailnet address; check `tailscale serve status` first if Serve publishes anything else.

@@ -171,9 +171,13 @@ impl<'a, W: Write + 'a> MakeWriter<'a> for Redacting<W> {
     }
 }
 
-/// Install the global logger on standard error. `RUST_LOG`-style level from `SENDCAST_LOG`.
+/// Install the global logger on standard error. `RUST_LOG`-style level from `SENDCAST_LOG`,
+/// set in the environment or the settings file.
 pub fn init() {
-    let level = std::env::var("SENDCAST_LOG").unwrap_or_else(|_| "info".into());
+    let level = crate::config::with_settings_file(std::env::vars().collect())
+        .ok()
+        .and_then(|v| v.get("SENDCAST_LOG").cloned())
+        .unwrap_or_else(|| "info".into());
     let level = level.parse::<tracing::Level>().unwrap_or(tracing::Level::INFO);
     let _ = tracing_subscriber::fmt()
         .with_max_level(level)

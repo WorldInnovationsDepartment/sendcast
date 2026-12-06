@@ -8,8 +8,9 @@ Sendcast's first version is built for one person running their own instance on a
 2. **No second sign-in factor.** The password alone signs you in. Wrong passwords are slowed down (after 5 failures each attempt waits longer: 1 s, 2 s, 4 s and so on), but there is no lockout and no second factor.
 3. **No built-in `https`.** Sendcast speaks plain `http`. Encryption must come from the network in front of it (Tailscale Serve, or your own reverse proxy).
 4. **The secret key sits on the same machine as the database.** Tokens and app secrets are encrypted at rest, but the key that decrypts them is the file `secret.key` in the data directory. Anyone who can read the whole data directory, or who controls the machine, can read every token. Supplying the key through `SENDCAST_SECRET_KEY` instead keeps database backups that leave the machine unreadable without it.
-5. **API tokens grant full control.** A token can publish, cancel and disconnect. Tokens are named, revocable, shown once and stored only as hashes, but there are no narrower tokens (for example draft-only) yet.
-6. **No outside review.** The code has not been reviewed by an independent security party.
+5. **In the user install, your other programs can read Sendcast's secrets.** The default install (no sudo) runs Sendcast as you, so any program running as you can read its secret key and platform tokens. The system install (`install.sh --system`, needs sudo) runs it as its own user in a sandbox: your other programs cannot read its secret key and platform tokens, and it cannot see your files. Choose it on a machine where you run software you trust less than Sendcast. See `docs/install.md`.
+6. **API tokens grant full control.** A token can publish, cancel and disconnect. Tokens are named, revocable, shown once and stored only as hashes, but there are no narrower tokens (for example draft-only) yet.
+7. **No outside review.** The code has not been reviewed by an independent security party.
 
 ## What is protected
 

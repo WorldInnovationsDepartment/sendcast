@@ -63,6 +63,7 @@ pub fn tools() -> Value {
         ("serve", "Start the instance: web screens, API and scheduler"),
         ("backup", "Write a consistent copy of the database: sendcast backup <file>"),
         ("token", "Manage API tokens on this machine: sendcast token create <name> | list | revoke <id>"),
+        ("setup-link", "Print a fresh one-time link to finish first-run setup on this machine"),
         ("tools", "List every command"),
         ("help", "Show one command's inputs, defaults, allowed values and an example"),
     ] {
@@ -450,7 +451,24 @@ pub fn token_command(args: &[String]) -> Result<Value, Error> {
     }
 }
 
-const USAGE: &str = "usage: sendcast serve | tools | help [command] | <command> [--flag value ...] | token create <name>|list|revoke <id> | backup <file> | --version";
+const USAGE: &str = "usage: sendcast serve | tools | help [command] | <command> [--flag value ...] | token create <name>|list|revoke <id> | backup <file> | setup-link | --version";
+
+/// `sendcast setup-link`: a fresh one-time setup link for the local data directory. The
+/// earlier link stops working. Creates nothing where there is no instance.
+pub fn setup_link_command() -> Result<Value, Error> {
+    let config = Config::from_env().map_err(|e| invalid("bad_config", Some(e.var), e.message, None))?;
+    let app = App::open_existing(config)?;
+    match crate::core::auth::setup_link(&app)? {
+        Some(link) => Ok(json!({
+            "setup_link": link,
+            "note": "Open it to choose your password. It works once, and any earlier setup link no longer does."
+        })),
+        None => Err(Error::conflict(
+            Problem::new("setup_done", "Setup is already done, so there is no setup link")
+                .hint("Sign in with your password at the instance's address."),
+        )),
+    }
+}
 
 /// The whole command line: `serve`, `backup`, `token`, `tools`, `help`, or an operation.
 pub async fn main(args: Vec<String>) -> ExitCode {
@@ -475,6 +493,7 @@ pub async fn main(args: Vec<String>) -> ExitCode {
         }
         Some("backup") => backup(rest),
         Some("token") => token_command(rest),
+        Some("setup-link") => setup_link_command(),
         Some("tools") => Ok(tools()),
         Some("help" | "--help" | "-h") => match rest.first() {
             Some(name) => help(name),

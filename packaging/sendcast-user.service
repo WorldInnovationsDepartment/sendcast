@@ -1,0 +1,27 @@
+# systemd user unit for Sendcast, the default install (no sudo). install.sh writes it to
+# ~/.config/systemd/user/sendcast.service with @BIN_DIR@ replaced by the binary's folder.
+# Settings go in ~/.config/sendcast/env, which sendcast reads itself (docs/configuration.md).
+# Data stays in the binary's default folder, ~/.local/share/sendcast.
+[Unit]
+Description=Sendcast post scheduler
+Documentation=https://github.com/WorldInnovationsDepartment/sendcast
+
+[Service]
+ExecStart=@BIN_DIR@/sendcast serve
+Restart=on-failure
+RestartSec=5
+# Sendcast stops cleanly on SIGTERM; give an upload in progress time to save its progress.
+TimeoutStopSec=30
+
+# The sandbox that works without privileges. install.sh adds isolation.conf on top when
+# this machine allows it (packaging/sendcast-user-isolation.conf).
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target

@@ -1,4 +1,5 @@
-# systemd unit for Sendcast. Installed by install.sh --service, or copy it to
+# systemd system unit for Sendcast. Installed by install.sh --system, with @BIN_DIR@ replaced
+# by the binary's folder. By hand: replace @BIN_DIR@, copy it to
 # /etc/systemd/system/sendcast.service, then: systemctl enable --now sendcast
 # Settings go in /etc/sendcast.env (see docs/configuration.md).
 [Unit]
@@ -8,7 +9,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/sendcast serve
+ExecStart=@BIN_DIR@/sendcast serve
 EnvironmentFile=-/etc/sendcast.env
 Environment=SENDCAST_DATA_DIR=/var/lib/sendcast
 DynamicUser=yes
