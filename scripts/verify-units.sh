@@ -20,11 +20,12 @@ fill "$root/packaging/sendcast-user.service" > "$work/user/sendcast.service"
 fill "$root/packaging/sendcast-user-isolation.conf" > "$work/user/sendcast.service.d/isolation.conf"
 
 # verify exits non-zero only for errors and merely warns about unknown keys, so treat any
-# output as a failure. Without a system bus (containers) it says so; that line is not a problem.
+# output about our own units as a failure. The machine's other units can draw warnings too
+# (GitHub's runners ship units with options newer systemd removed); those are not ours.
 check() {
   out=$("$@" 2>&1) || { printf '%s\n' "$out" >&2; exit 1; }
-  out=$(printf '%s\n' "$out" | grep -v '^Failed to connect to system bus' || true)
-  if [ -n "$out" ]; then printf '%s\n' "$out" >&2; exit 1; fi
+  ours=$(printf '%s\n' "$out" | grep -F -e "$work" -e sendcast || true)
+  if [ -n "$ours" ]; then printf '%s\n' "$ours" >&2; exit 1; fi
 }
 check systemd-analyze verify --man=no "$work/system/sendcast.service"
 # The drop-in is read from <unit>.d next to the unit file. --user needs a runtime folder,
