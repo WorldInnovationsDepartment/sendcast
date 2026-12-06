@@ -293,7 +293,7 @@ async fn caption_too_long_for_media_fails_validation_with_the_limit_and_length()
     let text = "a".repeat(1500);
     let shared = PartInput { text: text.clone(), media: vec![MediaRef { id: m.id, alt: None }] };
     let c = Candidate { account_id: acc.clone(), target_id: None, own: None, options: json!({}) };
-    let r = &validate_targets(&app, &shared, &[c.clone()], None).await[0];
+    let r = &validate_targets(&app, &shared, std::slice::from_ref(&c), None).await[0];
     let p = r.problems.iter().find(|p| p.code == "caption_too_long").expect("caption too long");
     assert!(p.message.contains("1024") && p.message.contains("1500"), "{}", p.message);
     assert_eq!(p.path.as_deref(), Some(format!("targets[{acc}].parts[0].text").as_str()));

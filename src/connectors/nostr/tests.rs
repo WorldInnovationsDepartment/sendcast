@@ -283,8 +283,11 @@ async fn connects_with_nsec_and_reads_the_profile() {
 #[tokio::test]
 async fn connects_with_a_hex_key_without_a_profile() {
     let a = Relay::start(Mode::Accept).await;
-    let acc =
-        nostr().connect_credentials(&http_client(), &fields(HEX, &[a.url.clone()])).await.unwrap().remove(0);
+    let acc = nostr()
+        .connect_credentials(&http_client(), &fields(HEX, std::slice::from_ref(&a.url)))
+        .await
+        .unwrap()
+        .remove(0);
     assert_eq!(acc.external_id, pubkey());
     assert!(acc.name.starts_with("npub1") && acc.name.ends_with('…'), "{}", acc.name);
 }
@@ -293,7 +296,7 @@ async fn connects_with_a_hex_key_without_a_profile() {
 async fn an_invalid_key_is_refused_before_any_relay_is_contacted() {
     let a = Relay::start(Mode::Accept).await;
     let e = nostr()
-        .connect_credentials(&http_client(), &fields("nsec1notavalidkey", &[a.url.clone()]))
+        .connect_credentials(&http_client(), &fields("nsec1notavalidkey", std::slice::from_ref(&a.url)))
         .await
         .unwrap_err();
     assert_eq!(e.class, ErrorClass::Invalid);
@@ -565,8 +568,10 @@ async fn the_key_never_appears_in_requests_progress_errors_or_logs() {
         .remove(0);
     seen.push(format!("{} {:?} {:?} {}", acc.name, acc.handle, acc.picture, acc.settings));
     for bad in [format!("{NSEC}x"), format!("{HEX}0")] {
-        let e =
-            nostr().connect_credentials(&http_client(), &fields(&bad, &[a.url.clone()])).await.unwrap_err();
+        let e = nostr()
+            .connect_credentials(&http_client(), &fields(&bad, std::slice::from_ref(&a.url)))
+            .await
+            .unwrap_err();
         seen.push(e.to_string());
     }
     let sink = Arc::new(Saved::default());

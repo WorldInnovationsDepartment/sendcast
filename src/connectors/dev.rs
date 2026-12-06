@@ -290,11 +290,11 @@ impl Connector for Dev {
 
     fn normalise_options(&self, options: &mut Value, _content: &TargetContent) {
         let Some(o) = options.as_object_mut() else { return };
-        if let Some(tags) = o.get("tags").and_then(Value::as_array) {
-            if tags.iter().all(Value::is_string) {
-                let raw: Vec<String> = tags.iter().filter_map(Value::as_str).map(String::from).collect();
-                o.insert("tags".into(), json!(clean_tags(&raw)));
-            }
+        if let Some(tags) = o.get("tags").and_then(Value::as_array)
+            && tags.iter().all(Value::is_string)
+        {
+            let raw: Vec<String> = tags.iter().filter_map(Value::as_str).map(String::from).collect();
+            o.insert("tags".into(), json!(clean_tags(&raw)));
         }
     }
 

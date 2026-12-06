@@ -514,7 +514,7 @@ impl Connector for Hashnode {
                 }
             }
         }
-        counted.sort_by(|a, b| b.2.cmp(&a.2));
+        counted.sort_by_key(|c| std::cmp::Reverse(c.2));
         Ok(counted.into_iter().map(|(slug, name, _)| Choice::new(slug, name)).collect())
     }
 
