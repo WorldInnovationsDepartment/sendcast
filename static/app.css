@@ -3,7 +3,7 @@
  * nav: kept top bar, the symbol home, five lowercase mono links, sign out · footer: one mono line, version, uptime and memory · signature: the target strip · states: empty, error, full (server rendered, no loading region)
  * axes: dark/grotesk-sans/chromatic-orange · posture: Signal on each screen's one primary action (Schedule, Sign in, Finish setup; every other primary is Sand), today and fresh sends only · contrast: pass · modes: light+dark · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V3 · weakest: V, an app shell is familiar by design; the strip and the leave carry what is Sendcast's own */
-/* Hallmark · contrast: dark ink 13.11 muted 6.87 bad 7.11 on ground, ink 11.91 muted 6.23 bad 6.46 on panel, field edge 4.00 ground 3.63 panel, focus 13.11, on-signal 6.24 · light ink 15.65 muted 5.83 bad 5.83 on ground, ink 13.91 muted 5.19 bad 5.18 on panel, field edge 3.50 ground 3.11 panel, focus 15.65, on-signal 6.24; Signal on Paper 2.51 so fill only */
+/* Hallmark · contrast: dark ink 13.11 muted 6.87 bad 7.11 on ground, ink 11.91 muted 6.23 bad 6.46 on panel, field edge 4.21 on its well, 4.00 ground 3.63 panel, ink 13.81 placeholder 7.23 in the well, focus 13.11, on-signal 6.24 · light ink 15.65 muted 5.83 bad 5.83 on ground, ink 13.91 muted 5.19 bad 5.18 on panel, field edge 3.79 on its well, 3.50 ground 3.11 panel, ink 16.95 placeholder 6.32 in the well, focus 15.65, on-signal 6.24; Signal on Paper 2.51 so fill only */
 /* Hallmark · waive 64 · mono on times, counters, state labels and the nav · Sendcast's CLI speaks mono and these are figures and states, never prose */
 /* Hallmark · reworded "Fake b · Fake ⚠" to "Fake b · Fake, needs reconnecting" · 30a names the emoji standing in for an icon; a hollow grain and hidden words carry it */
 /* Hallmark · reworded "‹ Nov" and "Jan ›" to the bare month names · 63 names an arrow glued to link text; the links keep a Previous and Next month label */
@@ -19,9 +19,9 @@
   color-scheme: light dark;
   --sc-wafer: #14181d; --sc-sand: #e8dcc2; --sc-paper: #f3f0e8; --sc-signal: #ff6a2b; --sc-dim: #2a3038;
   --sc-wafer-2: #1c2128; --sc-sand-muted: #a8a08f; --sc-sand-edge: #7d7768; --sc-red-dark: #ff7a86;
-  --sc-paper-2: #e8e3d6; --sc-paper-rule: #d3cdbf; --sc-wafer-muted: #585d63; --sc-paper-edge: #857f72; --sc-red-light: #b3202d;
+  --sc-paper-2: #e8e3d6; --sc-wafer-well: #0f1216; --sc-paper-well: #fbf9f5; --sc-paper-rule: #d3cdbf; --sc-wafer-muted: #585d63; --sc-paper-edge: #857f72; --sc-red-light: #b3202d;
 
-  --ground: var(--sc-wafer); --panel: var(--sc-wafer-2); --ink: var(--sc-sand); --muted: var(--sc-sand-muted);
+  --ground: var(--sc-wafer); --panel: var(--sc-wafer-2); --field: var(--sc-wafer-well); --ink: var(--sc-sand); --muted: var(--sc-sand-muted);
   --hairline: var(--sc-dim); --edge: var(--sc-sand-edge); --signal: var(--sc-signal); --on-signal: var(--sc-wafer); --bad: var(--sc-red-dark);
 
   --color-paper: var(--ground); --color-paper-2: var(--panel); --color-paper-3: var(--panel);
@@ -35,14 +35,14 @@
   --text-xs: 0.79rem; --text-sm: 0.889rem; --text-md: 1rem; --text-lg: 1.125rem; --text-xl: 1.266rem; --text-2xl: 1.424rem;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --dur-micro: 120ms; --dur-short: 220ms; --dur-leave: 240ms;
   --container: 64rem; --gutter: var(--space-lg);
-  --radius: 3px; --radius-card: 4px; --rule-hair: 1px;
+  --radius: 2px; --radius-card: 4px; --rule-hair: 1px;
   --control: 36px; --hit: 44px; --label-col: 13rem;
   --grain: 8px; --grain-gap: 2px; --pitch: 10px; --grain-radius: 1px;
   --z-sticky: 200;
 }
 @media (prefers-color-scheme: light) {
   :root {
-    --ground: var(--sc-paper); --panel: var(--sc-paper-2); --ink: var(--sc-wafer); --muted: var(--sc-wafer-muted);
+    --ground: var(--sc-paper); --panel: var(--sc-paper-2); --field: var(--sc-paper-well); --ink: var(--sc-wafer); --muted: var(--sc-wafer-muted);
     --hairline: var(--sc-paper-rule); --edge: var(--sc-paper-edge); --bad: var(--sc-red-light);
   }
 }
@@ -99,12 +99,21 @@ main:has(> .narrow) { display: grid; align-content: center; padding-bottom: calc
 /* ---- forms: 36px controls with a 44px hit area, all eight states */
 label { display: block; margin: 0 0 var(--space-md); font-size: var(--text-sm); font-weight: 500; }
 label > input:not([type=checkbox]):not([type=file]), label > select, label > textarea, label > .copy { margin-top: var(--space-2xs); }
-input, textarea, select { display: block; width: 100%; max-width: 100%; min-height: var(--control); padding: var(--space-xs) var(--space-sm); border: var(--rule-hair) solid var(--edge); border-radius: var(--radius); background: var(--ground); font-size: var(--text-md); font-weight: 400; line-height: 1.25; }
+input, textarea, select { display: block; width: 100%; max-width: 100%; min-height: var(--control); padding: var(--space-xs) var(--space-sm); border: var(--rule-hair) solid var(--edge); border-radius: var(--radius); background-color: var(--field); font-size: var(--text-md); font-weight: 400; line-height: 1.25; -webkit-appearance: none; appearance: none; transition: border-color var(--dur-micro) var(--ease-out); }
+textarea { resize: vertical; }
+select { padding-right: calc(var(--space-sm) + 1.25rem); cursor: pointer; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: right calc(var(--space-sm) + 5px) center, right var(--space-sm) center; background-size: 5px 5px; background-repeat: no-repeat; }
+select:hover { background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%), linear-gradient(135deg, var(--ink) 50%, transparent 50%); }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+input::-webkit-calendar-picker-indicator { opacity: 0.6; cursor: pointer; }
+input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 input:hover, textarea:hover, select:hover { border-color: var(--ink); }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -1px; }
 input:disabled, textarea:disabled, select:disabled { cursor: not-allowed; background: var(--panel); border-style: dashed; color: var(--muted); }
 input[readonly] { background: var(--panel); }
-input[type=checkbox] { display: inline-block; width: 18px; height: 18px; min-height: 0; margin: 0 var(--space-xs) 0 0; padding: 0; vertical-align: -3px; accent-color: var(--ink); }
+input[type=checkbox] { display: inline-block; flex: none; width: 18px; height: 18px; min-height: 0; margin: 0 var(--space-xs) 0 0; padding: 0; vertical-align: -3px; cursor: pointer; }
+input[type=checkbox]:checked { background-color: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 3px var(--field); }
+input[type=checkbox]:focus-visible { outline-offset: 2px; }
+input[type=checkbox]:disabled { cursor: not-allowed; }
 input[type=file]::file-selector-button { min-height: var(--control); margin-right: var(--space-sm); padding: 0 var(--space-md); border: var(--rule-hair) solid var(--edge); border-radius: var(--radius); background: transparent; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
 input[type=file]::file-selector-button:hover { background: var(--panel); border-color: var(--ink); }
 input[type=file] { border: 0; padding: var(--space-2xs) 0; min-height: 0; background: transparent; font-size: var(--text-sm); }
