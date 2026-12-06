@@ -24,7 +24,7 @@
 - [x] 4.4 Implement the user install: binary to `~/.local/bin` (PATH hint when missing), embedded user unit with the real path, `~/.config/sendcast/env` with the time zone when absent, isolation probe and drop-in, `daemon-reload`, `enable --now`, post-start `is-active` check with drop-in fallback, linger with its fallback message, no-user-bus fallback. Verify on an ubuntu-latest CI runner with a user session: service active, `loginctl show-user -p Linger` is yes, `sendcast setup-link` prints a link that `curl` gets a 200 from
 - [x] 4.5 Implement the system install from the embedded system unit with the real binary path, the "why sudo" explanation before the first sudo step, and the old behaviour otherwise; verify in CI with `--system --yes` that the unit is active and its `ExecStart` matches `SENDCAST_BIN_DIR`
 - [x] 4.6 Add a test that the heredocs in `install.sh` match `packaging/*` byte for byte (after placeholder substitution); verify it fails when one side is edited
-- [ ] 4.7 Add a CI job running 4.1 to 4.6 (shellcheck, dry-run cases, user install, system install); verify the job passes on a branch push
+- [x] 4.7 Add a CI job running 4.1 to 4.6 (shellcheck, dry-run cases, user install, system install); verify the job passes on a branch push
 
 ## 5. Docs
 
