@@ -8,6 +8,8 @@ Schedule posts to LinkedIn, X and your own static site from one small program yo
 - Retries, token refresh, and no double posting after a crash or restart.
 - Media is streamed from disk in small pieces; the memory budget is 40 MB idle and 96 MB while publishing a 500 MB video.
 
+Launch video: [brand/launch/sendcast-launch.mp4](brand/launch/sendcast-launch.mp4) (vertical cut: [brand/launch/sendcast-launch-vertical.mp4](brand/launch/sendcast-launch-vertical.mp4)).
+
 ## Quick start (five minutes)
 
 On a Linux machine with systemd (a Raspberry Pi works):
