@@ -22,4 +22,4 @@ export const CONNECTORS = [
 ];
 
 export const SHARED_TEXT = "Sendcast 0.1 is out: schedule posts to LinkedIn, X and your own site from one small program on a Raspberry Pi.";
-export const X_TEXT = "Shipped Sendcast 0.1. One Rust binary schedules my posts, and it idles at about 12 MB of RAM.";
+export const X_TEXT = "Shipped Sendcast 0.1. One Rust binary schedules my posts, and it idles at 5.7 MB of RAM on my Pi.";

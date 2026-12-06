@@ -59,9 +59,9 @@ const Board: React.FC<{ width: number }> = ({ width }) => {
 };
 
 const STATS = [
-  { at: 50, big: "40 MB", small: "memory budget, idle" },
-  { at: 62, big: "96 MB", small: "budget while publishing a 500 MB video" },
-  { at: 74, big: "7.7 MB", small: "measured on the author's Raspberry Pi" },
+  { at: 50, big: "5.7 MB", small: "idle, measured on the author's Raspberry Pi 4" },
+  { at: 62, big: "25.7 MB", small: "CI benchmark peak, publishing a 500 MB video" },
+  { at: 74, big: "40 / 96 MB", small: "memory budget, idle / publishing" },
 ];
 
 export const Pi: React.FC = () => {
@@ -95,13 +95,13 @@ export const Pi: React.FC = () => {
       >
         <Board width={v ? 840 : 760} />
       </div>
-      <div style={{ position: "absolute", left: v ? 120 : 1000, top: v ? 1220 : 350, right: v ? 80 : 100, display: "flex", flexDirection: "column", gap: v ? 34 : 34 }}>
+      <div style={{ position: "absolute", left: v ? 120 : 1000, top: v ? 1200 : 350, right: v ? 80 : 100, display: "flex", flexDirection: "column", gap: v ? 28 : 34 }}>
         {STATS.map((s) => {
           const p = interpolate(frame, [s.at, s.at + 10], [0, 1], { ...clamp, easing: ease });
           return (
             <div key={s.big} style={{ opacity: p, translate: `${(1 - p) * 40}px 0` }}>
               <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: v ? 88 : 84, lineHeight: 1, color: C.sand }}>{s.big}</div>
-              <div style={{ fontFamily: FONT_BODY, fontSize: v ? 40 : 34, color: C.muted, marginTop: 8 }}>{s.small}</div>
+              <div style={{ fontFamily: FONT_BODY, fontSize: v ? 36 : 34, color: C.muted, marginTop: 8 }}>{s.small}</div>
             </div>
           );
         })}
@@ -121,7 +121,7 @@ export const Pi: React.FC = () => {
       >
         <span>sendcast 0.1.0</span>
         <span>up 12 min</span>
-        <span>8 MB</span>
+        <span>6 MB</span>
       </div>
     </AbsoluteFill>
   );

@@ -7,7 +7,7 @@ import { Caption } from "../components/Caption";
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
 // One grain = 10 MB. 2–4 GB is 200 solid grains plus 200 hollow ones ("up to");
-// Sendcast's idle budget, 40 MB, is four.
+// Sendcast's 25.7 MB benchmark peak is two grains and 57% of a third.
 const FILL_AT = 14;
 const SC_AT = 62;
 const DIM_AT = 58;
@@ -52,7 +52,8 @@ export const Contrast: React.FC = () => {
     );
   }
 
-  const sc = [0, 1, 2, 3].map((i) => interpolate(frame, [SC_AT + i * 4, SC_AT + i * 4 + 6], [0, 1], { ...clamp, easing: Easing.bezier(0.2, 0.9, 0.3, 1.5) }));
+  const SC_FILL = [1, 1, 0.57];
+  const sc = [0, 1, 2].map((i) => interpolate(frame, [SC_AT + i * 4, SC_AT + i * 4 + 6], [0, 1], { ...clamp, easing: Easing.bezier(0.2, 0.9, 0.3, 1.5) }));
   const scLabel = interpolate(frame, [SC_AT + 14, SC_AT + 24], [0, 1], clamp);
   const foot = interpolate(frame, [SC_AT + 40, SC_AT + 50], [0, 1], clamp);
   const typLabel = interpolate(frame, [FILL_AT, FILL_AT + 10], [0, 1], clamp);
@@ -64,7 +65,7 @@ export const Contrast: React.FC = () => {
           <Audio src={staticFile("sfx/tick.wav")} volume={0.5} />
         </Sequence>
       ))}
-      {[0, 1, 2, 3].map((i) => (
+      {[0, 1, 2].map((i) => (
         <Sequence key={`p${i}`} from={SC_AT + i * 4} layout="none">
           <Audio src={staticFile("sfx/pop.wav")} volume={0.7} />
         </Sequence>
@@ -81,11 +82,13 @@ export const Contrast: React.FC = () => {
       <div style={{ position: "absolute", left, top: top + gridH + (v ? 50 : 34), width: gridW, display: "flex", alignItems: "center", gap: v ? 28 : 24 }}>
         <div style={{ display: "flex", gap: pitch - grain }}>
           {sc.map((p, i) => (
-            <i key={i} style={{ width: grain, height: grain, borderRadius: grain * 0.12, background: C.sand, display: "block", opacity: p, scale: String(p) }} />
+            <i key={i} style={{ position: "relative", width: grain, height: grain, borderRadius: grain * 0.12, background: C.dim, display: "block", overflow: "hidden", opacity: p, scale: String(p) }}>
+              <i style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${SC_FILL[i] * 100}%`, background: C.sand, display: "block" }} />
+            </i>
           ))}
         </div>
-        <div style={{ fontFamily: FONT_MONO, fontSize: v ? 60 : 52, color: C.sand, opacity: scLabel, translate: `${(1 - scLabel) * -20}px 0`, whiteSpace: "nowrap" }}>
-          Sendcast <b style={{ fontWeight: 600 }}>40 MB</b>
+        <div style={{ fontFamily: FONT_MONO, fontSize: v ? 46 : 52, color: C.sand, opacity: scLabel, translate: `${(1 - scLabel) * -20}px 0`, whiteSpace: "nowrap" }}>
+          Sendcast <b style={{ fontWeight: 600 }}>25.7 MB</b> peak
         </div>
       </div>
 
@@ -102,7 +105,7 @@ export const Contrast: React.FC = () => {
           opacity: foot,
         }}
       >
-        <span style={{ fontFamily: FONT_MONO, color: C.sand }}>1 grain = 10 MB.</span> CI measures Sendcast at 12.3 MB idle, 1,000 posts queued.
+        <span style={{ fontFamily: FONT_MONO, color: C.sand }}>1 grain = 10 MB.</span> Sendcast's CI benchmark peak, publishing a 500 MB video.
       </div>
     </AbsoluteFill>
   );

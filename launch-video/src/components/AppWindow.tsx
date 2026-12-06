@@ -125,7 +125,7 @@ export const AppWindow: React.FC<{
               >
                 <span>sendcast 0.1.0</span>
                 <span>up 12 min</span>
-                <span>8 MB</span>
+                <span>6 MB</span>
               </footer>
             ) : null}
           </div>
