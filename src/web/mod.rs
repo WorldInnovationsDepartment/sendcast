@@ -739,6 +739,70 @@ fn field_rows(fields: &[crate::connectors::Field], values: &Value) -> Vec<FieldR
         .collect()
 }
 
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escapes a setup text for HTML and turns every mention of a guide in the repository
+/// (`docs/….md`) into a link to the published guide.
+fn link_docs(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("docs/") {
+        let tail = &rest[i..];
+        let len = tail
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_')))
+            .unwrap_or(tail.len());
+        let path = tail[..len].trim_end_matches('.');
+        let starts_word = rest[..i].chars().last().is_none_or(|c| !c.is_ascii_alphanumeric());
+        if starts_word && path.ends_with(".md") {
+            out.push_str(&escape_html(&rest[..i]));
+            let url = crate::connectors::guide_url(path);
+            out.push_str(&format!(
+                "<a href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
+                escape_html(&url),
+                escape_html(path)
+            ));
+            rest = &tail[path.len()..];
+        } else {
+            out.push_str(&escape_html(&rest[..i + 5]));
+            rest = &tail[5..];
+        }
+    }
+    out.push_str(&escape_html(rest));
+    out
+}
+
+#[cfg(test)]
+mod link_docs_tests {
+    use super::link_docs;
+
+    #[test]
+    fn guide_paths_become_links_and_the_rest_is_escaped() {
+        let html = link_docs("See the Meta setup (docs/connectors/meta.md). <b>&</b>");
+        assert_eq!(
+            html,
+            "See the Meta setup (<a href=\"https://github.com/WorldInnovationsDepartment/sendcast/blob/main/docs/connectors/meta.md\" target=\"_blank\" rel=\"noopener\">docs/connectors/meta.md</a>). &lt;b&gt;&amp;&lt;/b&gt;"
+        );
+    }
+
+    #[test]
+    fn text_without_a_guide_is_only_escaped() {
+        assert_eq!(link_docs("mydocs/x.md and docs/ alone"), "mydocs/x.md and docs/ alone");
+    }
+}
+
 #[derive(Template)]
 #[template(path = "connect.html")]
 struct ConnectPage {
@@ -790,7 +854,11 @@ async fn connect_page(
         ConnectPage {
             signed_in: true,
             chrome: Chrome::new(&app, "accounts"),
-            steps: oauth::setup_steps(&app, &connector).unwrap_or_default(),
+            steps: oauth::setup_steps(&app, &connector)
+                .unwrap_or_default()
+                .iter()
+                .map(|s| link_docs(s))
+                .collect(),
             oauth: d.login == crate::connectors::LoginKind::Oauth,
             redirect_uri: app.redirect_uri(&connector),
             scopes: o.as_ref().map(|o| o.scopes.join(", ")).unwrap_or_default(),
@@ -801,7 +869,7 @@ async fn connect_page(
             fields: field_rows(&d.login_fields, &json!({})),
             verified: d.verification.is_verified(),
             badge: d.verification.badge().to_string(),
-            before_you_start: d.before_you_start.clone(),
+            before_you_start: d.before_you_start.iter().map(|s| link_docs(s)).collect(),
             shared_with: {
                 let m = accounts::family_members(&app, &accounts::app_family(&app, &connector));
                 if m.len() > 1 { m } else { vec![] }
