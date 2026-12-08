@@ -469,16 +469,17 @@ pub async fn mcp_command(args: &[String]) -> Result<(), Error> {
                 Some("Put the token in SENDCAST_API_TOKEN or in the file ~/.config/sendcast/token (mode 600).".into()),
             ));
         }
+        // Not echoed: a client config may have a raw token in its argument list.
         return Err(invalid(
             "bad_argument",
-            Some(a),
+            None,
             "sendcast mcp takes no arguments".into(),
             Some("Point it at an instance with SENDCAST_URL; see docs/mcp.md.".into()),
         ));
     }
     let exec = crate::mcp::stdio::exec_for(target_from_env()?).await?;
     let input = tokio::io::BufReader::new(tokio::io::stdin());
-    crate::mcp::stdio::serve(exec.as_ref(), input, tokio::io::stdout())
+    crate::mcp::stdio::serve(exec, input, tokio::io::stdout())
         .await
         .map_err(|e| Error::internal(format!("standard input or output failed: {e}")))
 }

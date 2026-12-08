@@ -36,7 +36,9 @@ async fn ping_notifications_and_unknown_methods() {
     assert_eq!(r["error"]["code"], -32601);
     assert_eq!(r["id"], 8);
     let r = handle(json!([req(9, "ping", json!({}))]), &exec).await.unwrap();
-    assert_eq!(r["error"]["code"], -32600);
+    assert_eq!(r, json!([{"jsonrpc": "2.0", "id": 9, "result": {}}]), "a batch is answered");
+    let r = handle(json!("ping"), &exec).await.unwrap();
+    assert_eq!(r["error"]["code"], -32600, "a message is an object");
     let r = handle(json!({"id": 3, "method": "ping"}), &exec).await.unwrap();
     assert_eq!(r["error"]["code"], -32600, "jsonrpc is required");
 }
@@ -221,8 +223,9 @@ async fn http_refuses_while_switched_off_and_works_again_when_on() {
 
 // ---- over standard input and output
 
-/// Feed lines to the stdio loop and parse every line it writes.
-async fn drive(exec: &dyn Exec, messages: &[Value]) -> Vec<Value> {
+/// Feed lines to the stdio loop and parse every line it writes. Answers come out as they are
+/// ready, so they are sorted by id; the parse error (id null) comes last.
+async fn drive(exec: std::sync::Arc<dyn Exec>, messages: &[Value]) -> Vec<Value> {
     let mut input = String::new();
     for m in messages {
         input.push_str(&m.to_string());
@@ -231,18 +234,20 @@ async fn drive(exec: &dyn Exec, messages: &[Value]) -> Vec<Value> {
     input.push_str("not json\n\n");
     let mut out = Vec::new();
     stdio::serve(exec, tokio::io::BufReader::new(input.as_bytes()), &mut out).await.unwrap();
-    String::from_utf8(out)
+    let mut lines: Vec<Value> = String::from_utf8(out)
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).expect("every line on standard output is JSON"))
-        .collect()
+        .collect();
+    lines.sort_by_key(|l| l["id"].as_i64().unwrap_or(i64::MAX));
+    lines
 }
 
 #[tokio::test]
 async fn stdio_answers_line_by_line_on_the_local_data_folder() {
     let (app, _d) = test_app().await;
     let out = drive(
-        &stdio::LocalExec(app.clone()),
+        std::sync::Arc::new(stdio::LocalExec(app.clone())),
         &[
             req(1, "initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}})),
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
@@ -272,7 +277,7 @@ async fn stdio_against_an_instance_stages_a_local_file_and_schedules_with_it() {
     let file = dir.path().join("cover.png");
     std::fs::write(&file, crate::media::tests::sample_png(4, 3)).unwrap();
     let out = drive(
-        exec.as_ref(),
+        exec.clone(),
         &[req(
             1,
             "tools/call",
@@ -285,7 +290,7 @@ async fn stdio_against_an_instance_stages_a_local_file_and_schedules_with_it() {
 
     let at = crate::core::time::to_rfc3339(app.clock.now() + 3600);
     let out = drive(
-        exec.as_ref(),
+        exec.clone(),
         &[req(
             2,
             "tools/call",
@@ -309,4 +314,114 @@ async fn stdio_refuses_to_start_while_switched_off() {
     assert_eq!(e.errors[0].code, "mcp_disabled");
     app.set_mcp_enabled(true).unwrap();
     assert!(stdio::exec_for(crate::cli::Target::Remote { url: base, token }).await.is_ok());
+}
+
+// ---- review fixes: batches, arguments, origin, a running session, a slow call
+
+#[tokio::test]
+async fn a_batch_gets_one_answer_per_request_and_none_for_notifications_only() {
+    let (app, _d) = test_app().await;
+    let exec = AppExec(app.clone());
+    let batch = json!([
+        req(1, "ping", json!({})),
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        req(2, "tools/call", json!({"name": "status", "arguments": {}})),
+    ]);
+    let r = handle(batch, &exec).await.unwrap();
+    let r = r.as_array().unwrap();
+    assert_eq!(r.len(), 2);
+    assert_eq!(r[0]["id"], 1);
+    assert_eq!(r[1]["result"]["isError"], false);
+    assert!(
+        handle(json!([{"jsonrpc": "2.0", "method": "notifications/initialized"}]), &exec).await.is_none()
+    );
+    assert_eq!(handle(json!([]), &exec).await.unwrap()["error"]["code"], -32600);
+}
+
+#[tokio::test]
+async fn tool_arguments_must_be_an_object() {
+    let (app, _d) = test_app().await;
+    let exec = AppExec(app.clone());
+    let before = app.setting("time_zone").unwrap();
+    for args in [json!(["Pacific/Auckland"]), json!("Pacific/Auckland"), json!(3)] {
+        let r = handle(req(1, "tools/call", json!({"name": "set-time-zone", "arguments": args})), &exec)
+            .await
+            .unwrap();
+        assert_eq!(r["error"]["code"], -32602, "{args}");
+    }
+    assert_eq!(app.setting("time_zone").unwrap(), before, "nothing changed");
+}
+
+#[tokio::test]
+async fn http_trusts_only_the_public_address_as_origin() {
+    let (app, _d) = test_app().await;
+    let base = serve_instance(app.clone()).await;
+    let (_, token) = crate::core::auth::create_token(&app, "claude").unwrap();
+    let http = reqwest::Client::new();
+    let ping = |origin: &str| {
+        http.post(format!("{base}/mcp"))
+            .bearer_auth(&token)
+            .header("origin", origin.to_string())
+            .json(&req(1, "ping", json!({})))
+            .send()
+    };
+    // The Origin matches the Host it was sent to, but not the configured address: refused.
+    assert_ne!(base, app.config.public_url);
+    assert_eq!(ping(&base).await.unwrap().status(), 403);
+    assert_eq!(ping(&app.config.public_url).await.unwrap().status(), 200);
+}
+
+#[tokio::test]
+async fn turning_mcp_off_reaches_a_running_stdio_session() {
+    let (app, _d) = test_app().await;
+    let exec: std::sync::Arc<dyn Exec> = std::sync::Arc::new(stdio::LocalExec(app.clone()));
+    let status = crate::ops::find("status").unwrap();
+    assert!(exec.call(status, json!({})).await.is_ok());
+    app.set_mcp_enabled(false).unwrap();
+    let e = exec.call(status, json!({})).await.expect_err("refused once off");
+    assert_eq!(e.errors[0].code, "mcp_disabled");
+
+    // Against an instance too.
+    app.set_mcp_enabled(true).unwrap();
+    let base = serve_instance(app.clone()).await;
+    let (_, token) = crate::core::auth::create_token(&app, "claude").unwrap();
+    let exec = stdio::exec_for(crate::cli::Target::Remote { url: base, token }).await.unwrap();
+    app.set_mcp_enabled(false).unwrap();
+    let e = exec.call(status, json!({})).await.expect_err("refused once off");
+    assert_eq!(e.errors[0].code, "mcp_disabled");
+}
+
+/// An executor whose calls take until they are released.
+struct Slow(std::sync::Arc<tokio::sync::Notify>);
+
+impl Exec for Slow {
+    fn call<'a>(&'a self, _op: &'static Op, _input: Value) -> ExecFuture<'a> {
+        Box::pin(async move {
+            self.0.notified().await;
+            Ok(json!({"done": true}))
+        })
+    }
+}
+
+#[tokio::test]
+async fn stdio_answers_a_ping_while_a_tool_call_is_still_running() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let exec: std::sync::Arc<dyn Exec> = std::sync::Arc::new(Slow(release.clone()));
+    let (mut to_server, server_in) = tokio::io::duplex(4096);
+    let (server_out, from_server) = tokio::io::duplex(4096);
+    let server = tokio::spawn(stdio::serve(exec, tokio::io::BufReader::new(server_in), server_out));
+    let mut answers = tokio::io::BufReader::new(from_server).lines();
+
+    let call = req(1, "tools/call", json!({"name": "stage-media", "arguments": {}}));
+    to_server.write_all(format!("{call}\n{}\n", req(2, "ping", json!({}))).as_bytes()).await.unwrap();
+    let first: Value = serde_json::from_str(&answers.next_line().await.unwrap().unwrap()).unwrap();
+    assert_eq!(first["id"], 2, "the ping is answered while the call runs");
+
+    release.notify_one();
+    let second: Value = serde_json::from_str(&answers.next_line().await.unwrap().unwrap()).unwrap();
+    assert_eq!(second["id"], 1);
+    assert_eq!(second["result"]["structuredContent"]["done"], true);
+    drop(to_server);
+    server.await.unwrap().unwrap();
 }

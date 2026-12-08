@@ -178,8 +178,9 @@ fn mcp_command_writes_only_protocol_messages_and_honours_the_switch() {
     .join("\n");
     let (code, out, err) = mcp_session(d, &[], &session);
     assert_eq!(code, 0, "{err}");
-    let lines: Vec<Value> =
+    let mut lines: Vec<Value> =
         out.lines().map(|l| serde_json::from_str(l).expect("only JSON-RPC on standard output")).collect();
+    lines.sort_by_key(|l| l["id"].as_i64());
     assert_eq!(lines.len(), 3, "{out}");
     assert!(lines.iter().all(|l| l["jsonrpc"] == "2.0"));
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "sendcast");
@@ -191,6 +192,10 @@ fn mcp_command_writes_only_protocol_messages_and_honours_the_switch() {
     assert_ne!(code, 0);
     assert!(out.is_empty());
     assert!(err.contains("token_in_argument") && !err.contains("sct_secret"), "{err}");
+    // Nor is any other argument, which may be a raw token.
+    let (code, _, err) = mcp_session(d, &["sct_raw_token"], "");
+    assert_ne!(code, 0);
+    assert!(err.contains("bad_argument") && !err.contains("sct_raw_token"), "{err}");
 
     // Switched off: the command refuses to start, with the hint to turn it on.
     let r = sendcast(d, &[], &["set-mcp-server", "--enabled", "false"]);

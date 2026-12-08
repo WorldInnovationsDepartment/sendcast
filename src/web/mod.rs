@@ -1467,6 +1467,8 @@ struct SettingsPage {
     https: bool,
     time_zone: String,
     mcp_enabled: bool,
+    /// `<public_url>/mcp`, single-quoted for a shell: zsh reads an IPv6 address's brackets as a glob.
+    mcp_url_shell: String,
     tokens: Vec<auth::ApiToken>,
     new_token: Option<String>,
     password_message: Option<String>,
@@ -1483,6 +1485,7 @@ fn settings_view(app: &App, new_token: Option<String>, password_message: Option<
             https: app.config.public_https(),
             time_zone: app.time_zone().name().into(),
             mcp_enabled: app.mcp_enabled(),
+            mcp_url_shell: shell_quote(&format!("{}/mcp", app.config.public_url)),
             tokens: auth::list_tokens(app).unwrap_or_default(),
             new_token,
             password_message,
@@ -1563,3 +1566,8 @@ fn _unused(_: Request, _: Method, _: Health) {}
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+/// `s` as one single-quoted shell word.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
