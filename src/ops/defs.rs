@@ -255,6 +255,13 @@ pub struct TimeZone {
     pub time_zone: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpSwitch {
+    /// true to turn the MCP server on, false to turn it off.
+    pub enabled: bool,
+}
+
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct Status {
     pub version: String,
@@ -272,7 +279,14 @@ pub struct Status {
     pub next_due: Option<String>,
     /// Where the security limits of this version are described.
     pub security_doc: String,
+    /// Whether the MCP server (`/mcp` and `sendcast mcp`) is on.
+    pub mcp_enabled: bool,
+    /// The MCP address over HTTP.
+    pub mcp_url: String,
 }
+
+/// The operation that turns MCP on or off; it is not offered as an MCP tool.
+pub const SET_MCP_SERVER: &str = "set-mcp-server";
 
 /// Path, on the instance, of the security limits page (`docs/security.md`, embedded).
 pub const SECURITY_PATH: &str = "/security";
@@ -738,6 +752,18 @@ pub fn all() -> Vec<Op> {
                 status(&app)
             },
         ),
+        op(
+            "instance",
+            SET_MCP_SERVER,
+            "Turn the MCP server (`/mcp` and `sendcast mcp`) on or off",
+            "It is on by default. This command is not offered as an MCP tool, so an agent cannot cut its own connection.",
+            true,
+            json!({"enabled": false}),
+            |app: Arc<App>, i: McpSwitch| async move {
+                app.set_mcp_enabled(i.enabled)?;
+                status(&app)
+            },
+        ),
     ]
 }
 
@@ -761,5 +787,7 @@ pub fn status(app: &App) -> Result<Status> {
         media_limit_bytes: app.config.storage_limit,
         next_due: crate::scheduler::next_wake(app)?.map(to_rfc3339),
         security_doc: format!("{}{SECURITY_PATH}", app.config.public_url),
+        mcp_enabled: app.mcp_enabled(),
+        mcp_url: format!("{}/mcp", app.config.public_url),
     })
 }

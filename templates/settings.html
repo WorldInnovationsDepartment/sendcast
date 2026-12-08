@@ -27,6 +27,29 @@
   {% endfor %}
   </ul>
 </section>
+<section class="sect" id="mcp" aria-labelledby="mcp-head">
+  <div class="sect-head"><h2 id="mcp-head">MCP server</h2></div>
+  <p class="muted para">Lets Claude, Cursor and other MCP clients use every Sendcast command as a tool, with an API token. Turning it off stops <code>/mcp</code> and <code>sendcast mcp</code>; the API still answers to tokens.</p>
+  <dl class="facts">
+    <dt>State</dt><dd><span id="mcp-state" class="badge{% if mcp_enabled %} ok{% else %} caution{% endif %}">{% if mcp_enabled %}on{% else %}off{% endif %}</span><button type="button" class="secondary" id="mcp-toggle" data-enabled="{{ mcp_enabled }}">{% if mcp_enabled %}Turn off{% else %}Turn on{% endif %}</button></dd>
+    <dt>HTTP address</dt><dd><code id="mcp-url">{{ public_url }}/mcp</code></dd>
+  </dl>
+  <h3 class="snippet-head">Claude Desktop, Cursor and other clients</h3>
+  <pre class="snippet"><code id="mcp-stdio">{
+  "mcpServers": {
+    "sendcast": {
+      "command": "sendcast",
+      "args": ["mcp"],
+      "env": { "SENDCAST_URL": "{{ public_url }}" }
+    }
+  }
+}</code></pre>
+  <p class="muted para">Keep the API token in <code>~/.config/sendcast/token</code> (mode 600) on the machine that runs the client. <a href="https://github.com/WorldInnovationsDepartment/sendcast/blob/main/docs/mcp.md">More clients</a></p>
+  <h3 class="snippet-head">Claude Code, over HTTP</h3>
+  <pre class="snippet"><code id="mcp-http">claude mcp add --transport http sendcast \
+  {{ public_url }}/mcp \
+  --header "Authorization: Bearer &lt;token&gt;"</code></pre>
+</section>
 <section class="sect form-sect" aria-labelledby="password-head">
   <div class="sect-head"><h2 id="password-head">Password</h2></div>
   {% if let Some(m) = password_message %}<p class="para" role="status">{{ m }}</p>{% endif %}

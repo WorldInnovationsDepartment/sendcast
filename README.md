@@ -6,7 +6,7 @@
 </picture>
 
 **Schedule posts to 34 platforms from one small program you run yourself.**<br>
-On a Raspberry Pi or a cheap server. A web composer for people, a CLI for agents.
+On a Raspberry Pi or a cheap server. A web composer for people, a CLI and an MCP server for agents.
 
 [![CI](https://github.com/WorldInnovationsDepartment/sendcast/actions/workflows/ci.yml/badge.svg)](https://github.com/WorldInnovationsDepartment/sendcast/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/WorldInnovationsDepartment/sendcast)](https://github.com/WorldInnovationsDepartment/sendcast/releases)
@@ -104,6 +104,24 @@ sendcast help schedule-post      # inputs, defaults, an example, the output sche
 
 Point it at an instance with `SENDCAST_URL` and keep the API token in `~/.config/sendcast/token` (`chmod 600`). The CLI never takes a token as an argument, so it never lands in shell history or an agent's transcript. Give your agent [skills/sendcast/SKILL.md](skills/sendcast/SKILL.md) and the [CLI reference](docs/cli.md).
 
+### Works in Claude and Cursor
+
+Every command is also an MCP tool. Add this to Claude Desktop or Cursor, with the token in `~/.config/sendcast/token`:
+
+```json
+{
+  "mcpServers": {
+    "sendcast": {
+      "command": "sendcast",
+      "args": ["mcp"],
+      "env": { "SENDCAST_URL": "http://127.0.0.1:8484" }
+    }
+  }
+}
+```
+
+Or over HTTP, from Claude Code: `claude mcp add --transport http sendcast http://127.0.0.1:8484/mcp --header "Authorization: Bearer <token>"`. For an instance on a VM or another machine, use its [Tailscale Serve](docs/install.md#reach-it-from-your-phone-and-laptop-tailscale-serve) address, `https://<machine>.<tailnet>.ts.net`, in place of `http://127.0.0.1:8484`. The MCP server is on by default and can be turned off in Settings. See [docs/mcp.md](docs/mcp.md).
+
 ## Why Sendcast
 
 Most self-hosted schedulers are built for teams and need their own machine: a database server, a cache and workers next to the app. Sendcast is built for one person, or one person and their agents. It runs next to everything else on a Raspberry Pi, and keeps everything in one data folder you can back up with one command (`sendcast backup`).
@@ -132,6 +150,7 @@ Found a vulnerability? Please report it privately, as [SECURITY.md](SECURITY.md)
 | [Configuration](docs/configuration.md) | Environment variables and the settings file |
 | [Platforms](docs/connectors/README.md) | All 34 connectors, what each needs and how to set it up |
 | [Command line](docs/cli.md) | Every command, for people and agents |
+| [MCP server](docs/mcp.md) | Using Sendcast from Claude, Cursor and other MCP clients |
 | [Backup](docs/backup.md) | What an instance is made of, backup and moving |
 | [Security](docs/security.md) | The security limits of this version |
 | [Footprint](docs/footprint.md) | Binary size and measured memory |

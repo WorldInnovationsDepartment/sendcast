@@ -222,5 +222,9 @@ document.addEventListener('DOMContentLoaded', () => {
       e.preventDefault();
       try { await api('set-time-zone', formData(tz)); flash('Saved'); } catch (err) { flash(problems(err)[0].message, true); }
     });
+    const mcp = document.getElementById('mcp-toggle');
+    mcp.addEventListener('click', async () => {
+      try { await api('set-mcp-server', { enabled: mcp.dataset.enabled !== 'true' }); location.reload(); } catch (err) { flash(problems(err)[0].message, true); }
+    });
   });
 });

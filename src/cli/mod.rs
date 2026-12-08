@@ -64,6 +64,10 @@ pub fn tools() -> Value {
         ("backup", "Write a consistent copy of the database: sendcast backup <file>"),
         ("token", "Manage API tokens on this machine: sendcast token create <name> | list | revoke <id>"),
         ("setup-link", "Print a fresh one-time link to finish first-run setup on this machine"),
+        (
+            "mcp",
+            "Serve every command as an MCP tool over standard input and output, for Claude, Cursor and other MCP clients",
+        ),
         ("tools", "List every command"),
         ("help", "Show one command's inputs, defaults, allowed values and an example"),
     ] {
@@ -360,7 +364,7 @@ pub async fn run_op(target: &Target, op: &Op, input: Value) -> Result<Value, Err
 }
 
 /// A running instance on this data directory sleeps until its next known due time; tell it to look again.
-async fn wake_local_instance(app: &Arc<App>) {
+pub(crate) async fn wake_local_instance(app: &Arc<App>) {
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(1)).build();
     if let Ok(c) = client {
         let _ = c.post(format!("http://{}/wake", app.config.listen)).send().await;
@@ -451,7 +455,33 @@ pub fn token_command(args: &[String]) -> Result<Value, Error> {
     }
 }
 
-const USAGE: &str = "usage: sendcast serve | tools | help [command] | <command> [--flag value ...] | token create <name>|list|revoke <id> | backup <file> | setup-link | --version";
+const USAGE: &str = "usage: sendcast serve | tools | help [command] | <command> [--flag value ...] | token create <name>|list|revoke <id> | backup <file> | setup-link | mcp | --version";
+
+/// `sendcast mcp`: an MCP server on standard input and output, on the instance named by
+/// `SENDCAST_URL` or on the local data directory. It takes no arguments.
+pub async fn mcp_command(args: &[String]) -> Result<(), Error> {
+    if let Some(a) = args.first() {
+        if TOKEN_FLAGS.iter().any(|t| a == t || a.starts_with(&format!("{t}="))) {
+            return Err(invalid(
+                "token_in_argument",
+                a.split('=').next(),
+                "API tokens are not accepted as arguments, so they never land in a client's config or an agent's transcript".into(),
+                Some("Put the token in SENDCAST_API_TOKEN or in the file ~/.config/sendcast/token (mode 600).".into()),
+            ));
+        }
+        return Err(invalid(
+            "bad_argument",
+            Some(a),
+            "sendcast mcp takes no arguments".into(),
+            Some("Point it at an instance with SENDCAST_URL; see docs/mcp.md.".into()),
+        ));
+    }
+    let exec = crate::mcp::stdio::exec_for(target_from_env()?).await?;
+    let input = tokio::io::BufReader::new(tokio::io::stdin());
+    crate::mcp::stdio::serve(exec.as_ref(), input, tokio::io::stdout())
+        .await
+        .map_err(|e| Error::internal(format!("standard input or output failed: {e}")))
+}
 
 /// `sendcast setup-link`: a fresh one-time setup link for the local data directory. The
 /// earlier link stops working. Creates nothing where there is no instance.
@@ -494,6 +524,12 @@ pub async fn main(args: Vec<String>) -> ExitCode {
         Some("backup") => backup(rest),
         Some("token") => token_command(rest),
         Some("setup-link") => setup_link_command(),
+        Some("mcp") => {
+            return match mcp_command(rest).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => print_err(&e),
+            };
+        }
         Some("tools") => Ok(tools()),
         Some("help" | "--help" | "-h") => match rest.first() {
             Some(name) => help(name),

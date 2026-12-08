@@ -815,3 +815,41 @@ async fn the_composer_renders_the_time_it_was_opened_with() {
     let html = page(format!("/compose/{post}?at=2027-01-20T09:00")).await;
     assert!(html.contains("id=\"when\" value=\"2027-01-16T10:00\""));
 }
+
+#[tokio::test]
+async fn settings_screen_shows_the_mcp_switch_and_client_configs() {
+    let (app, _d) = test_app().await;
+    let base = serve(app.clone()).await;
+    let cookie = signed_in(&app).await;
+    let http = client();
+    let page = |http: reqwest::Client, base: String, cookie: String| async move {
+        http.get(format!("{base}/settings"))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    };
+    let p = page(http.clone(), base.clone(), cookie.clone()).await;
+    assert!(p.contains(r#"<span id="mcp-state" class="badge ok">on</span>"#), "on by default");
+    assert!(p.contains(r#"id="mcp-toggle" data-enabled="true">Turn off</button>"#));
+    assert!(p.contains(r#""command": "sendcast","#) && p.contains(r#""args": ["mcp"],"#));
+    assert!(p.contains(&format!("<code id=\"mcp-url\">{}/mcp</code>", app.config.public_url)));
+    assert!(p.contains(&format!("--transport http sendcast \\\n  {}/mcp \\", app.config.public_url)));
+
+    // The button calls the operation from the page; the badge follows.
+    let r = http
+        .post(format!("{base}/api/v1/set-mcp-server"))
+        .header("cookie", &cookie)
+        .header("origin", &base)
+        .json(&json!({"enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let p = page(http, base, cookie).await;
+    assert!(p.contains(r#"<span id="mcp-state" class="badge caution">off</span>"#));
+    assert!(p.contains(r#"data-enabled="false">Turn on</button>"#));
+}

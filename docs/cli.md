@@ -19,7 +19,7 @@
 
 ## Local and remote mode
 
-1. **Remote mode.** With `SENDCAST_URL` set, every command calls that instance's API. The token comes from `SENDCAST_API_TOKEN` or the file `~/.config/sendcast/token` (or `SENDCAST_TOKEN_FILE`), which must be readable by its owner only (`chmod 600`). A token is never accepted as an argument, so it never lands in shell history or an agent's transcript. `stage-media --path` streams the local file to the instance.
+1. **Remote mode.** With `SENDCAST_URL` set, every command calls that instance's API. The token comes from `SENDCAST_API_TOKEN` or the file `~/.config/sendcast/token` (or `SENDCAST_TOKEN_FILE`), which must be readable by its owner only (`chmod 600`). A token is never accepted as an argument, so it never lands in shell history or an agent's transcript. `stage-media --path` streams the local file to the instance. For an instance on a VM or another machine behind Tailscale Serve, use its tailnet address: `export SENDCAST_URL=https://<machine>.<tailnet>.ts.net` ([install guide](install.md#reach-it-from-your-phone-and-laptop-tailscale-serve)).
 2. **Local mode.** Without `SENDCAST_URL`, commands open the data directory (`SENDCAST_DATA_DIR`) directly, without starting a scheduler. After a change, a running instance on the same directory is asked to look at its schedule again.
 
 ## Commands outside the API
@@ -33,6 +33,7 @@
 | `sendcast token list` / `token revoke <id>` | List or revoke tokens |
 | `sendcast backup <file>` | Write a consistent copy of the database while the instance runs |
 | `sendcast setup-link` | Print a fresh one-time link to finish first-run setup, on the local data directory. The earlier link stops working. Fails if setup is done, or if there is no instance in the data directory (it creates none) |
+| `sendcast mcp` | Serve every command as an MCP tool over standard input and output, for Claude, Cursor and other MCP clients; see [mcp.md](mcp.md) |
 | `sendcast --version` | Print the version |
 
 ## Operations
@@ -101,6 +102,7 @@
 |---|---|
 | `status` | Show the instance: version, addresses, counts, storage and the next due time |
 | `set-time-zone` | Change the time zone the composer shows times in |
+| `set-mcp-server` | Turn the MCP server (`/mcp` and `sendcast mcp`) on or off |
 
 ### Program
 
@@ -111,6 +113,7 @@
 | `token` | Manage API tokens on this machine: sendcast token create <name> | list | revoke <id> |
 | `tools` | List every command |
 | `help` | Show one command's inputs, defaults, allowed values and an example |
+| `mcp` | Serve every command as an MCP tool over standard input and output |
 
 ## For agents
 
