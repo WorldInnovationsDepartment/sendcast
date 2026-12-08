@@ -15,7 +15,7 @@ Each row is one platform Sendcast publishes to. Pick a platform, check what it n
 | [Moltbook](moltbook.md) | API key | An AI agent registered on Moltbook and claimed by its owner, and its API key | 10 min | The owner must claim the agent; one post every 30 minutes | Not yet verified in Sendcast |
 | [Telegram](telegram.md) | Bot token and chat | A Telegram bot from @BotFather that is an admin of your channel or group | 5 min | None | Not yet verified in Sendcast |
 | [Discord](discord.md) | Webhook address | A webhook in the channel (needs the Manage Webhooks permission) | 5 min | None | Not yet verified in Sendcast |
-| [Slack](slack.md) | Bot token and channel id | A Slack app installed in your workspace, its bot invited to the channel | 10 min | None; a workspace admin may need to approve the app | Not yet verified in Sendcast |
+| [Slack](slack.md) | Bot token and channel id | A Slack app installed in your workspace, its bot invited to the channel | 10 min | None; a workspace admin may need to approve the app | Verified |
 | [Bluesky](bluesky.md) | Handle and app password | A Bluesky account (bsky.social or your own PDS) and an app password | 2 min | None; video needs a verified email | Not yet verified in Sendcast |
 | [Farcaster](farcaster.md) | API key and signer | A Neynar API key (may need a paid plan) and a signer approved by your Farcaster account | 30 min | None; Neynar plan and credits | Not yet verified in Sendcast |
 | [Mastodon](mastodon.md) | Server address and access token | An account on any Mastodon server and an access token from its Development settings | 5 min | None | Not yet verified in Sendcast |
@@ -48,6 +48,7 @@ Setup times are estimates for someone doing it the first time.
 1. LinkedIn: https://www.linkedin.com/feed/update/urn:li:share:7535081260172578817/
 2. X: https://x.com/DanyloVorvul/status/2129315570591899972
 3. Site (git): https://danylovorvul.com/blog/meet-sendcast/, the article "4 GB of RAM to Schedule a Post", committed by Sendcast as 0951f7d in the site's repository
+4. Slack: a text message in a channel of the author's company workspace, published on 2026-12-08. The workspace is private, so there is no public link; see [First real posts](slack.md#first-real-posts)
 
 ## Never supported
 

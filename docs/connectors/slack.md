@@ -93,3 +93,13 @@ The documentation did not confirm:
 3. **The `x-oauth-scopes` header.** None of the pages mentions it. Slack sends it on Web API answers today; Sendcast reads it at connect when present and skips the scope check when absent.
 4. **When the share appears.** The documentation does not say whether `completeUploadExternal` waits for the share. Its example answer has no `shares`, so Sendcast reads them from `files.info` (scope `files:read`), and polls.
 5. **`files.info`'s scope and fields** were not fetched for this check; they follow the file object shown on the working-with-files page.
+
+## First real posts
+
+Published from the author's instance (Sendcast 0.2.0, aarch64 Linux) to a channel of the author's company workspace, with a bot token and the channel id.
+
+| Date | Post | Result |
+|---|---|---|
+| 2026-12-08 | Text message, no files | Published on the first attempt; Sendcast stored the message's `ts` and its permalink from `chat.getPermalink`. The workspace is private, so the link is not public |
+
+Files (`files.getUploadURLExternal` and `files.completeUploadExternal`) were not part of this post and are not yet checked against a real workspace.

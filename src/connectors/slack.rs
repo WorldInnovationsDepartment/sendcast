@@ -319,7 +319,10 @@ impl Connector for Slack {
             app_family: None,
             choose_accounts: false,
             guide: GUIDE.into(),
-            verification: Verification::Unverified,
+            verification: Verification::Verified {
+                date: "2026-12-08".into(),
+                guide_section: "First real posts".into(),
+            },
             references: vec![
                 "Postiz libraries/nestjs-libraries/src/integrations/social/slack.provider.ts (read at b4b7d80, 2026-12-05)".into(),
                 "siar rust/src/providers/chat.rs (read at b77f938, 2026-12-05)".into(),
