@@ -53,7 +53,7 @@ claude mcp add sendcast -e SENDCAST_URL=http://127.0.0.1:8484 -- sendcast mcp
 
 ## HTTP
 
-The instance serves MCP at `<public address>/mcp`, for example `http://127.0.0.1:8484/mcp`, over Streamable HTTP. It answers every request with plain JSON and keeps no session. Send the API token as `Authorization: Bearer <token>`. A signed-in browser session is not accepted, and a request from another site's page is refused.
+The instance serves MCP at `<public address>/mcp`, for example `http://127.0.0.1:8484/mcp`, over Streamable HTTP. It answers every request with plain JSON and keeps no session. Send the API token as `Authorization: Bearer <token>`. A signed-in browser session is not accepted. A request that carries an `Origin` header is refused unless it is the instance's public address (`SENDCAST_PUBLIC_URL`).
 
 ### Claude Code
 
@@ -106,7 +106,7 @@ Claude.ai connectors ask for OAuth, which Sendcast does not offer yet. Use the c
 
 A result comes back as the same JSON the CLI prints. A failed call is marked as an error and carries the CLI's `{"errors": [...]}`. Each error has a `code`, the `path` of the wrong input, a `message` and usually a `hint` naming the tool that fixes it. The posting workflow in [the agent skill](../skills/sendcast/SKILL.md) works the same way through MCP: list accounts, stage media, validate, then schedule.
 
-The server speaks protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`. It offers tools only: no resources, prompts or notifications.
+The server speaks protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`. It offers tools only: no resources, prompts or notifications. Batches of messages are answered, as `2025-03-26` requires. Over the command, a `ping` is answered while a long call such as a large upload is still running.
 
 ## Turning it off
 
@@ -116,7 +116,7 @@ The server speaks protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`.
 | Command line | `sendcast set-mcp-server --enabled false` (`--enabled true` to turn it back on) |
 | API | `POST /api/v1/set-mcp-server` with `{"enabled": false}` |
 
-`sendcast status` shows `mcp_enabled` and `mcp_url`. While MCP is off, `/mcp` answers 409 with the error `mcp_disabled`, and `sendcast mcp` prints that error and exits with status 5.
+`sendcast status` shows `mcp_enabled` and `mcp_url`. While MCP is off, `/mcp` answers 409 with the error `mcp_disabled`, and `sendcast mcp` prints that error and exits with status 5. A `sendcast mcp` that is already running refuses every tool call with the same error, so turning MCP off does not wait for the client to restart.
 
 The switch is a convenience, not a lock. An API token still opens the HTTP API and the CLI while MCP is off. To shut an agent out, revoke its token.
 

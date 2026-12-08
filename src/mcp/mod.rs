@@ -93,13 +93,26 @@ fn ok(id: Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
 
-/// Handle one JSON-RPC message. Returns the response, or `None` for a notification or a
-/// response sent by the client.
+/// Handle one JSON-RPC message or a batch of them (protocol 2025-03-26 has batches). Returns
+/// the response, or `None` when nothing needs an answer: a notification, a response sent by the
+/// client, or a batch of only those.
 pub async fn handle(msg: Value, exec: &dyn Exec) -> Option<Value> {
+    let Value::Array(items) = msg else { return handle_one(msg, exec).await };
+    if items.is_empty() {
+        return Some(rpc_error(Value::Null, -32600, "A batch must not be empty"));
+    }
+    let mut answers = Vec::new();
+    for item in items {
+        if let Some(a) = handle_one(item, exec).await {
+            answers.push(a);
+        }
+    }
+    (!answers.is_empty()).then_some(Value::Array(answers))
+}
+
+async fn handle_one(msg: Value, exec: &dyn Exec) -> Option<Value> {
     let Value::Object(obj) = msg else {
-        let what =
-            if msg.is_array() { "Batches are not supported" } else { "A message must be a JSON object" };
-        return Some(rpc_error(Value::Null, -32600, what));
+        return Some(rpc_error(Value::Null, -32600, "A message must be a JSON object"));
     };
     let id = obj.get("id").cloned();
     let Some(method) = obj.get("method").and_then(Value::as_str) else {
@@ -139,7 +152,8 @@ async fn call_tool(id: Value, params: &Value, exec: &dyn Exec) -> Value {
     };
     let input = match params.get("arguments") {
         None | Some(Value::Null) => json!({}),
-        Some(v) => v.clone(),
+        Some(v @ Value::Object(_)) => v.clone(),
+        Some(_) => return rpc_error(id, -32602, "Tool arguments must be a JSON object"),
     };
     let result = match exec.call(op, input).await {
         Ok(v) => {

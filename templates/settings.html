@@ -47,7 +47,7 @@
   <p class="muted para">Keep the API token in <code>~/.config/sendcast/token</code> (mode 600) on the machine that runs the client. <a href="https://github.com/WorldInnovationsDepartment/sendcast/blob/main/docs/mcp.md">More clients</a></p>
   <h3 class="snippet-head">Claude Code, over HTTP</h3>
   <pre class="snippet"><code id="mcp-http">claude mcp add --transport http sendcast \
-  {{ public_url }}/mcp \
+  {{ mcp_url_shell }} \
   --header "Authorization: Bearer &lt;token&gt;"</code></pre>
 </section>
 <section class="sect form-sect" aria-labelledby="password-head">

@@ -837,7 +837,14 @@ async fn settings_screen_shows_the_mcp_switch_and_client_configs() {
     assert!(p.contains(r#"id="mcp-toggle" data-enabled="true">Turn off</button>"#));
     assert!(p.contains(r#""command": "sendcast","#) && p.contains(r#""args": ["mcp"],"#));
     assert!(p.contains(&format!("<code id=\"mcp-url\">{}/mcp</code>", app.config.public_url)));
-    assert!(p.contains(&format!("--transport http sendcast \\\n  {}/mcp \\", app.config.public_url)));
+    // The URL is one quoted shell word (askama writes the quote as an entity).
+    let quoted = p
+        .contains(&format!("--transport http sendcast \\\n  &#39;{}/mcp&#39; \\", app.config.public_url))
+        || p.contains(&format!(
+            "--transport http sendcast \\\n  &#x27;{}/mcp&#x27; \\",
+            app.config.public_url
+        ));
+    assert!(quoted, "{p}");
 
     // The button calls the operation from the page; the badge follows.
     let r = http

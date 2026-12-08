@@ -13,7 +13,7 @@ use axum::routing::post;
 use serde_json::{Value, json};
 
 use super::{AppExec, PROTOCOL_VERSIONS, disabled_error, handle, parse_error};
-use crate::api::{ApiError, same_origin};
+use crate::api::ApiError;
 use crate::app::App;
 use crate::core::auth;
 use crate::error::{Error, ErrorKind, Problem};
@@ -58,8 +58,11 @@ async fn serve(State(app): State<Arc<App>>, req: Request) -> Response {
     if !app.mcp_enabled() {
         return ApiError(disabled_error()).into_response();
     }
-    // Against DNS rebinding: a browser page of another site never gets an answer.
-    if parts.headers.contains_key(header::ORIGIN) && !same_origin(&app, &parts.headers) {
+    // Against DNS rebinding: a browser page never gets an answer unless it is the instance's own,
+    // by its configured public address. The request's Host is not trusted for this.
+    if let Some(origin) = parts.headers.get(header::ORIGIN)
+        && origin.to_str().ok().map(|o| o.trim_end_matches('/')) != Some(app.config.public_url.as_str())
+    {
         return refused(
             StatusCode::FORBIDDEN,
             Problem::new("cross_site_request", "This request came from another site's page and was refused"),
