@@ -58,3 +58,20 @@ test('sign out ends the session', async ({ signedIn: page, instance }) => {
   await page.goto(instance.url + '/');
   await expect(page).toHaveURL(instance.url + '/signin');
 });
+
+test('the settings screen turns the MCP server off and on', async ({ signedIn: page, instance }) => {
+  await page.goto(instance.url + '/settings');
+  const state = page.locator('#mcp-state');
+  await expect(state).toHaveText('on');
+  await expect(page.locator('#mcp-stdio')).toContainText('"args": ["mcp"]');
+  await expect(page.locator('#mcp-url')).toHaveText(instance.url + '/mcp');
+  await page.getByRole('button', { name: 'Turn off' }).click();
+  await expect(state).toHaveText('off');
+  const r = await page.request.post(instance.url + '/mcp', {
+    headers: { authorization: 'Bearer ' + instance.token },
+    data: { jsonrpc: '2.0', id: 1, method: 'ping' },
+  });
+  expect(r.status()).toBe(409);
+  await page.getByRole('button', { name: 'Turn on' }).click();
+  await expect(state).toHaveText('on');
+});

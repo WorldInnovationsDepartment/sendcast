@@ -35,6 +35,7 @@ pub fn exposure_warning(config: &Config) -> Option<String> {
 pub fn router(app: Arc<App>) -> Router {
     let wake_app = app.clone();
     crate::api::router(app.clone())
+        .merge(crate::mcp::http::router(app.clone()))
         .merge(crate::web::router(app))
         .route(
             "/wake",

@@ -126,15 +126,38 @@ impl App {
         })
     }
 
+    /// Whether the MCP server (`/mcp` and `sendcast mcp`) is on. A new instance has no row, which
+    /// means on; only the value `false` turns it off.
+    pub fn mcp_enabled(&self) -> bool {
+        self.setting(MCP_SETTING).ok().flatten().is_none_or(|v| v != "false")
+    }
+
+    pub fn set_mcp_enabled(&self, on: bool) -> Result<()> {
+        self.set_setting(MCP_SETTING, if on { "true" } else { "false" })
+    }
+
     /// The redirect address a platform sends the browser back to after a login.
     pub fn redirect_uri(&self, connector: &str) -> String {
         format!("{}/connect/{connector}/callback", self.config.public_url)
     }
 }
 
+/// The `settings` key of the MCP switch.
+pub const MCP_SETTING: &str = "mcp_enabled";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mcp_is_on_by_default_and_can_be_turned_off_and_on() {
+        let (app, _d) = crate::testing::test_app().await;
+        assert!(app.mcp_enabled(), "a new instance has MCP on");
+        app.set_mcp_enabled(false).unwrap();
+        assert!(!app.mcp_enabled());
+        app.set_mcp_enabled(true).unwrap();
+        assert!(app.mcp_enabled());
+    }
 
     #[test]
     fn open_existing_creates_nothing_in_an_empty_place() {

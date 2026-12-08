@@ -101,6 +101,7 @@ pub const ACTIONS: &[(&str, Option<&str>)] = &[
     ("groups: membership", Some("update-group")),
     ("groups: delete", Some("delete-group")),
     ("settings: time zone", Some("set-time-zone")),
+    ("settings: turn the MCP server on or off", Some("set-mcp-server")),
     ("settings: status", Some("status")),
     ("settings: create API token", None), // a token is shown once, to the person; never returned by an operation
     ("settings: revoke API token", None), // part of the token screen; `sendcast token revoke` locally
@@ -1465,6 +1466,7 @@ struct SettingsPage {
     public_url: String,
     https: bool,
     time_zone: String,
+    mcp_enabled: bool,
     tokens: Vec<auth::ApiToken>,
     new_token: Option<String>,
     password_message: Option<String>,
@@ -1480,6 +1482,7 @@ fn settings_view(app: &App, new_token: Option<String>, password_message: Option<
             public_url: app.config.public_url.clone(),
             https: app.config.public_https(),
             time_zone: app.time_zone().name().into(),
+            mcp_enabled: app.mcp_enabled(),
             tokens: auth::list_tokens(app).unwrap_or_default(),
             new_token,
             password_message,

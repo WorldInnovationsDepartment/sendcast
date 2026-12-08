@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::error::{Error, Problem, Result};
 
 mod defs;
+pub use defs::SET_MCP_SERVER;
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type Handler = Arc<dyn Fn(Arc<App>, Value) -> BoxFuture<Result<Value>> + Send + Sync>;

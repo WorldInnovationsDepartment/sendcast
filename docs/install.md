@@ -2,7 +2,7 @@
 
 Sendcast is one binary. It keeps everything (database, secret key, media) in one data directory and listens on `127.0.0.1:8484`, so by default nothing outside the machine can reach it. Read `docs/security.md` before you make it reachable from other devices.
 
-## Linux with systemd (a Raspberry Pi or a small server)
+## Linux with systemd (a Raspberry Pi, a VM or a small server)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/main/install.sh | sh
@@ -91,6 +91,7 @@ Tailscale Serve gives the instance an `https` address that only your own devices
    ```
 
 5. Open the setup link on any device on the tailnet and choose your password.
+6. On your laptop, point the CLI and MCP clients at the same address: `SENDCAST_URL=https://<machine>.<tailnet>.ts.net`, with an API token in `~/.config/sendcast/token`. See [the CLI](cli.md#local-and-remote-mode) and [the MCP server](mcp.md).
 
 ## Container
 
@@ -101,6 +102,15 @@ docker logs sendcast 2>&1 | grep -A1 'First start'
 ```
 
 The image holds only the static binary and CA certificates, for `linux/amd64` and `linux/arm64`. Keep the `127.0.0.1:` in `-p` so the port is not open to the network.
+
+To reach it from your other devices, publish the port with [Tailscale Serve](#reach-it-from-your-phone-and-laptop-tailscale-serve) as above (`sudo tailscale serve --bg 8484` on the host) and give the container its address. Platform logins and the secure cookie depend on it:
+
+```sh
+docker run -d --name sendcast -p 127.0.0.1:8484:8484 -v sendcast-data:/data \
+  -e SENDCAST_TIME_ZONE=Europe/Kyiv \
+  -e SENDCAST_PUBLIC_URL=https://<machine>.<tailnet>.ts.net \
+  ghcr.io/worldinnovationsdepartment/sendcast:latest
+```
 
 ## From source
 

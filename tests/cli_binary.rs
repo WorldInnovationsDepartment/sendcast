@@ -140,3 +140,65 @@ fn setup_link_uses_the_public_address_from_the_settings_file() {
     assert_eq!(r.code, 0, "{:?}", r.err);
     assert!(r.out["setup_link"].as_str().unwrap().starts_with("https://pi.example.ts.net/setup?token="));
 }
+
+/// `sendcast mcp` with a scripted session on standard input.
+fn mcp_session(dir: &std::path::Path, args: &[&str], input: &str) -> (i32, String, String) {
+    use std::io::Write;
+    let mut c = Command::new(env!("CARGO_BIN_EXE_sendcast"));
+    c.arg("mcp")
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", dir)
+        .env("SENDCAST_DATA_DIR", dir.join("data"))
+        .env("SENDCAST_LISTEN", "127.0.0.1:9")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let o = child.wait_with_output().unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8(o.stdout).unwrap(),
+        String::from_utf8(o.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn mcp_command_writes_only_protocol_messages_and_honours_the_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let session = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}"#,
+    ]
+    .join("\n");
+    let (code, out, err) = mcp_session(d, &[], &session);
+    assert_eq!(code, 0, "{err}");
+    let lines: Vec<Value> =
+        out.lines().map(|l| serde_json::from_str(l).expect("only JSON-RPC on standard output")).collect();
+    assert_eq!(lines.len(), 3, "{out}");
+    assert!(lines.iter().all(|l| l["jsonrpc"] == "2.0"));
+    assert_eq!(lines[0]["result"]["serverInfo"]["name"], "sendcast");
+    assert!(lines[1]["result"]["tools"].as_array().unwrap().len() > 30);
+    assert_eq!(lines[2]["result"]["structuredContent"]["mcp_enabled"], true);
+
+    // A token as an argument is refused, and not echoed.
+    let (code, out, err) = mcp_session(d, &["--token=sct_secret"], "");
+    assert_ne!(code, 0);
+    assert!(out.is_empty());
+    assert!(err.contains("token_in_argument") && !err.contains("sct_secret"), "{err}");
+
+    // Switched off: the command refuses to start, with the hint to turn it on.
+    let r = sendcast(d, &[], &["set-mcp-server", "--enabled", "false"]);
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    let (code, out, err) = mcp_session(d, &[], &session);
+    assert_eq!(code, 5);
+    assert!(out.is_empty());
+    assert!(err.contains("mcp_disabled") && err.contains("--enabled true"), "{err}");
+    sendcast(d, &[], &["set-mcp-server", "--enabled", "true"]);
+    assert_eq!(mcp_session(d, &[], &session).0, 0);
+}

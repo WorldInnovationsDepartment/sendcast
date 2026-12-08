@@ -7,7 +7,7 @@
 
 **A social media scheduler for one person, small enough to forget it is running.**<br>
 34 platforms from one small program you run yourself: on a Raspberry Pi, a cheap server, or your Mac, where you will not notice it.<br>
-A web composer for you, a CLI for your agents.
+A web composer for you, a CLI and an MCP server for your agents.
 
 [![CI](https://github.com/WorldInnovationsDepartment/sendcast/actions/workflows/ci.yml/badge.svg)](https://github.com/WorldInnovationsDepartment/sendcast/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/WorldInnovationsDepartment/sendcast)](https://github.com/WorldInnovationsDepartment/sendcast/releases)
@@ -32,7 +32,7 @@ A web composer for you, a CLI for your agents.
 3. **One post, many accounts.** Write once; any account can carry its own text, media and options. Groups ("Personal", "Music") pick their accounts in one click.
 4. **No double posts.** Retries, token refresh, and no double posting after a crash or restart.
 5. **34 platforms.** LinkedIn, X, Mastodon, Bluesky, Threads, Telegram, YouTube, WordPress, your own static site and more. LinkedIn and X are verified with real posts; the other 32 are waiting for their first. [The catalogue](docs/connectors/README.md) says what each platform needs before you start. Post through an unverified one, tell us how it went, and you are in the credits.
-6. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out.
+6. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out, and an MCP tool for Claude, Cursor and other clients.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/composer-dark.png">
@@ -107,6 +107,24 @@ sendcast help schedule-post      # inputs, defaults, an example, the output sche
 
 Point it at an instance with `SENDCAST_URL` and keep the API token in `~/.config/sendcast/token` (`chmod 600`). The CLI never takes a token as an argument, so it never lands in shell history or an agent's transcript. Give your agent [skills/sendcast/SKILL.md](skills/sendcast/SKILL.md) and the [CLI reference](docs/cli.md).
 
+### Works in Claude and Cursor
+
+Every command is also an MCP tool. Add this to Claude Desktop or Cursor, with the token in `~/.config/sendcast/token`:
+
+```json
+{
+  "mcpServers": {
+    "sendcast": {
+      "command": "sendcast",
+      "args": ["mcp"],
+      "env": { "SENDCAST_URL": "http://127.0.0.1:8484" }
+    }
+  }
+}
+```
+
+Or over HTTP, from Claude Code: `claude mcp add --transport http sendcast http://127.0.0.1:8484/mcp --header "Authorization: Bearer <token>"`. For an instance on a VM or another machine, use its [Tailscale Serve](docs/install.md#reach-it-from-your-phone-and-laptop-tailscale-serve) address, `https://<machine>.<tailnet>.ts.net`, in place of `http://127.0.0.1:8484`. The MCP server is on by default and can be turned off in Settings. See [docs/mcp.md](docs/mcp.md).
+
 ## Why Sendcast
 
 I wanted to schedule my own posts without launching a monster. The open-source schedulers I found are built for teams and agencies, and they need their own machine: a database server, a cache and workers next to the app. That is overkill for one person. So the question became: what if it ran on a Raspberry Pi, or was so small that on a Mac it stays unnoticed, and it still works?
@@ -150,6 +168,7 @@ Found a vulnerability? Please report it privately, as [SECURITY.md](SECURITY.md)
 | [Configuration](docs/configuration.md) | Environment variables and the settings file |
 | [Platforms](docs/connectors/README.md) | All 34 connectors, what each needs and how to set it up |
 | [Command line](docs/cli.md) | Every command, for people and agents |
+| [MCP server](docs/mcp.md) | Using Sendcast from Claude, Cursor and other MCP clients |
 | [Backup](docs/backup.md) | What an instance is made of, backup and moving |
 | [Security](docs/security.md) | The security limits of this version |
 | [Footprint](docs/footprint.md) | Binary size and measured memory |

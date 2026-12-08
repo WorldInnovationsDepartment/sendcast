@@ -13,6 +13,7 @@ pub mod core;
 pub mod error;
 pub mod links;
 pub mod logging;
+pub mod mcp;
 pub mod media;
 pub mod ops;
 pub mod scheduler;
