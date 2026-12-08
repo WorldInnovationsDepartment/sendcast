@@ -33,7 +33,7 @@
 ## 7. Integration checks
 
 - [x] 7.1 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`; verify all pass
-- [ ] 7.2 Connect a real client (`claude mcp add` with the stdio command against a local instance), list tools and run `status`; verify the answer matches `sendcast status`
+- [x] 7.2 Connect a real client (`claude mcp add` with the stdio command against a local instance), list tools and run `status`; verify the answer matches `sendcast status`
 
 ## Workflow follow-up
 
