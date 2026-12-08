@@ -152,6 +152,14 @@ Checked on 2026-12-05. The pages showed no last-updated date.
 
 The status GitHub returns when a branch update is not a fast-forward is not stated on the refs page. The connector treats both 409 and 422 from the move as "the branch moved" and rebuilds, which is safe because it never forces.
 
-## Real article still to publish
+## First real posts
 
-Task 12.6 of the first change, not yet run. This needs the author's token: publish one article with an image and a video to a test branch of the site's repository, build the site from that branch locally, and record the result here.
+Recorded for task 12.6 of the first change.
+
+Published from the author's instance on a Raspberry Pi (aarch64, Debian 13, Sendcast 78381f0) to the `main` branch of the site's repository.
+
+| Date | Post | Result |
+|---|---|---|
+| 2026-12-06 | Article with a cover image and a video | Published: https://danylovorvul.com/blog/meet-sendcast/ (commit 0951f7d in WorldInnovationsDepartment/danylovorvul.com) |
+
+The token login and the commit through the Git Data API worked as described above: one commit added the article, its cover and its video.

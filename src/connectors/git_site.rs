@@ -865,7 +865,10 @@ impl Connector for GitSite {
             app_family: None,
             choose_accounts: false,
             guide: "docs/connectors/git-site.md".into(),
-            verification: Verification::Unverified,
+            verification: Verification::Verified {
+                date: "2026-12-06".into(),
+                guide_section: "First real posts".into(),
+            },
             references: vec!["none: a Sendcast-specific connector with no counterpart in Postiz or siar".into()],
             hosts: vec!["api.github.com".into()],
         }
