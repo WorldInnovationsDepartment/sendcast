@@ -193,6 +193,6 @@ Thanks to everyone who helped make Sendcast better:
 
 ## Licence
 
-AGPL-3.0-only. Sendcast is written from scratch; [Postiz](https://github.com/gitroomhq/postiz-app) and [siar](https://github.com/dzulfikar08/siar) were studied for architecture and platform behaviour only.
+AGPL-3.0-only. Sendcast is written from scratch;
 
 The web screens embed a Latin subset of [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (regular and semibold), licensed under the SIL Open Font License 1.1; the licence text ships beside the fonts in `static/fonts/OFL.txt`.
