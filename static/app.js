@@ -222,6 +222,35 @@ document.addEventListener('DOMContentLoaded', () => {
       e.preventDefault();
       try { await api('set-time-zone', formData(tz)); flash('Saved'); } catch (err) { flash(problems(err)[0].message, true); }
     });
+    // Image generation: keys, CLI paths and the default, through the same operations as the CLI.
+    const images = document.getElementById('images');
+    const imageFail = (err) => showErrors('image-errors', err);
+    images.querySelectorAll('input[name="image-default"]').forEach((r) => r.addEventListener('change', async () => {
+      try {
+        await api('set-image-provider', { provider: r.value, default: true });
+        showErrors('image-errors', { errors: [] });
+        flash('Default image provider: ' + r.closest('label').textContent.trim());
+      } catch (err) { imageFail(err); }
+    }));
+    images.querySelectorAll('form[data-image-key]').forEach((f) => f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('set-image-provider', { provider: f.dataset.imageKey, api_key: f.elements.api_key.value });
+        f.reset();
+        location.reload();
+      } catch (err) { imageFail(err); }
+    }));
+    images.querySelectorAll('form[data-image-command]').forEach((f) => f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('set-image-provider', { provider: f.dataset.imageCommand, command: f.elements.command.value });
+        location.reload();
+      } catch (err) { imageFail(err); }
+    }));
+    images.querySelectorAll('[data-image-remove]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Remove the saved key?')) return;
+      try { await api('remove-image-provider', { provider: b.dataset.imageRemove }); location.reload(); } catch (err) { imageFail(err); }
+    }));
     const mcp = document.getElementById('mcp-toggle');
     mcp.addEventListener('click', async () => {
       try { await api('set-mcp-server', { enabled: mcp.dataset.enabled !== 'true' }); location.reload(); } catch (err) { flash(problems(err)[0].message, true); }

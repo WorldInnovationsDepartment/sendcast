@@ -286,7 +286,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  let images = null; // the image panel, set up below
   function render() {
+    if (images) images.redraw();
     chips();
     targetsBox.replaceChildren(...state.selected.map(card));
     renderPreviews();
@@ -337,7 +339,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function insertButtons(acc, box, inserts) {
     if (!box) return;
     const nameOf = (id) => (media[id] || {}).name || id;
-    box.replaceChildren(...inserts.flatMap((s) => {
+    const gen = takesCover(acc) ? [el('button', { type: 'button', class: 'secondary small', 'data-generate-cover': acc,
+      onclick: () => images.open({ shape: 'wide' }) }, 'Generate cover')] : [];
+    box.replaceChildren(...gen, ...inserts.flatMap((s) => {
       const f = media[s.media_id] || {};
       const out = [el('button', { type: 'button', class: 'secondary small', 'data-insert': s.media_id, title: s.address, onclick: () => insertInto(acc, s.text) }, 'Insert ' + nameOf(s.media_id))];
       if ((f.kind || (f.mime || '').split('/')[0]) === 'image') {
@@ -423,6 +427,266 @@ document.addEventListener('DOMContentLoaded', () => {
       try { await api('cancel-post', { post_id: state.postId }); location.href = '/calendar'; } catch (err) { flash(problems(err)[0].message, true); }
     } }, 'Cancel post'));
   }
+
+  // ---- image generation (docs/images.md): one inline panel in the shared section, outside the
+  // target cards, which render() rebuilds. A run is a job on the instance, polled every 2 s; its id
+  // is kept in sessionStorage so a reload picks it up again.
+  function takesCover(acc) {
+    const a = accounts[acc];
+    const c = a && connectors[a.connector];
+    return !!(c && c.options_schema && c.options_schema.properties && c.options_schema.properties.cover);
+  }
+  function hasTitle(acc) {
+    const a = accounts[acc];
+    const c = a && connectors[a.connector];
+    return !!(c && c.options_schema && c.options_schema.properties && c.options_schema.properties.title);
+  }
+
+  images = (() => {
+    const JOB = 'sendcast-image-job';
+    const RESULTS = 'sendcast-image-results';
+    const opener = document.getElementById('gen-open');
+    const panel = document.getElementById('gen-panel');
+    let providers = boot.image_providers || [];
+    let results = [];
+    try { results = JSON.parse(sessionStorage.getItem(RESULTS) || '[]'); } catch (_) { results = []; }
+    for (const r of results) if (r.media) media[r.media.id] = r.media;
+    const SKILL = 'sendcast-image-skill';
+    const ui = { prompt: '', shape: 'wide', provider: '', skill: localStorage.getItem(SKILL) || '' };
+    let running = null; // { id, started (ms), typical, provider }
+    let poller = null;
+    let ticker = null;
+
+    const ready = () => providers.filter((p) => p.ready);
+    const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    const coverAccs = () => state.selected.filter(takesCover);
+
+    function suggestion() {
+      const titled = state.selected.find((acc) => hasTitle(acc) && (state.options[acc] || {}).title);
+      const title = titled ? state.options[titled].title : '';
+      const own = titled && state.own[titled] ? state.own[titled][0].text : '';
+      const text = (state.text || own || '').trim();
+      const first = (text.match(/^[\s\S]*?[.!?](\s|$)/) || [text])[0].replace(/\s+/g, ' ').trim().slice(0, 240);
+      if (!title && !first) return '';
+      const parts = [];
+      parts.push(title ? `Cover image for a blog post titled "${title}".` : 'Image for a post.');
+      if (first) parts.push(`The post begins: "${first}"`);
+      parts.push('Calm, editorial illustration. No text or letters in the image.');
+      return parts.join(' ');
+    }
+
+    function open(opts) {
+      if (opts && opts.shape) ui.shape = opts.shape;
+      if (!ui.prompt.trim()) ui.prompt = suggestion();
+      panel.hidden = false;
+      opener.setAttribute('aria-expanded', 'true');
+      draw();
+      const p = panel.querySelector('#gen-prompt');
+      if (p) p.focus(); else { const l = panel.querySelector('a'); if (l) l.focus(); }
+      if (opts && opts.shape) panel.scrollIntoView({ block: 'nearest' });
+    }
+    function close() {
+      panel.hidden = true;
+      opener.setAttribute('aria-expanded', 'false');
+      opener.focus();
+    }
+    opener.addEventListener('click', () => { if (panel.hidden) open(); else close(); });
+
+    function say(text) { const s = panel.querySelector('#gen-status'); if (s) s.textContent = text; }
+
+    // Redraw the panel, keeping focus where it was (or on the prompt when that control is gone).
+    function draw() {
+      const had = panel.contains(document.activeElement) ? document.activeElement.id || 'gen-prompt' : null;
+      paint();
+      if (had) {
+        const back = panel.querySelector('#' + CSS.escape(had));
+        const target = back && !back.disabled ? back : panel.querySelector('#gen-prompt');
+        if (target) target.focus();
+      }
+    }
+    function paint() {
+      const list = ready();
+      if (!list.length && !running) {
+        panel.replaceChildren(
+          el('h3', { id: 'gen-head', class: 'gen-head' }, 'Generate image'),
+          el('p', { class: 'para', 'data-gen-empty': '' }, 'No image provider is set up yet. Enter an OpenAI or Google key, or use the codex or agy CLI on this machine. ',
+            el('a', { href: '/settings#images', target: '_blank', rel: 'noopener' }, 'Set up in Settings'),
+            ' (opens in a new tab, so this post stays as it is).'),
+          el('div', { class: 'actions' }, el('button', { type: 'button', class: 'secondary', onclick: close }, 'Close')));
+        return;
+      }
+      if (!list.some((p) => p.provider === ui.provider)) ui.provider = (list.find((p) => p.default) || list[0] || {}).provider || '';
+      const chosen = list.find((p) => p.provider === ui.provider);
+      const prompt = el('textarea', { id: 'gen-prompt', rows: 3, placeholder: 'Describe the image, for example: flat illustration of paper planes over a teal sea, no text',
+        oninput: (e) => { ui.prompt = e.target.value; },
+        onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); } } });
+      prompt.value = ui.prompt;
+      const shape = el('fieldset', { class: 'gen-shape' }, el('legend', {}, 'Shape'),
+        [['wide', 'Wide'], ['square', 'Square'], ['tall', 'Tall']].map(([v, label]) => el('label', { class: 'small' },
+          el('input', { type: 'radio', name: 'gen-shape', value: v, checked: ui.shape === v || null, onchange: () => { ui.shape = v; } }), ' ' + label)));
+      const who = list.length > 1
+        ? el('label', { for: 'gen-provider' }, 'With', el('select', { id: 'gen-provider', onchange: (e) => { ui.provider = e.target.value; draw(); } },
+          list.map((p) => el('option', { value: p.provider, selected: p.provider === ui.provider || null }, p.name + (p.kind === 'command' ? ' (1 to 2 min)' : '')))))
+        : el('p', { class: 'muted small', 'data-gen-provider': chosen.provider }, 'With ' + chosen.name + ', which ' + chosen.typical + '.');
+      // codex can be told to use one of its skills (docs/images.md); the last choice is remembered.
+      const skills = (chosen && chosen.skills) || [];
+      if (ui.skill && !skills.some((k) => k.name === ui.skill)) ui.skill = '';
+      const picked = skills.find((k) => k.name === ui.skill);
+      const skill = skills.length
+        ? el('div', { class: 'gen-skill' },
+          el('label', { for: 'gen-skill' }, 'Codex skill',
+            el('select', { id: 'gen-skill', 'aria-describedby': 'gen-skill-about', onchange: (e) => { ui.skill = e.target.value; localStorage.setItem(SKILL, ui.skill); draw(); } },
+              el('option', { value: '', selected: !ui.skill || null }, 'None: its own image tool'),
+              skills.map((k) => el('option', { value: k.name, selected: k.name === ui.skill || null }, '$' + k.name)))),
+          el('p', { class: 'hint small', id: 'gen-skill-about' }, picked ? picked.description : 'Name a skill to have codex follow it, for example your own cover style.'))
+        : null;
+      const goBtn = el('button', { type: 'button', id: 'gen-go', 'aria-busy': running ? 'true' : null, disabled: running ? true : null, onclick: go }, running ? 'Generating…' : 'Generate');
+      const progress = el('div', { class: 'gen-progress', id: 'gen-progress', hidden: running ? null : true },
+        el('progress', { 'aria-label': 'Generating the image' }),
+        el('span', { class: 'mono', id: 'gen-elapsed', 'aria-hidden': 'true' }, running ? fmt((Date.now() - running.started) / 1000) : '0:00'),
+        el('span', { class: 'small muted' }, running ? `${running.name} ${running.typical}. You can keep writing.` : ''));
+      panel.replaceChildren(
+        el('h3', { id: 'gen-head', class: 'gen-head' }, 'Generate image'),
+        el('label', { for: 'gen-prompt' }, 'Prompt', el('span', { class: 'hint small' }, ' Only this text is sent to the provider.')),
+        prompt,
+        el('div', { class: 'row wrap' }, el('button', { type: 'button', class: 'secondary small', id: 'gen-refill', onclick: () => { ui.prompt = suggestion(); draw(); panel.querySelector('#gen-prompt').focus(); } }, 'Refill from post')),
+        shape, who, ...(skill ? [skill] : []),
+        el('div', { class: 'actions' }, goBtn, el('button', { type: 'button', class: 'secondary', onclick: close }, 'Close')),
+        progress,
+        el('p', { class: 'visually-hidden', role: 'status', id: 'gen-status' }),
+        el('div', { class: 'errors', role: 'alert', id: 'gen-errors' }),
+        el('div', { class: 'gen-results', id: 'gen-results' }, results.map(result)));
+    }
+
+    function result(r) {
+      const m = r.media;
+      const kept = state.media.some((x) => x.id === m.id);
+      const covers = coverAccs();
+      const isCover = covers.length && covers.every((acc) => (state.options[acc] || {}).cover === m.id);
+      const anyCover = covers.some((acc) => (state.options[acc] || {}).cover);
+      const label = covers.length ? (isCover ? 'Cover' : anyCover ? 'Replace cover' : 'Keep as cover') : (kept ? 'Added' : 'Add to post');
+      const src = '/media/' + encodeURIComponent(m.id);
+      return el('figure', { class: 'gen-result', 'data-media-id': m.id },
+        el('a', { class: 'thumb', href: src, target: '_blank', rel: 'noopener', 'aria-label': 'Open ' + m.name },
+          el('img', { src, alt: '', width: m.width || null, height: m.height || null })),
+        el('figcaption', { class: 'small muted' }, (m.width && m.height ? m.width + ' × ' + m.height + ' · ' : '') + r.provider_name),
+        el('div', { class: 'row wrap' },
+          el('button', { type: 'button', class: 'small', 'data-keep': m.id, disabled: (covers.length ? isCover : kept) || null, onclick: () => keep(m) }, label),
+          el('button', { type: 'button', class: 'secondary small', disabled: running ? true : null, onclick: go }, 'Try again'),
+          el('button', { type: 'button', class: 'secondary small', onclick: () => discard(m.id) }, 'Discard')));
+    }
+
+    function saveResults() { try { sessionStorage.setItem(RESULTS, JSON.stringify(results)); } catch (_) { /* full */ } }
+
+    function keep(m) {
+      media[m.id] = m;
+      if (!state.media.some((x) => x.id === m.id)) state.media.push({ id: m.id });
+      const covers = coverAccs();
+      for (const acc of covers) {
+        (state.options[acc] || (state.options[acc] = {})).cover = m.id;
+        const own = state.own[acc];
+        if (own && own[0] && !own[0].media.some((x) => x.id === m.id)) own[0].media.push({ id: m.id });
+      }
+      renderSharedMedia();
+      render();
+      draw();
+      flash(covers.length ? 'Set as the cover' : 'Added to the post');
+    }
+    function discard(id) {
+      results = results.filter((r) => r.media.id !== id);
+      saveResults();
+      draw();
+      const p = panel.querySelector('#gen-prompt');
+      if (p) p.focus();
+    }
+
+    async function go() {
+      if (running) return;
+      const body = { prompt: ui.prompt, shape: ui.shape, wait: false };
+      if (ui.provider) body.provider = ui.provider;
+      const chosen = ready().find((p) => p.provider === ui.provider);
+      if (ui.skill && chosen && (chosen.skills || []).some((k) => k.name === ui.skill)) body.skill = ui.skill;
+      showErrors(panel.querySelector('#gen-errors'), { errors: [] });
+      try {
+        const job = await api('generate-image', body);
+        follow(job);
+        say('Generating the image with ' + job.provider_name + '.');
+      } catch (err) {
+        showErrors(panel.querySelector('#gen-errors'), err);
+      }
+    }
+
+    function follow(job) {
+      running = { id: job.id, started: Date.now() - (job.elapsed_secs || 0) * 1000, typical: job.typical, name: job.provider_name };
+      sessionStorage.setItem(JOB, job.id);
+      draw();
+      clearInterval(ticker);
+      ticker = setInterval(() => { const e = panel.querySelector('#gen-elapsed'); if (e && running) e.textContent = fmt((Date.now() - running.started) / 1000); }, 1000);
+      clearTimeout(poller);
+      poller = setTimeout(poll, 2000);
+    }
+
+    function stop() {
+      running = null;
+      sessionStorage.removeItem(JOB);
+      clearInterval(ticker);
+      clearTimeout(poller);
+    }
+
+    async function poll() {
+      if (!running) return;
+      let job;
+      try {
+        job = await api('get-image-job', { job_id: running.id });
+      } catch (err) {
+        const lost = problems(err)[0] || {};
+        stop();
+        draw();
+        showErrors(panel.querySelector('#gen-errors'), lost.code === 'unknown_image_job'
+          ? { errors: [{ code: 'image_run_lost', message: 'The run was lost, probably because the instance restarted.', hint: 'Generate again; the prompt is kept.' }] }
+          : err);
+        return;
+      }
+      if (job.state === 'running') { poller = setTimeout(poll, 2000); return; }
+      const inside = panel.contains(document.activeElement);
+      stop();
+      if (job.state === 'done') {
+        media[job.media.id] = job.media;
+        results = [{ media: job.media, provider_name: job.provider_name + (job.skill ? ' · $' + job.skill : '') }, ...results.filter((r) => r.media.id !== job.media.id)].slice(0, 4);
+        saveResults();
+        draw();
+        say('Image ready.');
+        if (document.hidden && !document.title.startsWith('Image ready')) document.title = 'Image ready · ' + document.title;
+        if (inside) { const k = panel.querySelector('[data-keep]'); if (k) k.focus(); }
+      } else {
+        draw();
+        say('The image could not be generated.');
+        showErrors(panel.querySelector('#gen-errors'), { errors: job.errors });
+      }
+    }
+
+    document.addEventListener('visibilitychange', async () => {
+      if (!document.hidden) {
+        document.title = document.title.replace(/^Image ready · /, '');
+        try { providers = await api('list-image-providers', {}); if (!panel.hidden && !running) draw(); } catch (_) { /* keep the old list */ }
+      }
+    });
+
+    // A run started before a reload: show it again.
+    const pending = sessionStorage.getItem(JOB);
+    if (pending) {
+      panel.hidden = false;
+      opener.setAttribute('aria-expanded', 'true');
+      api('get-image-job', { job_id: pending }).then((job) => {
+        follow(job);
+        if (job.state !== 'running') { clearTimeout(poller); poll(); }
+      }, () => { sessionStorage.removeItem(JOB); draw(); showErrors(panel.querySelector('#gen-errors'), { errors: [{ code: 'image_run_lost', message: 'The run was lost, probably because the instance restarted.', hint: 'Generate again.' }] }); });
+    } else if (results.length) {
+      // Results from before a reload stay offered until discarded.
+    }
+
+    return { open, redraw: () => { if (!panel.hidden) draw(); } };
+  })();
 
   renderSharedMedia();
   render();

@@ -11,6 +11,7 @@ pub mod config;
 pub mod connectors;
 pub mod core;
 pub mod error;
+pub mod images;
 pub mod links;
 pub mod logging;
 pub mod mcp;

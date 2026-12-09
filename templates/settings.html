@@ -50,6 +50,28 @@
   {{ mcp_url_shell }} \
   --header "Authorization: Bearer &lt;token&gt;"</code></pre>
 </section>
+<section class="sect" id="images" aria-labelledby="images-head">
+  <div class="sect-head"><h2 id="images-head">Image generation</h2></div>
+  <p class="muted para">Generate covers and other images while writing a post. Only the prompt you write is sent to the provider, nothing else. Keys are stored encrypted and never shown again. <a href="https://github.com/WorldInnovationsDepartment/sendcast/blob/main/docs/images.md">How it works</a></p>
+  <fieldset class="image-providers">
+    <legend>Default provider</legend>
+    <ul class="list rows">
+    {% for p in image_providers %}
+      <li data-provider="{{ p.id }}">
+        <span class="what"><label class="name"><input type="radio" name="image-default" value="{{ p.id }}"{% if p.default %} checked{% endif %}{% if !p.ready %} disabled{% endif %}> {{ p.name }}</label>
+          <span class="note"><span class="mono" data-status>{{ p.status }}</span> · {{ p.typical }}</span></span>
+        <span class="badge{% if p.ready %} ok{% else %} caution{% endif %}" data-badge>{{ p.badge }}</span>
+        {% if p.is_key %}
+        <form class="inline provider-form" data-image-key="{{ p.id }}"><input type="password" name="api_key" autocomplete="off" aria-label="{{ p.name }} API key" placeholder="{% if p.ready %}Enter a new key to replace it{% else %}Paste the API key{% endif %}" required><button type="submit" class="secondary">Save key</button>{% if p.ready %}<button type="button" class="secondary" data-image-remove="{{ p.id }}">Remove</button>{% endif %}</form>
+        {% else %}
+        <form class="inline provider-form" data-image-command="{{ p.id }}"><input name="command" value="{{ p.given }}" aria-label="Path of {{ p.name }}" placeholder="Found by itself, or a full path such as /usr/local/bin/{{ p.id }}"><button type="submit" class="secondary">Save path</button></form>
+        {% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+  </fieldset>
+  <div class="errors" id="image-errors" role="alert"></div>
+</section>
 <section class="sect form-sect" aria-labelledby="password-head">
   <div class="sect-head"><h2 id="password-head">Password</h2></div>
   {% if let Some(m) = password_message %}<p class="para" role="status">{{ m }}</p>{% endif %}

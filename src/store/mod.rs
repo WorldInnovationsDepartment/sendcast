@@ -12,8 +12,11 @@ use rusqlite::{Connection, OpenFlags};
 use crate::error::{Error, Result};
 
 /// Numbered migrations; the index plus one is the schema version after it runs.
-const MIGRATIONS: &[&str] =
-    &[include_str!("migrations/0001_init.sql"), include_str!("migrations/0002_pending_logins.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_init.sql"),
+    include_str!("migrations/0002_pending_logins.sql"),
+    include_str!("migrations/0003_image_providers.sql"),
+];
 
 /// Page cache per connection, in KiB (negative values are KiB for SQLite).
 const CACHE_KIB: i64 = 2048;
@@ -154,6 +157,10 @@ mod tests {
             .read(|c| Ok(c.query_row("SELECT value FROM settings WHERE key = 'probe'", [], |r| r.get(0))?))
             .unwrap();
         assert_eq!(v, "1");
+        let n: i64 = store
+            .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM image_providers", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(n, 0, "the image providers table exists");
     }
 
     #[test]
