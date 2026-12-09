@@ -1,0 +1,4 @@
+# Fake keys in tests, not credentials: an image provider key in the browser test and an OpenAI
+# error message in the Rust tests (img-gen branch). gitleaks scans every branch CI fetches.
+1a265ca728cefefc5f7d9b5385908c50156bb935:tests/browser/images.spec.mjs:generic-api-key:146
+1a265ca728cefefc5f7d9b5385908c50156bb935:src/images_tests.rs:generic-api-key:237

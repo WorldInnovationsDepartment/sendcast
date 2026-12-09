@@ -12,7 +12,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use futures_util::TryStreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,6 +34,12 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/v1/openapi.json", get(|| async { axum::Json(crate::ops::openapi()) }))
         .route("/api/v1/media/upload", post(upload))
+        .route("/api/v1/media/upload/link/{token}", put(upload_by_link).post(upload_by_link))
+        .route("/api/v1/media/upload/link/{token}/", put(upload_by_link).post(upload_by_link))
+        .route(
+            "/api/v1/media/upload/link/{token}/{name}",
+            put(upload_by_link_named).post(upload_by_link_named),
+        )
         .route("/api/v1/{op}", post(call_op))
         .route("/media/{id}", get(serve_media))
         .route(crate::links::ROUTE, get(serve_public_media))
@@ -160,17 +166,82 @@ struct UploadQuery {
     alt: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct LinkQuery {
+    name: Option<String>,
+}
+
 async fn upload(State(app): State<Arc<App>>, Query(q): Query<UploadQuery>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     if let Err(e) = authenticate(&app, &parts.headers, &parts.method) {
         return ApiError(e).into_response();
     }
-    let len =
-        parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
-    let name = q.name.unwrap_or_else(|| "upload".into());
+    store_body(&app, &parts.headers, body, q.name, q.alt).await
+}
+
+/// An upload signed in by a one-time link (`core::upload_links`) instead of a token or session.
+async fn upload_by_link(
+    State(app): State<Arc<App>>,
+    Path(token): Path<String>,
+    Query(q): Query<LinkQuery>,
+    req: Request,
+) -> Response {
+    link_upload(app, token, None, q, req).await
+}
+
+/// The same, with the file name as the last path segment, as `curl -T <file> <url>/` sends it.
+async fn upload_by_link_named(
+    State(app): State<Arc<App>>,
+    Path((token, name)): Path<(String, String)>,
+    Query(q): Query<LinkQuery>,
+    req: Request,
+) -> Response {
+    link_upload(app, token, Some(name), q, req).await
+}
+
+async fn link_upload(
+    app: Arc<App>,
+    token: String,
+    name: Option<String>,
+    q: LinkQuery,
+    req: Request,
+) -> Response {
+    // The link is spent before the body is read, so two uploads can never share it. Unknown, used
+    // and expired links all answer the same.
+    let alt = match crate::core::upload_links::take(&app, &token) {
+        Ok(Some(alt)) => alt,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                axum::Json(json!({"errors": [Problem::new(
+                    "upload_link_invalid",
+                    "This upload link is unknown, already used or expired",
+                )
+                .hint("Make a new one with create-upload-link.")]})),
+            )
+                .into_response();
+        }
+        Err(e) => return ApiError(e).into_response(),
+    };
+    // The alt text is the one the signed-in caller gave when making the link; the uploader, who
+    // holds only the link, cannot change it.
+    let (parts, body) = req.into_parts();
+    store_body(&app, &parts.headers, body, q.name.or(name), alt).await
+}
+
+/// Stream a request body into media, then set its alternative text.
+async fn store_body(
+    app: &App,
+    headers: &HeaderMap,
+    body: Body,
+    name: Option<String>,
+    alt: Option<String>,
+) -> Response {
+    let len = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+    let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "upload".into());
     let stream = body.into_data_stream().map_err(|e| e.to_string());
     let result = app.media.ingest(&app.store, &name, len, Box::pin(stream)).await;
-    let result = match (result, q.alt) {
+    let result = match (result, alt) {
         (Ok(rec), Some(alt)) if !alt.trim().is_empty() => {
             app.media.set_alt(&app.store, &rec.id, Some(alt.trim()))
         }
@@ -296,6 +367,92 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(own.status(), 200);
+    }
+
+    /// A fresh upload link's address on the test server.
+    fn link_on(app: &App, base: &str, alt: Option<&str>) -> String {
+        let link = crate::core::upload_links::create(app, alt).unwrap();
+        format!("{base}{}", link.url.strip_prefix(&app.config.public_url).unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_upload_link_stores_one_file_without_a_token() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let http = reqwest::Client::new();
+        let png = crate::media::tests::sample_png(4, 3);
+        let url = link_on(&app, &base, Some("A cover"));
+        let first = http.put(format!("{url}cover.png")).body(png.clone()).send().await.unwrap();
+        assert_eq!(first.status(), 200);
+        let rec: Value = first.json().await.unwrap();
+        assert_eq!(rec["mime"], "image/png");
+        assert_eq!(rec["name"], "cover.png");
+        assert_eq!(rec["alt"], "A cover");
+        let again = http.put(format!("{url}other.png")).body(png.clone()).send().await.unwrap();
+        assert_eq!(again.status(), 404, "a link works once");
+        let body: Value = again.json().await.unwrap();
+        assert_eq!(body["errors"][0]["code"], "upload_link_invalid");
+        assert_eq!(app.media.list(&app.store).unwrap().len(), 1, "nothing more stored");
+
+        // POST without a name in the path, with ?name= instead.
+        let url = link_on(&app, &base, None);
+        let named: Value = http
+            .post(format!("{url}?name=poster.png"))
+            .body(crate::media::tests::sample_png(5, 2))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(named["name"], "poster.png");
+        // The uploader cannot set or change the alt text: only the link's maker can.
+        let url = link_on(&app, &base, Some("Kept"));
+        let rec: Value = http
+            .put(format!("{url}x.png?alt=Changed"))
+            .body(crate::media::tests::sample_png(6, 2))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(rec["alt"], "Kept");
+        assert!(named.get("alt").is_none_or(Value::is_null));
+    }
+
+    #[tokio::test]
+    async fn expired_and_failed_upload_links_are_spent() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let http = reqwest::Client::new();
+        let png = crate::media::tests::sample_png(4, 3);
+        let url = link_on(&app, &base, None);
+        crate::testing::manual_clock(&app).advance(crate::core::upload_links::LIFETIME_SECS + 60);
+        let late = http.put(format!("{url}x.png")).body(png.clone()).send().await.unwrap();
+        assert_eq!(late.status(), 404, "expired");
+
+        let url = link_on(&app, &base, None);
+        let bad = http.put(format!("{url}notes.txt")).body("just text").send().await.unwrap();
+        assert_eq!(bad.status(), 422);
+        let body: Value = bad.json().await.unwrap();
+        assert_eq!(body["errors"][0]["code"], "unsupported_file", "{body}");
+        let retry = http.put(format!("{url}x.png")).body(png).send().await.unwrap();
+        assert_eq!(retry.status(), 404, "a failed upload spends the link");
+        assert!(app.media.list(&app.store).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn making_an_upload_link_needs_a_token() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let resp = reqwest::Client::new()
+            .post(format!("{base}/api/v1/create-upload-link"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 401);
     }
 
     #[tokio::test]

@@ -64,6 +64,8 @@ sendcast stage-media --path ./cover.png --alt "The album cover: a red guitar on 
 
 The answer has an `id` (`med_…`). Always give images alternative text that describes them.
 
+Through the HTTP MCP server, `stage-media` reads a path on the instance's machine, not yours. For a local file, call `create-upload-link` (with `alt` for an image) and run the `command` it returns with your file's path in place of `<file>`. It prints the stored media; use its `id`.
+
 ### 3. Validate
 
 Check the post for every target before saving it. Nothing is created.
