@@ -31,6 +31,8 @@ pub struct App {
     pub throttle: std::sync::Mutex<crate::core::auth::Throttle>,
     /// When this process opened the instance, for the uptime in the web footer.
     pub started: std::time::Instant,
+    /// Image generation: where CLIs are looked for, the running and recent jobs.
+    pub images: crate::images::Images,
 }
 
 impl App {
@@ -84,6 +86,7 @@ impl App {
             refresh_lock: tokio::sync::Mutex::new(()),
             throttle: Default::default(),
             started: std::time::Instant::now(),
+            images: Default::default(),
         }))
     }
 

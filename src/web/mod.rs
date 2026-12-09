@@ -103,6 +103,11 @@ pub const ACTIONS: &[(&str, Option<&str>)] = &[
     ("settings: time zone", Some("set-time-zone")),
     ("settings: turn the MCP server on or off", Some("set-mcp-server")),
     ("settings: status", Some("status")),
+    ("settings: image providers", Some("list-image-providers")),
+    ("settings: save an image key, path or default", Some("set-image-provider")),
+    ("settings: remove an image key", Some("remove-image-provider")),
+    ("compose: generate an image", Some("generate-image")),
+    ("compose: follow an image generation", Some("get-image-job")),
     ("settings: create API token", None), // a token is shown once, to the person; never returned by an operation
     ("settings: revoke API token", None), // part of the token screen; `sendcast token revoke` locally
     ("settings: change password", None),  // the owner's password never goes through the agent interface
@@ -1212,6 +1217,7 @@ async fn compose(
         "media": media,
         "time_zone": tz.name(),
         "when": &when,
+        "image_providers": crate::images::list(&app).unwrap_or_default(),
     });
     render_page(
         &app,
@@ -1540,6 +1546,55 @@ struct SettingsPage {
     tokens: Vec<auth::ApiToken>,
     new_token: Option<String>,
     password_message: Option<String>,
+    image_providers: Vec<ImageProviderRow>,
+}
+
+/// One image provider in Settings.
+struct ImageProviderRow {
+    id: String,
+    name: String,
+    is_key: bool,
+    ready: bool,
+    default: bool,
+    /// What it uses: the saved key's end, or the command's path.
+    status: String,
+    badge: String,
+    /// A command path given in Settings (empty when found by itself).
+    given: String,
+    typical: String,
+}
+
+fn image_provider_rows(app: &App) -> Vec<ImageProviderRow> {
+    use crate::images::ProviderKind;
+    crate::images::list(app)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| {
+            let is_key = p.kind == ProviderKind::Key;
+            let status = match (is_key, p.ready) {
+                (true, true) => format!("key saved, ends …{}", p.key_hint.clone().unwrap_or_default()),
+                (true, false) => "no key saved".into(),
+                (false, true) => p.command.clone().unwrap_or_default(),
+                (false, false) => p.note.clone().unwrap_or_default(),
+            };
+            let badge = match (is_key, p.ready) {
+                (_, true) => "ready",
+                (true, false) => "not set up",
+                (false, false) => "not found",
+            };
+            ImageProviderRow {
+                id: p.provider.id().into(),
+                name: p.name.clone(),
+                is_key,
+                ready: p.ready,
+                default: p.default,
+                status,
+                badge: badge.into(),
+                given: if p.command_given { p.command.clone().unwrap_or_default() } else { String::new() },
+                typical: p.typical.clone(),
+            }
+        })
+        .collect()
 }
 
 fn settings_view(app: &App, new_token: Option<String>, password_message: Option<String>) -> Response {
@@ -1557,6 +1612,7 @@ fn settings_view(app: &App, new_token: Option<String>, password_message: Option<
             tokens: auth::list_tokens(app).unwrap_or_default(),
             new_token,
             password_message,
+            image_providers: image_provider_rows(app),
         },
     )
 }

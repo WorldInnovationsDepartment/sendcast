@@ -40,6 +40,21 @@ async fn every_command_in_the_skill_file_runs_as_written() {
     sendcast::core::groups::create(&app, "Music", std::slice::from_ref(&account)).unwrap();
 
     let work = tempfile::tempdir().unwrap();
+    // A stand-in `codex` that makes an image, so `generate-image` has a ready provider.
+    let image_bin = work.path().join("image-bin");
+    std::fs::create_dir_all(&image_bin).unwrap();
+    std::fs::write(image_bin.join("cover.png"), png()).unwrap();
+    std::fs::write(
+        image_bin.join("codex"),
+        format!("#!/bin/sh\ncp '{}' image.png\n", image_bin.join("cover.png").display()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(image_bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    app.images.set_search_dirs(vec![image_bin.clone()]);
     std::fs::write(work.path().join("cover.png"), png()).unwrap();
     let bin = Path::new(env!("CARGO_BIN_EXE_sendcast")).parent().unwrap().to_path_buf();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
@@ -81,6 +96,16 @@ async fn every_command_in_the_skill_file_runs_as_written() {
         assert!(!String::from_utf8_lossy(&o.stdout).contains(&token), "`{cmd}` printed the token");
         if cmd.starts_with("sendcast stage-media") {
             vars.push(("MEDIA_ID".into(), out["id"].as_str().unwrap().into()));
+        }
+        if cmd.starts_with("sendcast list-image-providers") {
+            assert!(
+                out.as_array().unwrap().iter().any(|p| p["provider"] == "codex" && p["ready"] == true),
+                "`{cmd}`: {out}"
+            );
+        }
+        if cmd.starts_with("sendcast generate-image") {
+            assert_eq!(out["state"], "done", "`{cmd}`: {out}");
+            assert_eq!(out["media"]["alt"], "Paper planes over a teal sea", "`{cmd}`: {out}");
         }
         if cmd.starts_with("sendcast validate-post") {
             assert_eq!(out["ok"], true, "`{cmd}`: {out}");

@@ -10,11 +10,12 @@ Sendcast's first version is built for one person running their own instance on a
 4. **The secret key sits on the same machine as the database.** Tokens and app secrets are encrypted at rest, but the key that decrypts them is the file `secret.key` in the data directory. Anyone who can read the whole data directory, or who controls the machine, can read every token. Supplying the key through `SENDCAST_SECRET_KEY` instead keeps database backups that leave the machine unreadable without it.
 5. **In the user install, your other programs can read Sendcast's secrets.** The default install (no sudo) runs Sendcast as you, so any program running as you can read its secret key and platform tokens. The system install (`install.sh --system`, needs sudo) runs it as its own user in a sandbox: your other programs cannot read its secret key and platform tokens, and it cannot see your files. Choose it on a machine where you run software you trust less than Sendcast. See `docs/install.md`.
 6. **API tokens grant full control.** A token can publish, cancel and disconnect, through the API, the CLI and the MCP server (`/mcp`, `sendcast mcp`) alike. Turning the MCP server off in Settings does not close the API to a token; revoke the token to shut a client out. Tokens are named, revocable, shown once and stored only as hashes, but there are no narrower tokens (for example draft-only) yet.
-7. **No outside review.** The code has not been reviewed by an independent security party.
+7. **Image generation can run a CLI agent on this machine.** When `codex` or `agy` is set up as an image provider, the owner or any API token can start it with a prompt. It runs as the user that runs Sendcast, with that user's sign-in to the CLI, inside its own sandbox and an empty folder, one run at a time and for at most 5 minutes. Only a file named `codex` or `agy` can be set as its path. Use a key provider instead if that is too much. See `docs/images.md`.
+8. **No outside review.** The code has not been reviewed by an independent security party.
 
 ## What is protected
 
-- Credentials (access and refresh tokens, app secrets, entered tokens) are encrypted with XChaCha20-Poly1305 before they are stored and are never returned by any operation or written to logs.
+- Credentials (access and refresh tokens, app secrets, entered tokens, image provider keys) are encrypted with XChaCha20-Poly1305 before they are stored and are never returned by any operation or written to logs.
 - The password is stored only as an Argon2id hash.
 - Session cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` when the public address uses `https`.
 - State-changing requests from the browser are accepted only from the instance's own pages.

@@ -32,7 +32,8 @@ A web composer for you, a CLI and an MCP server for your agents.
 3. **One post, many accounts.** Write once; any account can carry its own text, media and options. Groups ("Personal", "Music") pick their accounts in one click.
 4. **No double posts.** Retries, token refresh, and no double posting after a crash or restart.
 5. **34 platforms.** LinkedIn, X, Mastodon, Bluesky, Threads, Telegram, YouTube, WordPress, your own static site and more. LinkedIn and X are verified with real posts; the other 32 are waiting for their first. [The catalogue](docs/connectors/README.md) says what each platform needs before you start. Post through an unverified one, tell us how it went, and you are in the credits.
-6. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out, and an MCP tool for Claude, Cursor and other clients.
+6. **Covers made while you write.** Generate a blog cover or any image from the composer with your OpenAI or Google key, or with the codex or agy CLI already signed in on the machine ([docs/images.md](docs/images.md)).
+7. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out, and an MCP tool for Claude, Cursor and other clients.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/composer-dark.png">
@@ -169,6 +170,7 @@ Found a vulnerability? Please report it privately, as [SECURITY.md](SECURITY.md)
 | [Platforms](docs/connectors/README.md) | All 34 connectors, what each needs and how to set it up |
 | [Command line](docs/cli.md) | Every command, for people and agents |
 | [MCP server](docs/mcp.md) | Using Sendcast from Claude, Cursor and other MCP clients |
+| [Images](docs/images.md) | Generating covers with OpenAI, Google, codex or agy |
 | [Backup](docs/backup.md) | What an instance is made of, backup and moving |
 | [Security](docs/security.md) | The security limits of this version |
 | [Footprint](docs/footprint.md) | Binary size and measured memory |

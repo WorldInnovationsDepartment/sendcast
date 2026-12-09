@@ -250,6 +250,20 @@ pub struct MediaAlt {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ImageProviderRef {
+    /// openai, google, codex or agy.
+    pub provider: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImageJobId {
+    /// The job id from `generate-image`.
+    pub job_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TimeZone {
     /// IANA name, for example Europe/Kyiv.
     pub time_zone: String,
@@ -692,6 +706,60 @@ pub fn all() -> Vec<Op> {
                 let alt = Some(i.alt.trim()).filter(|a| !a.is_empty());
                 app.media.set_alt(&app.store, &i.media_id, alt)
             },
+        ),
+        // ---- images
+        op(
+            "images",
+            "list-image-providers",
+            "List the image providers (OpenAI, Google, codex, agy) with their state and the default",
+            "Keys are never shown, only their last four characters. CLIs are looked for on this machine.",
+            false,
+            json!({}),
+            |app: Arc<App>, _: Nothing| async move { crate::images::list(&app) },
+        ),
+        op(
+            "images",
+            "set-image-provider",
+            "Set up an image provider: an API key, a CLI path or a model, or make it the default",
+            "openai and google take `api_key` (stored encrypted, never shown again). codex and agy use their own sign-in on this machine; give `command` only when they are not found. Only the prompt is ever sent.",
+            true,
+            json!({"provider": "openai", "api_key": "sk-...", "default": true}),
+            |app: Arc<App>, i: crate::images::SetProvider| async move { crate::images::set(&app, &i) },
+        ),
+        op(
+            "images",
+            "remove-image-provider",
+            "Remove an image provider's key, path and model",
+            "",
+            true,
+            json!({"provider": "openai"}),
+            |app: Arc<App>, i: ImageProviderRef| async move { crate::images::remove(&app, &i.provider) },
+        ),
+        op(
+            "images",
+            "generate-image",
+            "Generate an image from a prompt and store it as media, for example a blog post cover",
+            "Uses the default provider unless one is named. Waits for the image unless `wait` is false; then ask with get-image-job. A waited run that fails answers with its errors. One generation runs at a time. The stored image's id goes in a post's media, or a site's `cover` option.",
+            true,
+            json!({"prompt": "Flat illustration of paper planes over a teal sea, no text", "shape": "wide", "alt": "Paper planes over a teal sea"}),
+            |app: Arc<App>, i: crate::images::Generate| async move {
+                // A waited run that failed is an error like any other, so scripts and agents see it
+                // in the exit code; a job returned at once is followed with get-image-job.
+                let job = crate::images::generate(app, i).await?;
+                if job.state == crate::images::JobState::Failed {
+                    return Err(Error { kind: crate::error::ErrorKind::Internal, errors: job.errors });
+                }
+                Ok(job)
+            },
+        ),
+        op(
+            "images",
+            "get-image-job",
+            "Show an image generation: running, done with the stored image, or failed with why",
+            "Jobs are kept for an hour after they end and are lost when the instance restarts.",
+            false,
+            json!({"job_id": "img_123"}),
+            |app: Arc<App>, i: ImageJobId| async move { app.images.get(&i.job_id) },
         ),
         // ---- connectors
         op(

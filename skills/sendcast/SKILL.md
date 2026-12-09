@@ -1,6 +1,6 @@
 ---
 name: sendcast
-description: Schedule and publish posts to social networks, chat channels, blogs and websites (LinkedIn, X, Mastodon, Bluesky, Telegram, WordPress and more) through a Sendcast instance with the `sendcast` command. Use when asked to post, schedule, draft, cross-post, reschedule or cancel social media posts or site articles, to attach images or video to them, or to check why a post did not go out.
+description: Schedule and publish posts to social networks, chat channels, blogs and websites (LinkedIn, X, Mastodon, Bluesky, Telegram, WordPress and more) through a Sendcast instance with the `sendcast` command. Use when asked to post, schedule, draft, cross-post, reschedule or cancel social media posts or site articles, to attach images or video to them, to generate a cover image for a post, or to check why a post did not go out.
 ---
 
 # Posting with Sendcast
@@ -63,6 +63,15 @@ sendcast stage-media --path ./cover.png --alt "The album cover: a red guitar on 
 ```
 
 The answer has an `id` (`med_…`). Always give images alternative text that describes them.
+
+To make an image instead, such as a cover for a site article, generate it with the instance's image provider (OpenAI, Google, or the codex or agy CLI on the instance's machine). See which one is ready first:
+
+```sh
+sendcast list-image-providers
+sendcast generate-image --prompt "Flat illustration of paper planes over a teal sea, no text" --shape wide --alt "Paper planes over a teal sea"
+```
+
+It waits for the image (a CLI provider takes one to two minutes) and answers with the job; `media.id` is the stored image, used like a staged file. For a site article, also set it as the cover: `"options": {"cover": "<media id>"}` in its target. Only the prompt is sent to the provider, so write it from the post yourself. If no provider is ready (`no_image_provider`), tell the person to set one up in Settings > Image generation; do not ask for their key.
 
 ### 3. Validate
 

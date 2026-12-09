@@ -25,6 +25,8 @@ The user install (`install.sh` without `--system`) writes this file with your ti
 | `SENDCAST_STORAGE_LIMIT_MB` | `10240` | Upper bound for stored media. Uploads beyond it are refused |
 | `SENDCAST_MEDIA_RETENTION_DAYS` | `30` | Days after its last post is published or cancelled before a media file is deleted |
 | `SENDCAST_SECRET_KEY` | none | 32-byte key (64 hex characters or base64) used instead of the key file. Keeps database backups unreadable without it |
+| `SENDCAST_OPENAI_URL` | `https://api.openai.com` | Base address of the OpenAI API for image generation, for a proxy. See `docs/images.md` |
+| `SENDCAST_GOOGLE_AI_URL` | `https://generativelanguage.googleapis.com` | Base address of the Google AI (Gemini) API for image generation, for a proxy |
 | `SENDCAST_LOG` | `info` | Log level: `error`, `warn`, `info`, `debug` or `trace` |
 
 For the CLI talking to a running instance, see `docs/cli.md` (`SENDCAST_URL`, `SENDCAST_API_TOKEN`).

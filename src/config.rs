@@ -27,7 +27,14 @@ pub struct Config {
     pub media_retention_days: i64,
     /// Secret key given through the environment instead of the key file (base64 or hex).
     pub secret_key: Option<String>,
+    /// Base address of the OpenAI API, for image generation (a proxy or a test stand-in).
+    pub openai_url: String,
+    /// Base address of the Google AI (Gemini) API, for image generation.
+    pub google_ai_url: String,
 }
+
+pub const DEFAULT_OPENAI_URL: &str = "https://api.openai.com";
+pub const DEFAULT_GOOGLE_AI_URL: &str = "https://generativelanguage.googleapis.com";
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 #[error("{var}: {message}")]
@@ -93,6 +100,8 @@ impl Config {
             storage_limit: (storage_mb as u64) * 1024 * 1024,
             media_retention_days,
             secret_key: get("SENDCAST_SECRET_KEY"),
+            openai_url: base_url(&get, "SENDCAST_OPENAI_URL", DEFAULT_OPENAI_URL)?,
+            google_ai_url: base_url(&get, "SENDCAST_GOOGLE_AI_URL", DEFAULT_GOOGLE_AI_URL)?,
         })
     }
 
@@ -122,6 +131,19 @@ impl Config {
     pub fn listens_beyond_localhost(&self) -> bool {
         !self.listen.ip().is_loopback()
     }
+}
+
+/// A base web address from a variable, without a trailing slash.
+fn base_url(
+    get: &impl Fn(&str) -> Option<String>,
+    var: &'static str,
+    default: &str,
+) -> Result<String, ConfigError> {
+    let u = get(var).unwrap_or_else(|| default.to_string());
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return Err(ConfigError { var, message: format!("'{u}' must start with http:// or https://") });
+    }
+    Ok(u.trim_end_matches('/').to_string())
 }
 
 fn parse_num(
@@ -228,6 +250,8 @@ mod tests {
         assert!(!c.listens_beyond_localhost());
         assert!(!c.public_https());
         assert!(c.secret_key.is_none());
+        assert_eq!(c.openai_url, DEFAULT_OPENAI_URL);
+        assert_eq!(c.google_ai_url, DEFAULT_GOOGLE_AI_URL);
     }
 
     #[test]
@@ -240,8 +264,12 @@ mod tests {
             ("SENDCAST_GRACE_HOURS", "2"),
             ("SENDCAST_STORAGE_LIMIT_MB", "100"),
             ("SENDCAST_MEDIA_RETENTION_DAYS", "7"),
+            ("SENDCAST_OPENAI_URL", "http://127.0.0.1:7001/"),
+            ("SENDCAST_GOOGLE_AI_URL", "https://proxy.example/google"),
         ]))
         .unwrap();
+        assert_eq!(c.openai_url, "http://127.0.0.1:7001");
+        assert_eq!(c.google_ai_url, "https://proxy.example/google");
         assert_eq!(c.data_dir, PathBuf::from("/srv/sendcast"));
         assert_eq!(c.listen.port(), 9000);
         assert_eq!(c.public_url, "https://pi.tail1234.ts.net");
@@ -304,5 +332,7 @@ mod tests {
         assert_eq!(e.var, "SENDCAST_LISTEN");
         let e = Config::from_map(&map(&[("SENDCAST_PUBLIC_URL", "pi.local")])).unwrap_err();
         assert_eq!(e.var, "SENDCAST_PUBLIC_URL");
+        let e = Config::from_map(&map(&[("SENDCAST_OPENAI_URL", "api.openai.com")])).unwrap_err();
+        assert_eq!(e.var, "SENDCAST_OPENAI_URL");
     }
 }
