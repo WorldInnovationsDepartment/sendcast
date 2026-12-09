@@ -16,7 +16,8 @@
 //! `--images` sets up two image providers: a stand-in `codex` that makes a 384x256 PNG after
 //! `--image-delay` seconds (2 by default) and a stand-in `agy` that ends without an image. Without
 //! it no image provider is ready: CLIs on this machine are never looked for, unless
-//! `--machine-clis` is given (for recording demos with the real codex or agy).
+//! `--machine-clis` is given (for recording demos with the real codex or agy). Without it codex
+//! has two stand-in skills, `blog-covers` and `imagegen`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -82,6 +83,20 @@ async fn main() {
     std::fs::create_dir_all(&image_bin).unwrap();
     if !args.iter().any(|a| a == "--machine-clis") {
         app.images.set_search_dirs(vec![image_bin.clone()]);
+        // Two stand-in codex skills, never the ones of this machine.
+        let skills = dir.path().join("codex-skills");
+        for (name, about) in [
+            ("blog-covers", "Covers in the style of my blog: flat shapes, teal and sand, no text."),
+            ("imagegen", "Generate or edit raster images."),
+        ] {
+            std::fs::create_dir_all(skills.join(name)).unwrap();
+            std::fs::write(
+                skills.join(name).join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: {about}\n---\n"),
+            )
+            .unwrap();
+        }
+        app.images.set_skill_dirs(vec![skills]);
     }
     if args.iter().any(|a| a == "--images") {
         let delay = arg("--image-delay").unwrap_or_else(|| "2".into());

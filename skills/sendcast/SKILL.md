@@ -71,7 +71,7 @@ sendcast list-image-providers
 sendcast generate-image --prompt "Flat illustration of paper planes over a teal sea, no text" --shape wide --alt "Paper planes over a teal sea"
 ```
 
-It waits for the image (a CLI provider takes one to two minutes) and answers with the job; `media.id` is the stored image, used like a staged file. For a site article, also set it as the cover: `"options": {"cover": "<media id>"}` in its target. Only the prompt is sent to the provider, so write it from the post yourself. If no provider is ready (`no_image_provider`), tell the person to set one up in Settings > Image generation; do not ask for their key.
+It waits for the image (a CLI provider takes one to two minutes) and answers with the job; `media.id` is the stored image, used like a staged file. For a site article, also set it as the cover: `"options": {"cover": "<media id>"}` in its target. Only the prompt is sent to the provider, so write it from the post yourself. With codex, `--skill <name>` makes it follow one of its skills, listed under codex's `skills` (for example the person's own cover style); use one only when the person names it or it clearly fits. If no provider is ready (`no_image_provider`), tell the person to set one up in Settings > Image generation; do not ask for their key.
 
 ### 3. Validate
 

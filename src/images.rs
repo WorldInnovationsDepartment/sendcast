@@ -127,6 +127,68 @@ pub struct ProviderInfo {
     /// Why it is not ready, when it is not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// codex only: the skills installed for it, to name in `generate-image --skill`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<Skill>,
+}
+
+/// A codex skill found on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Skill {
+    pub name: String,
+    /// The start of the skill's own description.
+    pub description: String,
+}
+
+/// The folders codex skills are looked for in: `$CODEX_HOME/skills` (or `~/.codex/skills`) with its
+/// built-in `.system` skills, and `~/.agents/skills`.
+pub fn default_skill_dirs() -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let codex =
+        std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(".codex")));
+    let mut dirs = vec![];
+    if let Some(c) = codex {
+        dirs.push(c.join("skills"));
+        dirs.push(c.join("skills/.system"));
+    }
+    if let Some(h) = home {
+        dirs.push(h.join(".agents/skills"));
+    }
+    dirs
+}
+
+/// A skill name as codex mentions it: letters, digits, `-`, `_` and `:`.
+fn valid_skill_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 64
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
+}
+
+/// Read `name` and `description` from a SKILL.md front matter.
+fn read_skill(path: &Path) -> Option<Skill> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    let (mut name, mut description) = (None, String::new());
+    for l in lines {
+        if l.trim() == "---" {
+            break;
+        }
+        let unquote = |v: &str| v.trim().trim_matches('"').trim_matches('\'').to_string();
+        if let Some(v) = l.strip_prefix("name:") {
+            name = Some(unquote(v));
+        } else if let Some(v) = l.strip_prefix("description:") {
+            description = unquote(v);
+        }
+    }
+    let name = name.filter(|n| valid_skill_name(n))?;
+    let mut d: String = description.chars().take(160).collect();
+    if description.chars().count() > 160 {
+        d.push('…');
+    }
+    Some(Skill { name, description: d })
 }
 
 struct Row {
@@ -193,6 +255,7 @@ fn info(app: &App, p: Provider, row: Option<&Row>, default: Option<Provider>) ->
         model: row.and_then(|r| r.model.clone()),
         typical: p.typical().into(),
         note: None,
+        skills: vec![],
     };
     match p.kind() {
         ProviderKind::Key => {
@@ -222,6 +285,9 @@ fn info(app: &App, p: Provider, row: Option<&Row>, default: Option<Provider>) ->
                 },
             }
         }
+    }
+    if p == Provider::Codex && out.ready {
+        out.skills = app.images.skills();
     }
     out.default = out.ready && default == Some(p);
     out
@@ -476,6 +542,9 @@ pub struct Generate {
     /// Wait for the image (default true); false returns the running job at once, to ask for with `get-image-job`.
     #[serde(default)]
     pub wait: Option<bool>,
+    /// codex only: a skill of codex to use, by name (see `list-image-providers`), such as imagegen.
+    #[serde(default)]
+    pub skill: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -495,6 +564,9 @@ pub struct Job {
     pub provider_name: String,
     pub shape: Shape,
     pub prompt: String,
+    /// The codex skill it uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
     pub started_at: String,
     /// Seconds since it started, or how long it took.
     pub elapsed_secs: u64,
@@ -519,6 +591,7 @@ struct JobEntry {
 /// one-at-a-time permit and the time limits.
 pub struct Images {
     search_dirs: RwLock<Vec<PathBuf>>,
+    skill_dirs: RwLock<Vec<PathBuf>>,
     jobs: Mutex<HashMap<String, JobEntry>>,
     permit: Arc<tokio::sync::Semaphore>,
     /// Time limits for key and command providers.
@@ -529,6 +602,7 @@ impl Default for Images {
     fn default() -> Self {
         Images {
             search_dirs: RwLock::new(default_search_dirs()),
+            skill_dirs: RwLock::new(default_skill_dirs()),
             jobs: Mutex::new(HashMap::new()),
             permit: Arc::new(tokio::sync::Semaphore::new(1)),
             limits: RwLock::new((Duration::from_secs(120), Duration::from_secs(300))),
@@ -540,6 +614,27 @@ impl Images {
     /// Look for commands only in these folders (tests and the test instance).
     pub fn set_search_dirs(&self, dirs: Vec<PathBuf>) {
         *self.search_dirs.write().unwrap_or_else(|e| e.into_inner()) = dirs;
+    }
+    /// Look for codex skills only in these folders (tests and the test instance).
+    pub fn set_skill_dirs(&self, dirs: Vec<PathBuf>) {
+        *self.skill_dirs.write().unwrap_or_else(|e| e.into_inner()) = dirs;
+    }
+    /// The codex skills on this machine, by name; the first folder wins a name found twice.
+    pub fn skills(&self) -> Vec<Skill> {
+        let dirs = self.skill_dirs.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut out: Vec<Skill> = vec![];
+        for d in dirs {
+            let Ok(entries) = std::fs::read_dir(&d) else { continue };
+            for e in entries.flatten() {
+                if let Some(s) = read_skill(&e.path().join("SKILL.md"))
+                    && !out.iter().any(|x| x.name == s.name)
+                {
+                    out.push(s);
+                }
+            }
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
     }
     /// Change the time limits (tests).
     pub fn set_limits(&self, key: Duration, command: Duration) {
@@ -638,6 +733,31 @@ pub async fn generate(app: Arc<App>, i: Generate) -> Result<Job> {
             ])
         })?,
     };
+    let skill = match i.skill.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(name) => {
+            let name = name.trim_start_matches('$');
+            if provider != Provider::Codex {
+                return Err(Error::invalid(vec![
+                    Problem::new("bad_input", format!("{} does not use skills", provider.name()))
+                        .at("skill")
+                        .hint("Skills are for codex: name codex as the provider, or leave the skill out."),
+                ]));
+            }
+            let known = all.iter().find(|x| x.provider == Provider::Codex).map(|x| &x.skills);
+            if !known.is_some_and(|k| k.iter().any(|s| s.name == name)) {
+                return Err(Error::invalid(vec![
+                    Problem::new(
+                        "unknown_skill",
+                        format!("codex has no skill named '{name}' on this machine"),
+                    )
+                    .at("skill")
+                    .hint("See the skills of codex with `sendcast list-image-providers`."),
+                ]));
+            }
+            Some(name.to_string())
+        }
+    };
     let Ok(permit) = app.images.permit.clone().try_acquire_owned() else {
         let running = app.images.running().unwrap_or_default();
         return Err(Error::new(
@@ -663,6 +783,7 @@ pub async fn generate(app: Arc<App>, i: Generate) -> Result<Job> {
                     provider_name: provider.name().into(),
                     shape,
                     prompt: prompt.clone(),
+                    skill: skill.clone(),
                     started_at: to_rfc3339(app.now()),
                     elapsed_secs: 0,
                     typical: provider.typical().into(),
@@ -680,7 +801,7 @@ pub async fn generate(app: Arc<App>, i: Generate) -> Result<Job> {
     let task_id = id.clone();
     let alt = i.alt.clone().map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
     tokio::spawn(async move {
-        let outcome = run(&task_app, provider, &prompt, shape, alt.as_deref()).await;
+        let outcome = run(&task_app, provider, &prompt, shape, alt.as_deref(), skill.as_deref()).await;
         if let Err(e) = &outcome {
             tracing::warn!(job = %task_id, provider = provider.id(), "image generation failed: {}", e);
         }
@@ -693,7 +814,14 @@ pub async fn generate(app: Arc<App>, i: Generate) -> Result<Job> {
     app.images.get(&id)
 }
 
-async fn run(app: &App, p: Provider, prompt: &str, shape: Shape, alt: Option<&str>) -> Result<MediaRecord> {
+async fn run(
+    app: &App,
+    p: Provider,
+    prompt: &str,
+    shape: Shape,
+    alt: Option<&str>,
+    skill: Option<&str>,
+) -> Result<MediaRecord> {
     let limit = app.images.limit(p);
     let name = file_name(prompt);
     let rec = match p.kind() {
@@ -737,8 +865,15 @@ async fn run(app: &App, p: Provider, prompt: &str, shape: Shape, alt: Option<&st
             let work = app.config.data_dir.join("tmp").join(crate::new_id("imagegen"));
             tokio::fs::create_dir_all(&work).await?;
             let out = async {
-                let file =
-                    run_command(p, Path::new(&cmd), model.as_deref(), prompt, shape, &work, limit).await?;
+                let file = run_command(
+                    p,
+                    Path::new(&cmd),
+                    model.as_deref(),
+                    &command_prompt(prompt, shape, skill),
+                    &work,
+                    limit,
+                )
+                .await?;
                 let reader = crate::media::ChunkReader::open(&file, 1024 * 1024)
                     .await
                     .map_err(|e| Error::internal(format!("Cannot read the image {} made: {e}", p.name())))?;
@@ -930,24 +1065,22 @@ fn decode(p: Provider, b64: &str) -> Result<Bytes> {
 // Command providers
 
 /// What the CLI is asked to do. The prompt goes in as one argument, never through a shell.
-fn command_prompt(prompt: &str, shape: Shape) -> String {
+fn command_prompt(prompt: &str, shape: Shape, skill: Option<&str>) -> String {
+    let with = match skill {
+        Some(s) => format!("Use the ${s} skill to generate one image"),
+        None => "Generate one image with your image generation tool".into(),
+    };
     format!(
-        "Generate one image with your image generation tool: {}. The image: {prompt}\n\n\
+        "{with}: {}. The image: {prompt}\n\n\
          Save the image file in the current folder as image.png. Do not create or change any other file. \
          Reply with only the file name.",
         shape.words()
     )
 }
 
-fn command_args(
-    p: Provider,
-    model: Option<&str>,
-    prompt: &str,
-    shape: Shape,
-    work: &Path,
-    limit: Duration,
-) -> Vec<String> {
-    let text = command_prompt(prompt, shape);
+/// The arguments of the CLI; `text` is the whole request, from `command_prompt`.
+fn command_args(p: Provider, model: Option<&str>, text: &str, work: &Path, limit: Duration) -> Vec<String> {
+    let text = text.to_string();
     let mut a: Vec<String> = vec![];
     match p {
         Provider::Codex => {
@@ -978,13 +1111,12 @@ async fn run_command(
     p: Provider,
     cmd: &Path,
     model: Option<&str>,
-    prompt: &str,
-    shape: Shape,
+    text: &str,
     work: &Path,
     limit: Duration,
 ) -> Result<PathBuf> {
     let mut c = tokio::process::Command::new(cmd);
-    c.args(command_args(p, model, prompt, shape, work, limit))
+    c.args(command_args(p, model, text, work, limit))
         .current_dir(work)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

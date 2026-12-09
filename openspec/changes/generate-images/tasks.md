@@ -31,6 +31,12 @@
 - [x] 5.2 Record the demo GIF of generating a blog cover in the composer to `docs/demo/generate-images.gif` (about 10 to 15 s, under 3 MB); verify the file exists and plays
 - [x] 5.3 Run `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` and the full browser suite (`npx playwright test` in `tests/browser`); verify all pass
 
+## 6. Codex skills
+
+- [x] 6.1 List codex's skills with the codex provider (`$CODEX_HOME/skills`, `.system`, `~/.agents/skills`), accept `skill` on `generate-image` and ask codex to use `$<name>`; refuse unknown skills and skills with other providers; verify with tests in `src/images_tests.rs`
+- [x] 6.2 Add the "Codex skill" choice to the composer panel, remembered in the browser, with the skill named on each result; verify with a browser test in `images.spec.mjs`
+- [x] 6.3 Document skills in `docs/images.md` and the agent skill file, and re-record the demo with a skill
+
 ## Workflow follow-up
 
 - Archive the change after review.

@@ -98,7 +98,7 @@ Generating images (covers) with OpenAI, Google, codex or agy; see [images.md](im
 | `list-image-providers` | List the image providers with their state and the default |
 | `set-image-provider` | Set up an image provider: an API key, a CLI path or a model, or make it the default |
 | `remove-image-provider` | Remove an image provider's key, path and model |
-| `generate-image` | Generate an image from a prompt and store it as media, for example a blog post cover |
+| `generate-image` | Generate an image from a prompt and store it as media, for example a blog post cover; with codex, `--skill` names one of its skills |
 | `get-image-job` | Show an image generation: running, done with the stored image, or failed with why |
 
 ### Connectors

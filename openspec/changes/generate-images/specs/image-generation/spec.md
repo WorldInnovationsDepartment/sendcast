@@ -61,6 +61,25 @@ The system SHALL generate one image from a prompt and a shape (`wide`, `square` 
 - **WHEN** an image is generated with an empty prompt
 - **THEN** the answer is an error at `prompt` and no provider is called
 
+### Requirement: codex can be told to use one of its skills
+The system SHALL list with the codex provider the skills codex has on the machine, by name and the start of its description. A generation with codex SHALL accept one of their names and SHALL ask codex to use that skill (`$<name>`). Any other skill SHALL be refused at `skill`.
+
+#### Scenario: Where skills are found
+- **WHEN** a folder with a `SKILL.md` is in `$CODEX_HOME/skills` (or `~/.codex/skills`), its `.system` folder or `~/.agents/skills`
+- **THEN** codex lists it as a skill
+
+#### Scenario: A chosen skill
+- **WHEN** codex has the skills `blog-covers` and `imagegen` and an image is generated with codex and the skill `blog-covers`
+- **THEN** codex is asked to use the `$blog-covers` skill and the job names the skill
+
+#### Scenario: Unknown skill
+- **WHEN** an image is generated with the skill `nope`, which codex does not have
+- **THEN** the answer is an error `unknown_skill` at `skill` and nothing runs
+
+#### Scenario: Skill with another provider
+- **WHEN** an image is generated with agy and the skill `imagegen`
+- **THEN** the answer is an error at `skill` saying agy does not use skills
+
 ### Requirement: Generation runs as a job
 Each generation SHALL be a job with an id and a state (`running`, `done` or `failed`). A caller SHALL be able to wait for the result in the same request or get the job id at once and ask for the job later. A done job SHALL carry the stored media; a failed job SHALL carry its problems.
 

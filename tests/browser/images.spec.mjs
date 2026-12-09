@@ -111,6 +111,25 @@ test.describe('with stand-in CLIs', () => {
     await expect(site.locator('[data-errors]')).toBeEmpty();
     await expect(site.getByRole('button', { name: 'Cover', exact: true })).toBeDisabled();
   });
+
+  test('codex is told to use a chosen skill, and the choice is remembered', async ({ signedIn: page, instance }) => {
+    await page.goto(instance.url + '/compose');
+    await page.getByRole('button', { name: 'Generate image' }).click();
+    await page.locator('#gen-prompt').fill('Paper planes');
+    await page.locator('#gen-provider').selectOption('agy');
+    await expect(page.locator('#gen-skill')).toHaveCount(0);
+    await page.locator('#gen-provider').selectOption('codex');
+    const skill = page.getByLabel('Codex skill');
+    await expect(skill).toHaveValue('');
+    await skill.selectOption('blog-covers');
+    await expect(page.locator('#gen-skill-about')).toHaveText(/teal and sand/);
+    await page.locator('#gen-go').click();
+    await expect(page.locator('.gen-result figcaption')).toContainText('codex · $blog-covers', { timeout: 15_000 });
+    await page.reload();
+    await page.getByRole('button', { name: 'Generate image' }).click();
+    await page.locator('#gen-provider').selectOption('codex');
+    await expect(page.getByLabel('Codex skill')).toHaveValue('blog-covers');
+  });
 });
 
 test.describe('a run survives a reload', () => {

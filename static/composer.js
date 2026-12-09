@@ -451,7 +451,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let results = [];
     try { results = JSON.parse(sessionStorage.getItem(RESULTS) || '[]'); } catch (_) { results = []; }
     for (const r of results) if (r.media) media[r.media.id] = r.media;
-    const ui = { prompt: '', shape: 'wide', provider: '' };
+    const SKILL = 'sendcast-image-skill';
+    const ui = { prompt: '', shape: 'wide', provider: '', skill: localStorage.getItem(SKILL) || '' };
     let running = null; // { id, started (ms), typical, provider }
     let poller = null;
     let ticker = null;
@@ -527,6 +528,18 @@ document.addEventListener('DOMContentLoaded', () => {
         ? el('label', { for: 'gen-provider' }, 'With', el('select', { id: 'gen-provider', onchange: (e) => { ui.provider = e.target.value; draw(); } },
           list.map((p) => el('option', { value: p.provider, selected: p.provider === ui.provider || null }, p.name + (p.kind === 'command' ? ' (1 to 2 min)' : '')))))
         : el('p', { class: 'muted small', 'data-gen-provider': chosen.provider }, 'With ' + chosen.name + ', which ' + chosen.typical + '.');
+      // codex can be told to use one of its skills (docs/images.md); the last choice is remembered.
+      const skills = (chosen && chosen.skills) || [];
+      if (ui.skill && !skills.some((k) => k.name === ui.skill)) ui.skill = '';
+      const picked = skills.find((k) => k.name === ui.skill);
+      const skill = skills.length
+        ? el('div', { class: 'gen-skill' },
+          el('label', { for: 'gen-skill' }, 'Codex skill',
+            el('select', { id: 'gen-skill', 'aria-describedby': 'gen-skill-about', onchange: (e) => { ui.skill = e.target.value; localStorage.setItem(SKILL, ui.skill); draw(); } },
+              el('option', { value: '', selected: !ui.skill || null }, 'None: its own image tool'),
+              skills.map((k) => el('option', { value: k.name, selected: k.name === ui.skill || null }, '$' + k.name)))),
+          el('p', { class: 'hint small', id: 'gen-skill-about' }, picked ? picked.description : 'Name a skill to have codex follow it, for example your own cover style.'))
+        : null;
       const goBtn = el('button', { type: 'button', id: 'gen-go', 'aria-busy': running ? 'true' : null, disabled: running ? true : null, onclick: go }, running ? 'Generating…' : 'Generate');
       const progress = el('div', { class: 'gen-progress', id: 'gen-progress', hidden: running ? null : true },
         el('progress', { 'aria-label': 'Generating the image' }),
@@ -537,7 +550,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el('label', { for: 'gen-prompt' }, 'Prompt', el('span', { class: 'hint small' }, ' Only this text is sent to the provider.')),
         prompt,
         el('div', { class: 'row wrap' }, el('button', { type: 'button', class: 'secondary small', id: 'gen-refill', onclick: () => { ui.prompt = suggestion(); draw(); panel.querySelector('#gen-prompt').focus(); } }, 'Refill from post')),
-        shape, who,
+        shape, who, ...(skill ? [skill] : []),
         el('div', { class: 'actions' }, goBtn, el('button', { type: 'button', class: 'secondary', onclick: close }, 'Close')),
         progress,
         el('p', { class: 'visually-hidden', role: 'status', id: 'gen-status' }),
@@ -591,6 +604,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (running) return;
       const body = { prompt: ui.prompt, shape: ui.shape, wait: false };
       if (ui.provider) body.provider = ui.provider;
+      const chosen = ready().find((p) => p.provider === ui.provider);
+      if (ui.skill && chosen && (chosen.skills || []).some((k) => k.name === ui.skill)) body.skill = ui.skill;
       showErrors(panel.querySelector('#gen-errors'), { errors: [] });
       try {
         const job = await api('generate-image', body);
@@ -637,7 +652,7 @@ document.addEventListener('DOMContentLoaded', () => {
       stop();
       if (job.state === 'done') {
         media[job.media.id] = job.media;
-        results = [{ media: job.media, provider_name: job.provider_name }, ...results.filter((r) => r.media.id !== job.media.id)].slice(0, 4);
+        results = [{ media: job.media, provider_name: job.provider_name + (job.skill ? ' · $' + job.skill : '') }, ...results.filter((r) => r.media.id !== job.media.id)].slice(0, 4);
         saveResults();
         draw();
         say('Image ready.');

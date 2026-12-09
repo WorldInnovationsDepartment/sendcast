@@ -24,6 +24,7 @@ fn app_with(dir: &Path, api: &str, bin: &Path) -> Arc<App> {
     )
     .unwrap();
     app.images.set_search_dirs(vec![bin.to_path_buf()]);
+    app.images.set_skill_dirs(vec![dir.join("skills")]);
     app
 }
 
@@ -351,6 +352,66 @@ async fn agy_gets_the_prompt_right_after_p() {
     let lines: Vec<&str> = seen.lines().collect();
     let p = lines.iter().position(|l| *l == "-p").unwrap();
     assert!(lines[p + 1].starts_with("Generate one image"), "{seen}");
+}
+
+/// A codex skill folder `skills/<name>/SKILL.md` under `d`.
+fn skill(d: &Path, name: &str, description: &str) {
+    let dir = d.join("skills").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: \"{name}\"\ndescription: \"{description}\"\n---\n\n# {name}\n"),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn codex_lists_its_skills_and_is_told_to_use_the_chosen_one() {
+    let (app, d, bin) = setup("http://127.0.0.1:9");
+    skill(d.path(), "imagegen", "Generate or edit raster images.");
+    skill(d.path(), "blog-covers", "Covers in my blog's style.");
+    std::fs::create_dir_all(d.path().join("skills/not-a-skill")).unwrap();
+    let args = d.path().join("args.txt");
+    script(
+        &bin,
+        "codex",
+        &format!(
+            "printf '%s\\n' \"$@\" > '{}'\necho '{MAKE_PNG}' | base64 --decode > image.png",
+            args.display()
+        ),
+    );
+    let all = list(&app).unwrap();
+    let names: Vec<&str> = get(&all, Provider::Codex).skills.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["blog-covers", "imagegen"]);
+    assert_eq!(get(&all, Provider::Codex).skills[1].description, "Generate or edit raster images.");
+
+    let job = generate(app.clone(), Generate { skill: Some("blog-covers".into()), ..ask("Paper planes") })
+        .await
+        .unwrap();
+    assert_eq!(job.state, JobState::Done, "{job:?}");
+    assert_eq!(job.skill.as_deref(), Some("blog-covers"));
+    let seen = std::fs::read_to_string(&args).unwrap();
+    assert!(seen.contains("Use the $blog-covers skill to generate one image"), "{seen}");
+    assert!(seen.contains("The image: Paper planes"), "{seen}");
+}
+
+#[tokio::test]
+async fn a_skill_must_be_one_of_codex() {
+    let (app, d, bin) = setup("http://127.0.0.1:9");
+    skill(d.path(), "imagegen", "Images.");
+    script(&bin, "codex", "true");
+    script(&bin, "agy", "true");
+    let e = generate(app.clone(), Generate { skill: Some("nope".into()), ..ask("A cat") }).await.unwrap_err();
+    assert_eq!(e.errors[0].code, "unknown_skill");
+    assert_eq!(e.errors[0].path.as_deref(), Some("skill"));
+    let e = generate(
+        app.clone(),
+        Generate { skill: Some("imagegen".into()), provider: Some("agy".into()), ..ask("A cat") },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.errors[0].path.as_deref(), Some("skill"));
+    assert!(e.errors[0].message.contains("agy does not use skills"), "{}", e.errors[0].message);
 }
 
 #[cfg(unix)]

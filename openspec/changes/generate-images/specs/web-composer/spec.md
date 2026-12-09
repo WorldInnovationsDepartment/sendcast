@@ -13,6 +13,17 @@ The composer SHALL offer a "Generate image" button below the shared media that o
 - **WHEN** only one provider is ready
 - **THEN** the panel shows no provider choice and names the provider it will use
 
+### Requirement: Choose a codex skill
+When codex is the chosen provider and has skills, the panel SHALL offer a "Codex skill" choice, with "None" first, showing the start of the chosen skill's description, and SHALL remember the last choice in this browser. Each result SHALL name the skill it was made with.
+
+#### Scenario: Generate with a skill
+- **WHEN** a person chooses codex and the skill `blog-covers` and presses Generate
+- **THEN** the result is labelled "codex · $blog-covers", and after a reload the choice is still `blog-covers`
+
+#### Scenario: Another provider
+- **WHEN** another provider is chosen
+- **THEN** the panel offers no skill choice
+
 ### Requirement: The prompt starts from the post
 When the panel opens with an empty prompt, the composer SHALL fill it from the selected site target's title when there is one and the first sentence of the shared text. Text the person typed in the prompt SHALL NOT be replaced.
 

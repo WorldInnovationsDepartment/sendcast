@@ -42,6 +42,18 @@ sendcast generate-image --prompt "Flat illustration of paper planes over a teal 
 
 The answer is the finished job; `media.id` is the stored image. A run that fails answers with its errors and a non-zero exit, like any other command. With `--wait false` the answer comes at once with the job id; ask for it with `sendcast get-image-job --job-id img_…`.
 
+### Codex skills
+
+codex can follow one of its skills while it makes the image, for example a skill of your own that describes your blog's cover style. Sendcast lists the skills codex has on this machine: the folders of `$CODEX_HOME/skills` (or `~/.codex/skills`), its built-in `.system` skills such as `imagegen`, and `~/.agents/skills`, each with a `SKILL.md`. When codex is the chosen provider, the composer shows a **Codex skill** choice under it and remembers the last one. Skills are listed for the user that runs Sendcast, so a system install sees that user's skills.
+
+From the command line, name the skill with `--skill`; `sendcast list-image-providers` shows the names under codex's `skills`:
+
+```sh
+sendcast generate-image --provider codex --skill imagegen --prompt "Flat illustration of paper planes over a teal sea, no text"
+```
+
+codex is then asked to use the `$imagegen` skill to generate the image. A skill codex does not have is refused with `unknown_skill`; the other providers do not use skills.
+
 ## Privacy and limits
 
 1. **Only the prompt is sent.** Sendcast sends the prompt and the requested shape and size to the provider, nothing else: not the post, not your accounts, not your media.
