@@ -238,22 +238,34 @@ pub fn openapi() -> Value {
             "responses": {"200": {"description": "The stored media"}}
         }}),
     );
-    let by_link = json!({
-        "operationId": "upload-media-by-link",
-        "summary": "Upload a file as the raw request body through a one-time link from `create-upload-link`; no token. The last path segment, or `?name=`, gives its file name",
-        "tags": ["media"],
-        "security": [],
-        "parameters": [
-            {"name": "token", "in": "path", "required": true, "schema": {"type": "string"}},
-            {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}},
-            {"name": "alt", "in": "query", "schema": {"type": "string"}}
-        ],
-        "requestBody": {"content": {"application/octet-stream": {}}},
-        "responses": {"200": {"description": "The stored media"}, "404": {"description": "The link is unknown, used or expired"}}
-    });
+    // Uploads through a one-time link from `create-upload-link`: no token, the link signs in.
+    let by_link = |method: &str, named: bool| {
+        let mut parameters =
+            vec![json!({"name": "token", "in": "path", "required": true, "schema": {"type": "string"}})];
+        parameters.push(if named {
+            json!({"name": "name", "in": "path", "required": true, "schema": {"type": "string"}})
+        } else {
+            json!({"name": "name", "in": "query", "schema": {"type": "string"}})
+        });
+        let suffix = if named { "-named" } else { "" };
+        json!({
+            "operationId": format!("upload-media-by-link-{method}{suffix}"),
+            "summary": "Upload a file as the raw request body through a one-time link from `create-upload-link`; no token. The file name comes from the last path segment or `?name=`",
+            "tags": ["media"],
+            "security": [],
+            "parameters": parameters,
+            "requestBody": {"content": {"application/octet-stream": {}}},
+            "responses": {"200": {"description": "The stored media"}, "404": {"description": "The link is unknown, used or expired"}}
+        })
+    };
+    let base = crate::core::upload_links::PATH;
     paths.insert(
-        format!("{}/{{token}}/{{name}}", crate::core::upload_links::PATH),
-        json!({"put": by_link, "post": by_link}),
+        format!("{base}/{{token}}"),
+        json!({"put": by_link("put", false), "post": by_link("post", false)}),
+    );
+    paths.insert(
+        format!("{base}/{{token}}/{{name}}"),
+        json!({"put": by_link("put", true), "post": by_link("post", true)}),
     );
     json!({
         "openapi": "3.1.0",
@@ -271,6 +283,23 @@ pub fn openapi() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openapi_operation_ids_are_unique() {
+        let doc = openapi();
+        let mut seen = std::collections::HashSet::new();
+        for (path, item) in doc["paths"].as_object().unwrap() {
+            for (method, op) in item.as_object().unwrap() {
+                let id = op["operationId"].as_str().unwrap_or_else(|| panic!("{method} {path} has no id"));
+                assert!(seen.insert(id.to_string()), "duplicate operationId {id} ({method} {path})");
+            }
+        }
+        let link = format!("{}/{{token}}", crate::core::upload_links::PATH);
+        assert!(
+            doc["paths"][&link]["put"].is_object(),
+            "the address create-upload-link returns is described"
+        );
+    }
 
     #[test]
     fn names_are_unique_and_described() {

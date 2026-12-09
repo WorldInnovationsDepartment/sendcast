@@ -45,7 +45,8 @@ pub fn create(app: &App, alt: Option<&str>) -> Result<UploadLink> {
     })?;
     let url = format!("{}{PATH}/{token}/", app.config.public_url.trim_end_matches('/'));
     Ok(UploadLink {
-        command: format!("curl -sS --fail-with-body -T '<file>' '{url}'"),
+        // `--globoff`: otherwise curl reads `[` and `{` in a file name as a pattern.
+        command: format!("curl -sS --fail-with-body --globoff -T '<file>' '{url}'"),
         url,
         expires_at: to_rfc3339(expires),
     })

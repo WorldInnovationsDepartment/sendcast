@@ -166,6 +166,11 @@ struct UploadQuery {
     alt: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct LinkQuery {
+    name: Option<String>,
+}
+
 async fn upload(State(app): State<Arc<App>>, Query(q): Query<UploadQuery>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     if let Err(e) = authenticate(&app, &parts.headers, &parts.method) {
@@ -178,7 +183,7 @@ async fn upload(State(app): State<Arc<App>>, Query(q): Query<UploadQuery>, req: 
 async fn upload_by_link(
     State(app): State<Arc<App>>,
     Path(token): Path<String>,
-    Query(q): Query<UploadQuery>,
+    Query(q): Query<LinkQuery>,
     req: Request,
 ) -> Response {
     link_upload(app, token, None, q, req).await
@@ -188,7 +193,7 @@ async fn upload_by_link(
 async fn upload_by_link_named(
     State(app): State<Arc<App>>,
     Path((token, name)): Path<(String, String)>,
-    Query(q): Query<UploadQuery>,
+    Query(q): Query<LinkQuery>,
     req: Request,
 ) -> Response {
     link_upload(app, token, Some(name), q, req).await
@@ -198,7 +203,7 @@ async fn link_upload(
     app: Arc<App>,
     token: String,
     name: Option<String>,
-    q: UploadQuery,
+    q: LinkQuery,
     req: Request,
 ) -> Response {
     // The link is spent before the body is read, so two uploads can never share it. Unknown, used
@@ -218,8 +223,10 @@ async fn link_upload(
         }
         Err(e) => return ApiError(e).into_response(),
     };
+    // The alt text is the one the signed-in caller gave when making the link; the uploader, who
+    // holds only the link, cannot change it.
     let (parts, body) = req.into_parts();
-    store_body(&app, &parts.headers, body, q.name.or(name), q.alt.or(alt)).await
+    store_body(&app, &parts.headers, body, q.name.or(name), alt).await
 }
 
 /// Stream a request body into media, then set its alternative text.
@@ -399,6 +406,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(named["name"], "poster.png");
+        // The uploader cannot set or change the alt text: only the link's maker can.
+        let url = link_on(&app, &base, Some("Kept"));
+        let rec: Value = http
+            .put(format!("{url}x.png?alt=Changed"))
+            .body(crate::media::tests::sample_png(6, 2))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(rec["alt"], "Kept");
         assert!(named.get("alt").is_none_or(Value::is_null));
     }
 

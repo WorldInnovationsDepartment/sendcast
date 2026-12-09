@@ -103,11 +103,11 @@ The machine running the client must be on the same tailnet. Use Serve, not Funne
 A tool call carries only text. Over HTTP, `stage-media` with a `path` reads that path on the instance's machine, not on yours, so `/Users/you/Downloads/cover.jpg` is not found there. To stage a file from the machine running the client, the agent calls `create-upload-link` and runs the command it returns:
 
 ```sh
-curl -sS --fail-with-body -T '/Users/you/Downloads/cover.jpg' \
+curl -sS --fail-with-body --globoff -T '/Users/you/Downloads/cover.jpg' \
   'https://<machine>.<tailnet>.ts.net/api/v1/media/upload/link/<token>/'
 ```
 
-`curl -T` streams the file, so a large video works too, and adds the file's name to the address, which becomes the media's name. The answer is the stored media as JSON, and its `id` goes into the post. Give `alt` to `create-upload-link` to set an image's alternative text.
+`curl -T` streams the file, so a large video works too, and adds the file's name to the address, which becomes the media's name (`--globoff` keeps names with `[` or `{` literal). The answer is the stored media as JSON, and its `id` goes into the post. Give `alt` to `create-upload-link` to set an image's alternative text.
 
 The link needs no API token, so nothing secret goes onto the client's machine or into the agent's transcript. It works for one upload and for 15 minutes; an unknown, used or expired link answers 404. The instance's public address (`SENDCAST_PUBLIC_URL`) is what the link points at, so it must be reachable from the client's machine.
 
