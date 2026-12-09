@@ -238,6 +238,23 @@ pub fn openapi() -> Value {
             "responses": {"200": {"description": "The stored media"}}
         }}),
     );
+    let by_link = json!({
+        "operationId": "upload-media-by-link",
+        "summary": "Upload a file as the raw request body through a one-time link from `create-upload-link`; no token. The last path segment, or `?name=`, gives its file name",
+        "tags": ["media"],
+        "security": [],
+        "parameters": [
+            {"name": "token", "in": "path", "required": true, "schema": {"type": "string"}},
+            {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}},
+            {"name": "alt", "in": "query", "schema": {"type": "string"}}
+        ],
+        "requestBody": {"content": {"application/octet-stream": {}}},
+        "responses": {"200": {"description": "The stored media"}, "404": {"description": "The link is unknown, used or expired"}}
+    });
+    paths.insert(
+        format!("{}/{{token}}/{{name}}", crate::core::upload_links::PATH),
+        json!({"put": by_link, "post": by_link}),
+    );
     json!({
         "openapi": "3.1.0",
         "info": {"title": "Sendcast", "version": env!("CARGO_PKG_VERSION"),

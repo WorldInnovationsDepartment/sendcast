@@ -7,4 +7,5 @@ pub mod groups;
 pub mod oauth;
 pub mod posts;
 pub mod time;
+pub mod upload_links;
 pub mod validation;

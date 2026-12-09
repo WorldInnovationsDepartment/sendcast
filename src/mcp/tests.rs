@@ -425,3 +425,66 @@ async fn stdio_answers_a_ping_while_a_tool_call_is_still_running() {
     drop(to_server);
     server.await.unwrap().unwrap();
 }
+
+// ---- files from the client's own machine
+
+#[tokio::test]
+async fn instructions_and_a_missing_path_point_at_upload_links() {
+    let (app, _d) = test_app().await;
+    let exec = AppExec(app);
+    let r =
+        handle(req(1, "initialize", json!({"protocolVersion": PROTOCOL_VERSIONS[0]})), &exec).await.unwrap();
+    assert!(r["result"]["instructions"].as_str().unwrap().contains("create-upload-link"));
+    let call = json!({"name": "stage-media", "arguments": {"path": "/Users/someone/Downloads/cover.png"}});
+    let r = handle(req(2, "tools/call", call), &exec).await.unwrap();
+    assert_eq!(r["result"]["isError"], true);
+    let errors: Value = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(errors["errors"][0]["code"], "file_unreadable");
+    let hint = errors["errors"][0]["hint"].as_str().unwrap();
+    assert!(hint.contains("machine running Sendcast") && hint.contains("create-upload-link"), "{hint}");
+}
+
+#[tokio::test]
+async fn http_client_uploads_a_local_file_through_a_link_and_schedules_with_it() {
+    let (app, _d) = test_app().await;
+    let acc = connect_fake(&app, "a").await;
+    let base = serve_instance(app.clone()).await;
+    let (_, token) = crate::core::auth::create_token(&app, "claude").unwrap();
+    let http = reqwest::Client::new();
+    let mcp = |id: i64, name: &str, arguments: Value| {
+        http.post(format!("{base}/mcp"))
+            .bearer_auth(&token)
+            .json(&req(id, "tools/call", json!({"name": name, "arguments": arguments})))
+            .send()
+    };
+    let r: Value =
+        mcp(1, "create-upload-link", json!({"alt": "A cover"})).await.unwrap().json().await.unwrap();
+    let link = &r["result"]["structuredContent"];
+    assert!(link["command"].as_str().unwrap().contains("curl"));
+    // The client's own machine: no token, only the link.
+    let url = link["url"].as_str().unwrap().replacen(&app.config.public_url, &base, 1);
+    let rec: Value = http
+        .put(format!("{url}cover.png"))
+        .body(crate::media::tests::sample_png(4, 3))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let media_id = rec["id"].as_str().expect("stored").to_string();
+    assert_eq!(rec["alt"], "A cover");
+
+    let at = crate::core::time::to_rfc3339(app.clock.now() + 3600);
+    let r: Value = mcp(
+        2,
+        "schedule-post",
+        json!({"text": "Out now", "accounts": [acc], "media": [{"id": media_id}], "at": at}),
+    )
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(r["result"]["structuredContent"]["post"]["media"][0]["id"], media_id.as_str());
+}

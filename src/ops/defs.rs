@@ -223,13 +223,22 @@ pub struct UpdateGroup {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StageMedia {
-    /// A file on the machine running the instance (the CLI uploads local files in remote mode).
+    /// A file on the machine running the instance (the CLI uploads local files in remote mode). For
+    /// a file on your own computer over MCP, use `create-upload-link`.
     #[serde(default)]
     pub path: Option<String>,
     /// A web address to download from.
     #[serde(default)]
     pub url: Option<String>,
     /// Alternative text for an image.
+    #[serde(default)]
+    pub alt: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UploadLinkInput {
+    /// Alternative text for the image that will be uploaded.
     #[serde(default)]
     pub alt: Option<String>,
 }
@@ -646,7 +655,17 @@ pub fn all() -> Vec<Op> {
             json!({"path": "/home/me/cover.jpg", "alt": "Album cover"}),
             |app: Arc<App>, i: StageMedia| async move {
                 let rec = match (&i.path, &i.url) {
-                    (Some(p), None) => app.media.ingest_path(&app.store, std::path::Path::new(p)).await?,
+                    (Some(p), None) => {
+                        app.media.ingest_path(&app.store, std::path::Path::new(p)).await.map_err(|e| {
+                            if e.errors.first().map(|p| p.code.as_str()) != Some("file_unreadable") {
+                                return e;
+                            }
+                            e.with_hint(
+                                "The path is read on the machine running Sendcast. For a file on your own \
+                                 computer, call create-upload-link and run the command it returns.",
+                            )
+                        })?
+                    }
                     (None, Some(u)) => app.media.ingest_url(&app.store, &app.http, u).await?,
                     _ => {
                         return Err(Error::invalid(vec![
@@ -660,6 +679,20 @@ pub fn all() -> Vec<Op> {
                     Some(alt) => app.media.set_alt(&app.store, &rec.id, Some(&alt)),
                     None => Ok(rec),
                 }
+            },
+        ),
+        op(
+            "media",
+            "create-upload-link",
+            "Make a one-time address that uploads a file from your own computer and returns its media",
+            "For agents on another machine than the instance: run the returned command with the local \
+             file's path in place of <file>; it streams the file (video too) and prints the stored media, \
+             whose id goes in a post. No API token is needed on that machine. The link works once and \
+             for 15 minutes.",
+            true,
+            json!({"alt": "Album cover"}),
+            |app: Arc<App>, i: UploadLinkInput| async move {
+                crate::core::upload_links::create(&app, i.alt.as_deref())
             },
         ),
         op(

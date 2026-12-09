@@ -85,6 +85,7 @@
 | Command | What it does |
 |---|---|
 | `stage-media` | Store an image or video from a file path or a web address and return its id |
+| `create-upload-link` | Make a one-time address that uploads a file from your own computer and returns its media |
 | `list-media` | List stored media, newest first |
 | `get-media` | Show one stored file: type, size, dimensions, duration |
 | `set-media-alt` | Set an image's alternative text |

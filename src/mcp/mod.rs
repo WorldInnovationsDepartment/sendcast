@@ -76,8 +76,10 @@ pub fn tool(op: &Op) -> Value {
 const INSTRUCTIONS: &str = "Sendcast schedules and publishes one post to several accounts. Typical flow: \
 list-accounts and list-groups for ids, list-connectors for each platform's limits and options, \
 stage-media for files, validate-post to check, then schedule-post (times need a UTC offset, for \
-example 2027-01-10T08:00:00+02:00) or publish-now. Every failed call returns errors with a code, the \
-path of the wrong input and a hint naming the tool that fixes it.";
+example 2027-01-10T08:00:00+02:00) or publish-now. stage-media reads a path on the machine running \
+Sendcast; for a file on your own computer, call create-upload-link and run the command it returns. \
+Every failed call returns errors with a code, the path of the wrong input and a hint naming the tool \
+that fixes it.";
 
 /// A JSON-RPC error response.
 pub fn rpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
