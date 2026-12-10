@@ -165,10 +165,12 @@ IMPORT=target/release/examples/measure_import
 "$IMPORT" "$work/export.xlsx" > "$work/import.json" &
 ipid=$!
 echo 0 > "$work/ipeak"
+# The process may end between the check and ps: ps then fails, which must not end this script.
 while kill -0 "$ipid" 2>/dev/null; do
-  r=$(ps -o rss= -p "$ipid" | tr -d ' '); p=$(cat "$work/ipeak"); [ "${r:-0}" -gt "$p" ] && echo "$r" > "$work/ipeak"; sleep 0.05
+  r=$(ps -o rss= -p "$ipid" 2>/dev/null | tr -d ' ' || true)
+  p=$(cat "$work/ipeak"); [ "${r:-0}" -gt "$p" ] && echo "$r" > "$work/ipeak"; sleep 0.05
 done
-wait "$ipid"
+wait "$ipid" || { echo "The import process failed"; exit 1; }
 cat "$work/import.json" >&2
 grep -q '"error"' "$work/import.json" && { echo "The import failed"; exit 1; }
 import_peak=$(json 'd["vmhwm_kb"] or 0' < "$work/import.json")
