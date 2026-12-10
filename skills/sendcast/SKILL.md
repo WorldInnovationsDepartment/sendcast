@@ -1,6 +1,6 @@
 ---
 name: sendcast
-description: Schedule and publish posts to social networks, chat channels, blogs and websites (LinkedIn, X, Mastodon, Bluesky, Telegram, WordPress and more) through a Sendcast instance with the `sendcast` command. Use when asked to post, schedule, draft, cross-post, reschedule or cancel social media posts or site articles, to attach images or video to them, or to check why a post did not go out.
+description: Schedule and publish posts to social networks, chat channels, blogs and websites (LinkedIn, X, Mastodon, Bluesky, Telegram, WordPress and more) through a Sendcast instance with the `sendcast` command. Use when asked to post, schedule, draft, cross-post, reschedule or cancel social media posts or site articles, to attach images or video to them, to check why a post did not go out, or to see how posts performed (views, reactions, comments, followers).
 ---
 
 # Posting with Sendcast
@@ -113,9 +113,25 @@ sendcast cancel-post --post-id $POST_ID
 
 A post's `summary.status` is one word for all its targets; each target has its own `state`. `published` targets have a `url`. A `failed` or `needs_attention` target has a `reason`. Retry a target with `sendcast retry-target --target-id tgt_…` only after the reason is dealt with. A `needs_attention` target might already be on the platform: check its `url` or the platform before retrying.
 
+### 6. See how posts did
+
+Sendcast tracks every post on accounts whose platform gives numbers, whether or not Sendcast published it, and keeps snapshots as each post ages.
+
+```sh
+sendcast analytics-posts --days 7 --sort views --limit 5
+sendcast analytics-accounts --days 30
+sendcast analytics-set --account $ACCOUNT --enabled true
+sendcast analytics-collect --account $ACCOUNT
+```
+
+`analytics-posts` lists each post's `account_id`, `url`, `published_at` and `latest` numbers (`views`, `reach`, `reactions`, `comments`, `shares`, `saves`), plus `post_id` and `target_id` when Sendcast published it. A number the platform does not give is absent, not 0. `sendcast analytics-post --tracked-post-id tp_…` shows every snapshot of one post. `analytics-accounts` gives each account's followers, follower change and totals for the period, and its analytics `status`: `needs` says "reconnect to collect analytics" when the login lacks the permission.
+
+`analytics-collect` is refused within 15 minutes of the last collection; the error says when the next one is allowed. X charges for every read, so its analytics are off until turned on with `analytics-set`; that answer carries the monthly `cost` estimate. Ask the person before turning X analytics on. LinkedIn numbers come from LinkedIn's export: `sendcast analytics-import --account acc_… --path Content.xlsx`.
+
 ## Rules
 
 1. Validate before you schedule, and fix every problem it reports.
 2. Never schedule or publish without the person's go-ahead on the text, the accounts and the time.
 3. Report each target's state honestly. A post is only fully published when `summary.fully_published` is true.
 4. Never show, log or pass an API token.
+5. Never turn on analytics that cost money (X) without the person's go-ahead on the estimate.

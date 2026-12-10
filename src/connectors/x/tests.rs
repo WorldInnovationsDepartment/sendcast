@@ -472,3 +472,196 @@ async fn five_images_fail_validation_with_the_limit_of_four() {
     let p = r.problems.iter().find(|p| p.code == "too_many_images").expect("too many images");
     assert!(p.message.contains("at most 4"), "{}", p.message);
 }
+
+// ---- analytics
+
+fn analytics_cx(s: &Standin, now: i64) -> AnalyticsCx {
+    let _ = s;
+    AnalyticsCx {
+        http: reqwest::Client::new(),
+        account: AccountView {
+            id: "acc_x".into(),
+            external_id: "1500".into(),
+            name: "Danylo".into(),
+            handle: Some("danylo".into()),
+            settings: json!({}),
+        },
+        secret: json!({"access_token": "x-at", "scope": "tweet.read tweet.write users.read offline.access media.write"}),
+        app: None,
+        now,
+    }
+}
+
+const NOW: i64 = 1_800_000_000;
+
+fn rfc(ts: i64) -> String {
+    crate::core::time::to_rfc3339(ts)
+}
+
+fn metrics(id: &str) -> Value {
+    json!({"id": id, "text": "t", "public_metrics": {
+        "impression_count": 1200, "like_count": 40, "reply_count": 6, "retweet_count": 5,
+        "quote_count": 2, "bookmark_count": 9}})
+}
+
+#[tokio::test]
+async fn discovery_skips_replies_and_reposts() {
+    let s = x().await;
+    s.on("GET", "/2/users/1500/tweets", |_| {
+        Reply::ok(json!({"data": [
+            {"id": "301", "text": "My own post", "created_at": rfc(NOW - 3600)},
+            {"id": "302", "text": "@someone yes", "created_at": rfc(NOW - 7200), "in_reply_to_user_id": "99"},
+            {"id": "303", "text": "RT", "created_at": rfc(NOW - 9000), "referenced_tweets": [{"type": "retweeted", "id": "1"}]},
+            {"id": "304", "text": "Quoting", "created_at": rfc(NOW - 9500), "referenced_tweets": [{"type": "quoted", "id": "2"}]}
+        ], "meta": {"next_token": "page-2"}}))
+    });
+    let c = connector(&s);
+    let at = Discovery { since: NOW - 90 * 86_400, cursor: None, newest_known: Some("250".into()) };
+    let page = c.discover_posts(&analytics_cx(&s, NOW), &at).await.unwrap();
+    let ids: Vec<&str> = page.items.iter().map(|p| p.external_id.as_str()).collect();
+    assert_eq!(ids, vec!["301", "304"], "a reply and a repost are not tracked; a quote is the account's own");
+    assert_eq!(page.items[0].url.as_deref(), Some("https://x.com/danylo/status/301"));
+    assert_eq!(page.items[0].published_at, NOW - 3600);
+    assert_eq!(page.next.as_deref(), Some("page-2"));
+    let q = &s.calls("GET", "/2/users/1500/tweets")[0].query;
+    assert_eq!(q["exclude"], "replies,retweets");
+    assert_eq!(q["since_id"], "250", "stops at the newest tracked post");
+    assert_eq!(q["start_time"], rfc(NOW - 90 * 86_400));
+}
+
+#[tokio::test]
+async fn checks_are_batched_and_mapped_to_the_common_numbers() {
+    let s = x().await;
+    s.on("GET", "/2/tweets", |r| {
+        let data: Vec<Value> = r.query["ids"].split(',').map(metrics).collect();
+        Reply::ok(json!({"data": data}))
+    });
+    let c = connector(&s);
+    let posts: Vec<TrackedRef> = (0..150)
+        .map(|i| TrackedRef {
+            external_id: format!("{}", 1000 + i),
+            kind: None,
+            published_at: NOW - 40 * 86_400,
+        })
+        .collect();
+    let out = c.post_numbers(&analytics_cx(&s, NOW), &posts).await.unwrap();
+    assert_eq!(out.len(), 150);
+    let calls = s.calls("GET", "/2/tweets");
+    assert_eq!(calls.len(), 2, "100 ids per call");
+    assert_eq!(calls[0].query["ids"].split(',').count(), 100);
+    let n = &out[0].numbers;
+    assert_eq!(
+        (n.views, n.reactions, n.comments, n.shares, n.saves),
+        (Some(1200), Some(40), Some(6), Some(7), Some(9))
+    );
+    assert_eq!(n.reach, None, "X gives no reach");
+}
+
+#[tokio::test]
+async fn private_numbers_only_within_30_days() {
+    let s = x().await;
+    s.on("GET", "/2/tweets", |r| {
+        let private = r.query["tweet.fields"].contains("non_public_metrics");
+        let data: Vec<Value> = r.query["ids"]
+            .split(',')
+            .map(|id| {
+                let mut t = metrics(id);
+                if private {
+                    t["non_public_metrics"] =
+                        json!({"user_profile_clicks": 12, "url_link_clicks": 30, "engagements": 80});
+                    t["organic_metrics"] = json!({"impression_count": 1100});
+                }
+                t
+            })
+            .collect();
+        Reply::ok(json!({"data": data}))
+    });
+    let c = connector(&s);
+    let posts = vec![
+        TrackedRef { external_id: "ten".into(), kind: None, published_at: NOW - 10 * 86_400 },
+        TrackedRef { external_id: "ninety".into(), kind: None, published_at: NOW - 90 * 86_400 },
+    ];
+    let out = c.post_numbers(&analytics_cx(&s, NOW), &posts).await.unwrap();
+    let ten = &out.iter().find(|p| p.external_id == "ten").unwrap().numbers;
+    assert_eq!(ten.extra["link_clicks"], json!(30));
+    assert_eq!(ten.extra["profile_clicks"], json!(12));
+    assert_eq!(ten.extra["organic_impressions"], json!(1100));
+    let ninety = &out.iter().find(|p| p.external_id == "ninety").unwrap().numbers;
+    assert!(!ninety.extra.contains_key("link_clicks"), "public numbers only after 30 days");
+    assert_eq!(ninety.views, Some(1200));
+    let calls = s.calls("GET", "/2/tweets");
+    let old_call = calls.iter().find(|c| c.query["ids"] == "ninety").unwrap();
+    assert_eq!(old_call.query["tweet.fields"], "public_metrics", "private fields are not asked for");
+}
+
+#[tokio::test]
+async fn a_refused_private_field_falls_back_to_public_numbers() {
+    let s = x().await;
+    s.on("GET", "/2/tweets", |r| {
+        if r.query["tweet.fields"].contains("non_public_metrics") {
+            return Reply::json(403, json!({"title": "Forbidden", "detail": "Sorry, you are not authorized to access 'non_public_metrics'"}));
+        }
+        Reply::ok(json!({"data": [metrics("ten")]}))
+    });
+    let c = connector(&s);
+    let posts = vec![TrackedRef { external_id: "ten".into(), kind: None, published_at: NOW - 10 * 86_400 }];
+    let out = c.post_numbers(&analytics_cx(&s, NOW), &posts).await.unwrap();
+    assert_eq!(out[0].numbers.views, Some(1200), "the check still succeeds");
+    assert_eq!(s.calls("GET", "/2/tweets").len(), 2);
+}
+
+#[tokio::test]
+async fn follower_count_for_the_day() {
+    let s = x().await;
+    s.on("GET", "/2/users/me", |_| {
+        Reply::ok(json!({"data": {"id": "1500", "name": "Danylo", "username": "danylo", "public_metrics": {"followers_count": 812}}}))
+    });
+    let c = connector(&s);
+    let days = c.account_numbers(&analytics_cx(&s, NOW), "2027-01-09", "2027-01-15").await.unwrap();
+    assert_eq!(days.len(), 1);
+    assert_eq!((days[0].day.as_str(), days[0].followers), ("2027-01-15", Some(812)));
+}
+
+#[tokio::test]
+async fn x_analytics_are_off_by_default_and_show_the_estimate() {
+    let s = x().await;
+    let (app, _d) = crate::testing::test_app_using(vec![std::sync::Arc::new(connector(&s))]).await;
+    let acc = crate::core::accounts::save_new(
+        &app,
+        "x",
+        vec![NewAccount {
+            external_id: "1500".into(),
+            name: "Danylo".into(),
+            handle: Some("danylo".into()),
+            picture: None,
+            secret: json!({"access_token": "x-at"}),
+            expires_in: None,
+            has_refresh: false,
+            settings: json!({}),
+        }],
+    )
+    .unwrap()
+    .remove(0)
+    .id;
+    let st = crate::analytics::report::status(&app, &acc).unwrap();
+    assert!(!st.enabled, "X costs money, so it starts off");
+    assert_eq!(st.cost.as_ref().unwrap().posts_per_month, 30);
+    assert_eq!(st.cost.unwrap().usd_per_month, 1.35);
+    crate::analytics::collect::next_due(&app).unwrap();
+    assert!(
+        crate::analytics::collect::due_accounts(&app, app.now()).unwrap().is_empty(),
+        "no reads while off"
+    );
+    let on = crate::analytics::report::set(&app, &acc, true).unwrap();
+    assert!(on.enabled);
+    assert!(on.cost.is_some(), "analytics-set shows the estimate");
+}
+
+#[tokio::test]
+async fn a_full_scan_is_refused_because_x_charges_per_read() {
+    let s = x().await;
+    let (app, _d, acc) = app_with_account(&s, false).await;
+    let e = crate::analytics::collect::scan_all(&app, &acc).await.unwrap_err();
+    assert_eq!(e.errors[0].code, "scan_costs_money");
+    assert!(s.calls("GET", "/2/users/1500/tweets").is_empty());
+}

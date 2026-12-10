@@ -370,3 +370,20 @@ progress { width: 100%; accent-color: var(--ink); }
 .avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
 .avatar.initial { display: inline-flex; align-items: center; justify-content: center; background: var(--panel); border: var(--rule-hair) solid var(--hairline); font-weight: 600; }
 .found-account { gap: var(--space-sm); align-items: center; }
+
+/* Performance */
+.table-wrap { overflow-x: auto; }
+table.numbers { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+table.numbers th, table.numbers td { padding: var(--space-2xs) var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-rule); text-align: right; white-space: nowrap; }
+table.numbers th[scope=row], table.numbers thead th:first-child { text-align: left; white-space: normal; max-width: 28rem; overflow-wrap: anywhere; }
+table.numbers td.acct { text-align: left; }
+.tag { display: inline-block; font-family: var(--font-mono); font-size: var(--text-xs); padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--edge); border-radius: var(--radius); color: var(--muted); }
+.tag.muted { border-style: dashed; }
+.tag.warn, p.warn { color: var(--color-error); border-color: currentColor; }
+.chart svg { width: 100%; height: 160px; display: block; }
+.chart .axis { stroke: var(--color-rule); }
+.chart .line { stroke: var(--color-accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.chart .dot { fill: var(--color-accent); }
+.chart figcaption { display: flex; justify-content: space-between; font-size: var(--text-xs); color: var(--muted); }
+.chart { margin: var(--space-md) 0; }
+#analytics .cost { font-weight: 600; }

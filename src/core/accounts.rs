@@ -212,6 +212,8 @@ pub fn save_new(app: &App, connector: &str, accounts: Vec<NewAccount>) -> Result
                     now
                 ],
             )?;
+            // A new login may grant what analytics were refused for.
+            tx.execute("UPDATE account_analytics SET permission_denied = 0 WHERE account_id = ?1", [&id])?;
             Ok(id)
         })?;
         ids.push(id);

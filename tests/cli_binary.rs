@@ -207,3 +207,129 @@ fn mcp_command_writes_only_protocol_messages_and_honours_the_switch() {
     sendcast(d, &[], &["set-mcp-server", "--enabled", "true"]);
     assert_eq!(mcp_session(d, &[], &session).0, 0);
 }
+
+/// Connect a fake account and a LinkedIn account straight in the data directory, as a login would.
+fn seed_accounts(data: &std::path::Path, fake_base: &str) -> (String, String) {
+    use sendcast::connectors::{NewAccount, Registry, fake::Fake, linkedin::LinkedIn};
+    use std::sync::Arc;
+    let app = sendcast::app::App::open_with(
+        sendcast::config::Config::for_dir(data),
+        Registry::with(vec![Arc::new(Fake::new(fake_base)), Arc::new(LinkedIn::default())]),
+        Arc::new(sendcast::core::time::SystemClock),
+    )
+    .unwrap();
+    let new = |ext: &str| NewAccount {
+        external_id: ext.into(),
+        name: format!("Account {ext}"),
+        handle: None,
+        picture: None,
+        secret: serde_json::json!({"access_token": "t"}),
+        expires_in: None,
+        has_refresh: false,
+        settings: serde_json::json!({}),
+    };
+    let fake = sendcast::core::accounts::save_new(&app, "fake", vec![new("f1")]).unwrap().remove(0).id;
+    let li = sendcast::core::accounts::save_new(&app, "linkedin", vec![new("li1")]).unwrap().remove(0).id;
+    (fake, li)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn analytics_commands_print_json() {
+    use sendcast::testing::{Reply, fake_platform};
+    let platform = fake_platform().await;
+    platform.on("GET", "/analytics/posts", |_| {
+        let now = sendcast::now();
+        Reply::ok(serde_json::json!({"posts": [
+            {"id": "a1", "text": "Older post", "published_at": now - 5 * 86_400, "url": "https://fake.example/a1"},
+            {"id": "a2", "text": "Newer post", "published_at": now - 2 * 86_400, "url": "https://fake.example/a2"}
+        ], "next": null}))
+    });
+    platform.on("GET", "/analytics/numbers", |r| {
+        let ids = r.query.get("ids").cloned().unwrap_or_default();
+        let numbers: serde_json::Map<String, Value> = ids
+            .split(',')
+            .map(|i| {
+                (
+                    i.to_string(),
+                    serde_json::json!({"views": if i == "a1" { 900 } else { 50 }, "reactions": 3}),
+                )
+            })
+            .collect();
+        Reply::ok(serde_json::json!({"numbers": numbers}))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_path_buf();
+    let (fake, li) = seed_accounts(&d.join("data"), &platform.base);
+    let env = [("SENDCAST_FAKE_CONNECTOR", platform.base.clone())];
+    let run = move |args: Vec<String>| {
+        let d = d.clone();
+        let env = env.clone();
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                sendcast(&d, &env, &args)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let a = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+
+    let r = run(a(&["analytics-set", "--account", &fake, "--enabled", "true"])).await;
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    assert_eq!(r.out["enabled"], true);
+
+    let r = run(a(&["analytics-collect", "--account", &fake])).await;
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    assert_eq!(r.out["discovered"], 2);
+    assert_eq!(r.out["checked"], 2);
+
+    let r = run(a(&["analytics-collect", "--account", &fake])).await;
+    assert_ne!(r.code, 0);
+    assert_eq!(r.err["errors"][0]["code"], "collected_recently");
+    assert!(r.err["errors"][0]["message"].as_str().unwrap().contains("next collection is allowed at"));
+
+    let r = run(a(&["analytics-posts", "--days", "7", "--sort", "views"])).await;
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    let posts = r.out.as_array().unwrap();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[0]["external_id"], "a1", "sorted by views");
+    assert_eq!(posts[0]["latest"]["views"], 900);
+    assert_eq!(posts[0]["account_id"], fake.as_str());
+    assert!(posts[0]["url"].is_string() && posts[0]["published_at"].is_string());
+    assert!(posts[0]["latest"].get("reach").is_none(), "a number the platform did not give is absent");
+
+    let id = posts[0]["id"].as_str().unwrap().to_string();
+    let r = run(a(&["analytics-post", "--tracked-post-id", &id])).await;
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    assert_eq!(r.out["history"].as_array().unwrap().len(), 1);
+    assert_eq!(r.out["history"][0]["source"], "collected");
+
+    let r = run(a(&["analytics-accounts", "--days", "30"])).await;
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    let mine = r.out.as_array().unwrap().iter().find(|x| x["account_id"] == fake.as_str()).unwrap().clone();
+    assert_eq!(mine["totals"]["views"], 950);
+    assert_eq!(mine["followers"], 42);
+
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/linkedin-export.xlsx");
+    let r = run(a(&["analytics-import", "--account", &li, "--path", fixture])).await;
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    assert_eq!(r.out["already_imported"], false);
+    assert_eq!(r.out["added"], 5);
+    let r = run(a(&["analytics-import", "--account", &li, "--path", fixture])).await;
+    assert_eq!(r.code, 0, "{:?}", r.err);
+    assert_eq!(r.out["already_imported"], true);
+    assert!(r.out["import"]["imported_at"].is_string(), "says when");
+
+    let r = run(a(&["analytics-set", "--account", &fake, "--enabled", "false"])).await;
+    assert_eq!(r.out["enabled"], false);
+
+    let r = run(a(&["help", "analytics-posts"])).await;
+    let inputs = r.out["inputs"].as_array().unwrap();
+    for name in ["account", "group", "days", "from", "to", "sort", "limit"] {
+        assert!(inputs.iter().any(|i| i["name"] == name), "help lacks {name}: {inputs:?}");
+    }
+    let sort = inputs.iter().find(|i| i["name"] == "sort").unwrap();
+    assert!(sort["allowed"].as_array().unwrap().iter().any(|v| v == "views"), "{sort}");
+}

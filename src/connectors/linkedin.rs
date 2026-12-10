@@ -412,6 +412,21 @@ pub fn little_text(s: &str) -> String {
 
 #[async_trait]
 impl Connector for LinkedIn {
+    fn analytics(&self) -> Analytics {
+        Analytics {
+            auto: None,
+            import: Some(ImportKind {
+                name: "creator analytics export".into(),
+                extension: "xlsx".into(),
+                how: "On LinkedIn, open Analytics from your profile, choose Content, set the period and select Export".into(),
+            }),
+        }
+    }
+
+    fn import_export(&self, file: &std::path::Path) -> Result<Imported, ConnectorError> {
+        export::read(file)
+    }
+
     fn descriptor(&self) -> Descriptor {
         Descriptor {
             id: "linkedin".into(),
@@ -737,6 +752,8 @@ fn urlencode(s: &str) -> String {
     }
     out
 }
+
+mod export;
 
 #[cfg(test)]
 mod tests;

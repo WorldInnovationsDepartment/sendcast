@@ -45,6 +45,31 @@ Uploads are invisible on LinkedIn until a post refers to them. A restart in the 
 
 Every request carries `LinkedIn-Version: 202611` and `X-Restli-Protocol-Version: 2.0.0`.
 
+## Analytics
+
+LinkedIn's API gives a personal profile's post numbers only to developer apps approved for its Community Management program, and it cannot list a person's posts at all. Sendcast therefore takes LinkedIn's own export instead of collecting numbers itself.
+
+How to export:
+
+1. On LinkedIn, open your profile, then **Analytics** (or *Show all analytics*), and choose **Content**.
+2. Pick the period: the last 7, 14, 28, 90 or 365 days.
+3. Select **Export** and save the XLSX file. Do not open and re-save it in a spreadsheet app.
+4. In Sendcast, open the LinkedIn account's page and upload the file under **Analytics**, or run `sendcast analytics-import --account <id> --path <file>`.
+
+What Sendcast reads from the file:
+
+1. **MOST RECENT POSTS:** each post's address, publish date and type, and its impressions (shown as views), members reached (reach), reactions, comments, reposts (shares) and saves. Video views, watch time, average watch time, followers gained, profile viewers, sends, custom button engagements and the in-network and out-of-network shares of impressions are kept beside them.
+2. **TOP POSTS:** up to 50 posts with their engagements and impressions. A post that is only here gets just those numbers; the others stay empty rather than 0.
+3. **ENGAGEMENT:** impressions and engagements per day.
+4. **FOLLOWERS:** new followers per day, and the total on the last day of the period.
+5. **DISCOVERY:** the period the file covers.
+
+The two demographics sheets are never read or stored.
+
+Each post's address carries its LinkedIn id (`share-…`, `ugcPost-…` or `activity-…`). A post Sendcast published is matched to it by that id, so its numbers appear next to the Sendcast post. Every other post is added as a post made on LinkedIn. The import reports how many posts were matched, added and updated, and any value it could not read.
+
+The numbers are only as fresh as your last export, and a post's numbers are its lifetime totals on the day you exported. Importing the same file again changes nothing. **Export once a week** to see each post's numbers grow over time; a newer export replaces the daily numbers it overlaps. Files over 10 MB, and files with a sheet of more than 20,000 rows, are refused.
+
 ## Decisions taken from Postiz and siar
 
 LinkedIn's current docs left four details open. Both projects publish to LinkedIn in production, so their behaviour settled them:

@@ -97,6 +97,28 @@
 | `list-connectors` | List connectors with their full declaration: limits, media rules, options |
 | `get-connector` | Show one connector's declaration and the setup steps for this instance |
 
+### Analytics
+
+| Command | What it does |
+|---|---|
+| `analytics-posts` | List tracked posts with their latest numbers, filtered by account, group and period |
+| `analytics-post` | Show one tracked post with every snapshot of its numbers, oldest first |
+| `analytics-accounts` | Show each account's followers, follower change and post totals for a period, with its analytics status |
+| `analytics-set` | Turn analytics collection on or off for an account |
+| `analytics-collect` | Collect an account's analytics now |
+| `analytics-scan` | Find every post an account ever published (up to 5,000) and collect each one's numbers once. Refused for X, which charges per read |
+| `analytics-import` | Import a platform's analytics export (LinkedIn's creator analytics XLSX) for an account |
+
+```sh
+sendcast analytics-posts --days 7 --sort views --limit 5
+sendcast analytics-accounts --days 30
+sendcast analytics-set --account $ACCOUNT --enabled true
+sendcast analytics-collect --account $ACCOUNT
+sendcast analytics-import --account acc_123 --path ~/Downloads/Content_2027-01-14.xlsx
+```
+
+A number the platform does not give is absent from the JSON, not 0. `analytics-collect` is refused within 15 minutes of the account's last collection, and the error gives the time the next one is allowed. In remote mode, `analytics-import` uploads the local file to the instance, as `stage-media` does; files over 10 MB are refused. X analytics stay off until `analytics-set` turns them on, because X charges for every read; its answer carries the monthly cost estimate.
+
 ### Instance
 
 | Command | What it does |

@@ -175,6 +175,7 @@ pub struct OptionValues {
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct ConnectorInfo {
     pub descriptor: crate::connectors::Descriptor,
+    pub analytics: crate::connectors::Analytics,
     /// The redirect address to register with the platform (browser logins).
     pub redirect_uri: String,
     /// The platform-side steps, with this instance's addresses filled in.
@@ -269,6 +270,88 @@ pub struct TimeZone {
 pub struct McpSwitch {
     /// true to turn the MCP server on, false to turn it off.
     pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyticsPosts {
+    /// One account id.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// A group name or id: its accounts.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Posts published in the last this many days. Ignored when `from` is given.
+    #[serde(default)]
+    pub days: Option<u32>,
+    /// Start of the period: a date (2027-01-01) or a time with offset.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// End of the period, inclusive: a date or a time with offset. Default: now.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// The number to sort by, highest first; published_at is newest first.
+    #[serde(default)]
+    pub sort: crate::analytics::report::Sort,
+    /// Most posts to return.
+    #[serde(default = "default_analytics_limit")]
+    pub limit: usize,
+}
+
+fn default_analytics_limit() -> usize {
+    50
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyticsAccounts {
+    /// One account id.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// A group name or id: its accounts.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// The last this many days. Ignored when `from` is given.
+    #[serde(default)]
+    pub days: Option<u32>,
+    /// Start of the period: a date or a time with offset.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// End of the period, inclusive. Default: now.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Include each day's numbers.
+    #[serde(default)]
+    pub daily: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackedPostId {
+    /// A tracked post id (`tp_…`) from analytics-posts.
+    pub tracked_post_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyticsSet {
+    pub account: String,
+    /// Whether to collect this account's numbers.
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AccountRef {
+    pub account: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyticsImport {
+    pub account: String,
+    /// The export file on the machine running the instance (the CLI uploads local files in remote mode).
+    pub path: String,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -735,7 +818,12 @@ pub fn all() -> Vec<Op> {
             false,
             json!({}),
             |app: Arc<App>, _: Nothing| async move {
-                Ok(app.registry.all().iter().map(|c| c.descriptor()).collect::<Vec<_>>())
+                Ok(app
+                    .registry
+                    .all()
+                    .iter()
+                    .map(|c| crate::connectors::Declaration::of(c.as_ref()))
+                    .collect::<Vec<_>>())
             },
         ),
         op(
@@ -750,10 +838,111 @@ pub fn all() -> Vec<Op> {
                     app.registry.get(&i.connector).ok_or_else(|| oauth::unknown_connector(&i.connector))?;
                 Ok(ConnectorInfo {
                     descriptor: c.descriptor(),
+                    analytics: c.analytics(),
                     redirect_uri: app.redirect_uri(&i.connector),
                     setup_steps: oauth::setup_steps(&app, &i.connector)?,
                     has_app_keys: accounts::app_keys(&app, &i.connector)?.is_some(),
                 })
+            },
+        ),
+        // ---- analytics
+        op(
+            "analytics",
+            "analytics-posts",
+            "List tracked posts with their latest numbers, filtered by account, group and period",
+            "Every post on accounts with analytics, whether or not Sendcast published it. Numbers a platform \
+             does not give are absent, not 0. post_id and target_id name the Sendcast post when there is one.",
+            false,
+            json!({"days": 7, "sort": "views", "limit": 10}),
+            |app: Arc<App>, i: AnalyticsPosts| async move {
+                let f = crate::analytics::report::Filter {
+                    account: i.account,
+                    group: i.group,
+                    days: i.days,
+                    from: i.from,
+                    to: i.to,
+                };
+                crate::analytics::report::list_posts(&app, &f, i.sort, i.limit.clamp(1, 500))
+            },
+        ),
+        op(
+            "analytics",
+            "analytics-post",
+            "Show one tracked post with every snapshot of its numbers, oldest first",
+            "",
+            false,
+            json!({"tracked_post_id": "tp_123"}),
+            |app: Arc<App>, i: TrackedPostId| async move {
+                crate::analytics::report::get_post(&app, &i.tracked_post_id)
+            },
+        ),
+        op(
+            "analytics",
+            "analytics-accounts",
+            "Show each account's followers, follower change and post totals for a period, with its analytics status",
+            "Totals sum the latest numbers of the posts published in the period.",
+            false,
+            json!({"days": 30}),
+            |app: Arc<App>, i: AnalyticsAccounts| async move {
+                let f = crate::analytics::report::Filter {
+                    account: i.account,
+                    group: i.group,
+                    days: i.days,
+                    from: i.from,
+                    to: i.to,
+                };
+                crate::analytics::report::accounts_report(&app, &f, i.daily)
+            },
+        ),
+        op(
+            "analytics",
+            "analytics-set",
+            "Turn analytics collection on or off for an account",
+            "Turning it off stops requests and keeps everything collected. For a platform that charges per \
+             read (X), the answer carries the monthly cost estimate.",
+            true,
+            json!({"account": "acc_123", "enabled": true}),
+            |app: Arc<App>, i: AnalyticsSet| async move {
+                crate::analytics::report::set(&app, &i.account, i.enabled)
+            },
+        ),
+        op(
+            "analytics",
+            "analytics-collect",
+            "Collect an account's analytics now",
+            "Finds new posts and collects the numbers of every post still on its schedule. Refused, with the \
+             time it is next allowed, within 15 minutes of the last collection.",
+            true,
+            json!({"account": "acc_123"}),
+            |app: Arc<App>, i: AccountRef| async move {
+                crate::analytics::collect::collect_now(&app, &i.account).await
+            },
+        ),
+        op(
+            "analytics",
+            "analytics-scan",
+            "Find every post an account ever published and collect each one's numbers once",
+            "Up to 5,000 posts and a year of account numbers; posts newer than 90 days stay on their \
+             schedule. Refused for a platform that charges per read (X), and within 15 minutes of the \
+             last collection.",
+            true,
+            json!({"account": "acc_123"}),
+            |app: Arc<App>, i: AccountRef| async move {
+                crate::analytics::collect::scan_all(&app, &i.account).await
+            },
+        ),
+        op(
+            "analytics",
+            "analytics-import",
+            "Import a platform's analytics export (LinkedIn's creator analytics XLSX) for an account",
+            "Up to 10 MB. Reports posts matched to Sendcast posts, added and skipped; the same file twice \
+             is reported as already imported and adds nothing.",
+            true,
+            json!({"account": "acc_123", "path": "/home/me/Content_2027-01-14.xlsx"}),
+            |app: Arc<App>, i: AnalyticsImport| async move {
+                let path = std::path::PathBuf::from(&i.path);
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                crate::analytics::import::import_file(&app, &i.account, &path, &name).await
             },
         ),
         // ---- instance

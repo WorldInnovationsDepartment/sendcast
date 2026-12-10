@@ -16,7 +16,9 @@ use crate::error::Problem;
 pub const WWW: &str = "https://www.facebook.com";
 pub const GRAPH: &str = "https://graph.facebook.com";
 pub const RUPLOAD: &str = "https://rupload.facebook.com";
-const SCOPES: &str = "instagram_basic,instagram_content_publish,instagram_manage_comments,pages_show_list,pages_read_engagement";
+/// The insights permission of Facebook Login, needed to collect numbers.
+pub const INSIGHTS_SCOPE: &str = "instagram_manage_insights";
+const SCOPES: &str = "instagram_basic,instagram_content_publish,instagram_manage_comments,instagram_manage_insights,pages_show_list,pages_read_engagement";
 
 pub struct InstagramFacebook {
     www: String,
@@ -42,6 +44,39 @@ impl InstagramFacebook {
 
 #[async_trait]
 impl Connector for InstagramFacebook {
+    fn analytics(&self) -> Analytics {
+        super::instagram::insights_analytics(INSIGHTS_SCOPE)
+    }
+
+    fn analytics_permitted(&self, secret: &Value) -> bool {
+        super::instagram::granted(secret, INSIGHTS_SCOPE)
+    }
+
+    async fn discover_posts(
+        &self,
+        cx: &AnalyticsCx,
+        at: &Discovery,
+    ) -> Result<Page<FoundPost>, ConnectorError> {
+        super::instagram::analytics::discover(&self.core, cx, at).await
+    }
+
+    async fn post_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        posts: &[TrackedRef],
+    ) -> Result<Vec<PostNumbers>, ConnectorError> {
+        super::instagram::analytics::numbers(&self.core, cx, posts).await
+    }
+
+    async fn account_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        from_day: &str,
+        to_day: &str,
+    ) -> Result<Vec<crate::analytics::AccountDay>, ConnectorError> {
+        super::instagram::analytics::account_days(&self.core, cx, from_day, to_day).await
+    }
+
     fn descriptor(&self) -> Descriptor {
         let mut d = shared_descriptor();
         d.id = "instagram_facebook".into();
@@ -64,7 +99,7 @@ impl Connector for InstagramFacebook {
         d.setup_steps = vec![
             "Create the Meta app and add Facebook Login for Business as described in the shared Meta setup (docs/connectors/meta.md); if you already set it up for Facebook Page, reuse it.".into(),
             "In Facebook Login for Business → Settings, add {redirect_uri} to Valid OAuth Redirect URIs.".into(),
-            "Add the permissions instagram_basic, instagram_content_publish, instagram_manage_comments, pages_show_list and pages_read_engagement.".into(),
+            "Add the permissions instagram_basic, instagram_content_publish, instagram_manage_comments, instagram_manage_insights (for analytics), pages_show_list and pages_read_engagement.".into(),
             "Copy the App ID and App Secret (App settings → Basic) into Sendcast; Sendcast does not ask again if you entered them for Facebook Page.".into(),
             "Check that SENDCAST_PUBLIC_URL is this instance's https address, reachable from the internet, then connect and choose the Pages linked to your Instagram accounts.".into(),
         ];
@@ -102,6 +137,24 @@ impl Connector for InstagramFacebook {
         _verifier: &str,
     ) -> Result<Vec<NewAccount>, ConnectorError> {
         let user = meta::facebook_user_token(NAME, http, &self.core.graph, app, redirect_uri, code).await?;
+        // The permissions the person granted, kept so analytics can say what is missing. A failed
+        // read leaves them unrecorded, which only holds analytics back until a reconnect.
+        let granted: Option<String> = meta::send(
+            NAME,
+            http.get(format!("{}/{GRAPH_VERSION}/me/permissions", self.core.graph)).bearer_auth(&user),
+        )
+        .await
+        .ok()
+        .map(|v| {
+            v["data"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["status"] == "granted")
+                .filter_map(|p| p["permission"].as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        });
         let pages = meta::all_pages(
             NAME,
             http,
@@ -126,7 +179,13 @@ impl Connector for InstagramFacebook {
                     handle: ig["username"].as_str().map(String::from),
                     picture: ig["profile_picture_url"].as_str().map(String::from),
                     // A Page token obtained with a long-lived user token does not expire.
-                    secret: json!({"access_token": p["access_token"], "page_id": p["id"]}),
+                    secret: {
+                        let mut s = json!({"access_token": p["access_token"], "page_id": p["id"]});
+                        if let Some(g) = &granted {
+                            s["scope"] = json!(g);
+                        }
+                        s
+                    },
                     external_id: id,
                     expires_in: None,
                     has_refresh: false,

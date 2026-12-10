@@ -617,3 +617,196 @@ async fn the_daily_upload_quota_fails_with_googles_message() {
     assert!(e.message.contains("exceeded the number of videos"), "{}", e.message);
     assert!(connector(&s).nothing_sent(&cx.progress));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Analytics
+
+const WITH_ANALYTICS: &str = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly";
+
+#[tokio::test]
+async fn the_login_asks_for_analytics_but_does_not_require_it() {
+    let (s, _) = google_standin(1).await;
+    let c = connector(&s);
+    let url = c.authorize_url(&keys(), "https://me/cb", "st", "ch").unwrap();
+    let q = crate::testing::parse_query(url.split('?').nth(1).unwrap());
+    assert!(q["scope"].contains("yt-analytics.readonly"), "{}", q["scope"]);
+    // The stand-in grants only the publishing scopes: the channel connects and publishes.
+    let (app, _d, acc) = app_with_channel(&s).await;
+    let secret = crate::core::accounts::secret(&app, &acc).unwrap();
+    assert!(!c.analytics_permitted(&secret));
+    assert!(c.analytics_permitted(&json!({"scope": WITH_ANALYTICS})));
+    let st = crate::analytics::report::status(&app, &acc).unwrap();
+    assert_eq!(st.needs.as_deref(), Some("reconnect to collect analytics"));
+    assert!(c.descriptor().hosts.contains(&"youtubeanalytics.googleapis.com".to_string()));
+}
+
+#[tokio::test]
+async fn a_channel_without_the_analytics_permission_still_publishes() {
+    let (s, _) = google_standin(2 * PIECE_UNIT).await;
+    let (app, _d, acc) = app_with_channel(&s).await;
+    assert!(crate::analytics::report::status(&app, &acc).unwrap().needs.is_some());
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, _) = cx(
+        "Description",
+        vec![file(dir.path(), "v.mp4", MediaKind::Video, "video/mp4", 2 * PIECE_UNIT as usize)],
+        opts(),
+    );
+    let c = connector(&s);
+    let out = c.publish(&mut cx).await.unwrap();
+    assert!(matches!(out, Outcome::Published { .. } | Outcome::Processing { .. }), "{out:?}");
+    assert!(s.calls("GET", "/v2/reports").is_empty(), "no analytics request");
+}
+
+fn analytics_cx(now: i64) -> AnalyticsCx {
+    AnalyticsCx {
+        http: http_client(),
+        account: AccountView {
+            id: "acc_y".into(),
+            external_id: "UC1".into(),
+            name: "Danylo".into(),
+            handle: Some("@Danylo".into()),
+            settings: json!({}),
+        },
+        secret: json!({"access_token": "ya29.a", "scope": WITH_ANALYTICS}),
+        app: None,
+        now,
+    }
+}
+
+const NOW: i64 = 1_800_000_000;
+
+#[tokio::test]
+async fn videos_are_found_through_the_uploads_playlist() {
+    let (s, _) = google_standin(1).await;
+    s.on("GET", "/youtube/v3/playlistItems", |r| {
+        assert_eq!(r.query["playlistId"], "UU1");
+        let at = |id: &str, ts: i64| json!({"snippet": {"title": format!("Video {id}"), "publishedAt": crate::core::time::to_rfc3339(ts)},
+            "contentDetails": {"videoId": id, "videoPublishedAt": crate::core::time::to_rfc3339(ts)}});
+        if r.query.contains_key("pageToken") {
+            Reply::ok(json!({"items": [at("v3", NOW - 100 * 86_400)], "nextPageToken": "p3"}))
+        } else {
+            Reply::ok(json!({"items": [at("v1", NOW - 3600), at("v2", NOW - 86_400)], "nextPageToken": "p2"}))
+        }
+    });
+    let c = connector(&s);
+    let at = Discovery { since: NOW - 90 * 86_400, cursor: None, newest_known: None };
+    let p1 = c.discover_posts(&analytics_cx(NOW), &at).await.unwrap();
+    assert_eq!(p1.items.len(), 2);
+    assert_eq!(p1.items[0].url.as_deref(), Some("https://www.youtube.com/watch?v=v1"));
+    assert_eq!(p1.items[0].text.as_deref(), Some("Video v1"));
+    assert_eq!(p1.next.as_deref(), Some("p2"));
+    let p2 = c.discover_posts(&analytics_cx(NOW), &Discovery { cursor: p1.next, ..at }).await.unwrap();
+    assert_eq!(p2.next, None, "past the 90-day window: stop");
+}
+
+fn video_standin(s: &Standin) {
+    s.on("GET", "/youtube/v3/videos", |r| {
+        assert_eq!(r.query["part"], "statistics");
+        let items: Vec<Value> = r.query["id"]
+            .split(',')
+            .map(|id| json!({"id": id, "statistics": {"viewCount": "1500", "likeCount": "80", "commentCount": "12"}}))
+            .collect();
+        Reply::ok(json!({"items": items}))
+    });
+    s.on("GET", "/v2/reports", |r| {
+        if r.query["dimensions"] == "day" {
+            return Reply::ok(json!({
+                "columnHeaders": [{"name": "day"}, {"name": "views"}, {"name": "subscribersGained"}, {"name": "subscribersLost"}],
+                "rows": [["2027-01-13", 300, 5, 1], ["2027-01-14", 420, 7, 2], ["2027-01-15", 380, 4, 0]]
+            }));
+        }
+        assert_eq!(r.query["ids"], "channel==MINE");
+        let ids = r.query["filters"].trim_start_matches("video==").to_string();
+        let rows: Vec<Value> = ids.split(',').map(|id| json!([id, 9, 2400.5, 96, 41.3, 1100])).collect();
+        Reply::ok(json!({
+            "columnHeaders": [{"name": "video"}, {"name": "shares"}, {"name": "estimatedMinutesWatched"},
+                {"name": "averageViewDuration"}, {"name": "averageViewPercentage"}, {"name": "engagedViews"}],
+            "rows": rows
+        }))
+    });
+}
+
+#[tokio::test]
+async fn numbers_come_from_the_data_api_and_the_analytics_report() {
+    let (s, _) = google_standin(1).await;
+    video_standin(&s);
+    let c = connector(&s);
+    let posts = vec![TrackedRef { external_id: "v1".into(), kind: None, published_at: NOW - 86_400 }];
+    let out = c.post_numbers(&analytics_cx(NOW), &posts).await.unwrap();
+    let n = &out[0].numbers;
+    assert_eq!((n.views, n.reactions, n.comments, n.shares), (Some(1500), Some(80), Some(12), Some(9)));
+    assert_eq!((n.reach, n.saves), (None, None));
+    assert_eq!(n.extra["avg_view_percentage"], json!(41.3));
+    assert_eq!(n.extra["engaged_views"], json!(1100));
+    assert_eq!(n.extra["avg_view_duration_s"], json!(96));
+    assert_eq!(n.extra["watch_time_min"], json!(2400.5));
+}
+
+#[tokio::test]
+async fn five_hundred_videos_cost_at_most_100_quota_units() {
+    let (s, _) = google_standin(1).await;
+    video_standin(&s);
+    let c = connector(&s);
+    let posts: Vec<TrackedRef> = (0..500)
+        .map(|i| TrackedRef {
+            external_id: format!("v{i}"),
+            kind: None,
+            published_at: NOW - (i as i64 + 1) * 3600,
+        })
+        .collect();
+    let out = c.post_numbers(&analytics_cx(NOW), &posts).await.unwrap();
+    assert_eq!(out.len(), 500);
+    // videos.list costs 1 unit per call; reports.query uses the Analytics API's own quota.
+    let units = s.calls("GET", "/youtube/v3/videos").len();
+    assert_eq!(units, 10);
+    assert!(units <= 100);
+    assert!(s.calls("GET", "/youtube/v3/videos").iter().all(|c| c.query["id"].split(',').count() <= 50));
+}
+
+#[tokio::test]
+async fn channel_days_are_stored_one_row_per_day() {
+    let (s, _) = google_standin(1).await;
+    video_standin(&s);
+    s.on("GET", "/youtube/v3/channels", |r| {
+        if r.query.get("part").map(String::as_str) == Some("statistics") {
+            return Reply::ok(json!({"items": [{"id": "UC1", "statistics": {"subscriberCount": "2048", "hiddenSubscriberCount": false}}]}));
+        }
+        Reply::ok(json!({"items": [channel("UC1", "Danylo")]}))
+    });
+    s.on("GET", "/youtube/v3/playlistItems", |_| Reply::ok(json!({"items": []})));
+    let (app, _d) = crate::testing::test_app_using(vec![Arc::new(connector(&s))]).await;
+    let mut found =
+        connector(&s).complete_login(&http_client(), &keys(), "https://me/cb", "c", "v").await.unwrap();
+    found[0].secret["scope"] = json!(WITH_ANALYTICS);
+    let acc = crate::core::accounts::save_new(&app, "youtube", found).unwrap()[0].id.clone();
+    let r = crate::analytics::collect::collect_now(&app, &acc).await.unwrap();
+    assert_eq!(r.error, None);
+    type Day = (String, Option<i64>, Option<i64>, Option<i64>, Option<i64>);
+    let days: Vec<Day> = app
+        .store
+        .read(|c| {
+            let mut st = c.prepare(
+                "SELECT day, followers, followers_gained, followers_lost, views FROM account_days WHERE account_id = ?1 ORDER BY day",
+            )?;
+            Ok(st
+                .query_map([&acc], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                .collect::<Result<Vec<_>, _>>()?)
+        })
+        .unwrap();
+    assert_eq!(days.len(), 3, "{days:?}");
+    assert_eq!(days[1], ("2027-01-14".into(), None, Some(7), Some(2), Some(420)));
+    assert_eq!(days[2], ("2027-01-15".into(), Some(2048), Some(4), Some(0), Some(380)));
+}
+
+#[tokio::test]
+async fn a_refused_report_asks_to_reconnect() {
+    let (s, _) = google_standin(1).await;
+    video_standin(&s);
+    s.on("GET", "/v2/reports", |_| {
+        Reply::json(403, json!({"error": {"code": 403, "message": "Request had insufficient authentication scopes.", "status": "PERMISSION_DENIED"}}))
+    });
+    let c = connector(&s);
+    let posts = vec![TrackedRef { external_id: "v1".into(), kind: None, published_at: NOW - 86_400 }];
+    let e = c.post_numbers(&analytics_cx(NOW), &posts).await.unwrap_err();
+    assert!(e.is_analytics_permission(), "{e:?}");
+}

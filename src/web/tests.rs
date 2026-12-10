@@ -286,6 +286,9 @@ fn ops_named_by_the_screens() -> BTreeSet<String> {
         if s.contains("/api/v1/media/upload") {
             found.insert("stage-media".into());
         }
+        if s.contains("/api/v1/analytics/import") {
+            found.insert("analytics-import".into());
+        }
     }
     found
 }

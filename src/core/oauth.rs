@@ -462,6 +462,48 @@ mod tests {
         assert_eq!(again.errors[0].code, "login_expired");
     }
 
+    #[tokio::test]
+    async fn logging_in_again_renews_the_account_in_place() {
+        let platform = fake_platform().await;
+        let (app, _d) = test_app_with(&platform.base).await;
+        accounts::save_app_keys(&app, "fake", "client-1", "secret-1").unwrap();
+        let login = || async {
+            let Started::Browser { url, .. } = start(&app, "fake", None).await.unwrap() else { panic!() };
+            let no_redirect =
+                reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+            let back = redirect_target(&url, &no_redirect).await;
+            let q = crate::testing::parse_query(back.split('?').nth(1).unwrap());
+            let cb = Callback {
+                code: q.get("code").cloned(),
+                state: q.get("state").cloned(),
+                ..Default::default()
+            };
+            complete(&app, "fake", &cb).await.unwrap()
+        };
+        let first = login().await.remove(0);
+        crate::core::groups::create(&app, "Music", std::slice::from_ref(&first.id)).unwrap();
+        let post = crate::testing::schedule_simple(&app, &[&first.id], "Later", app.now() + 86_400).await;
+        accounts::update_settings(&app, &first.id, &serde_json::json!({"board": "b-1"})).ok();
+        let before = accounts::get(&app, &first.id).unwrap();
+        accounts::mark_reconnect_required(&app, &first.id, "access refused").unwrap();
+
+        // Reconnect: the same login again, without disconnecting.
+        let second = login().await.remove(0);
+        assert_eq!(second.id, first.id, "the same account, not a new one");
+        let after = accounts::get(&app, &first.id).unwrap();
+        assert_eq!(after.state, accounts::Health::Ok);
+        assert_eq!(after.groups, vec!["Music".to_string()]);
+        assert_eq!(after.settings, before.settings, "settings kept");
+        assert_eq!(accounts::list(&app).unwrap().len(), 1);
+        let p = crate::core::posts::get(&app, &post).unwrap();
+        assert!(
+            p.targets
+                .iter()
+                .all(|t| t.state == crate::core::posts::State::Scheduled && t.account_id == first.id),
+            "the scheduled post still targets the account"
+        );
+    }
+
     /// Log in to `pages` with `n` Pages found; returns the app and how the login ended.
     async fn pages_login(n: usize) -> (std::sync::Arc<App>, tempfile::TempDir, Completed) {
         let platform = fake_platform().await;

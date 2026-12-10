@@ -21,10 +21,11 @@
   {% for a in accounts %}
     <li data-account="{{ a.id }}">
       <span class="state-col"><span class="badge {{ a.state }}">{{ a.state_label }}</span></span>
-      <span class="what"><span class="name">{{ a.name }}</span> <span class="muted">{{ a.connector_name }}</span>{% if !a.groups.is_empty() %}<span class="note">Groups: {{ a.groups }}</span>{% endif %}{% if !a.verified && !a.badge.is_empty() %}<span class="note" data-verification>{{ a.connector_name }} connector: {{ a.badge }}. <a href="{{ a.guide }}" target="_blank" rel="noopener">Guide</a></span>{% endif %}{% if !a.note.is_empty() %}<span class="note">{{ a.note }}</span>{% endif %}<span class="result"></span></span>
+      <span class="what"><span class="name">{{ a.name }}</span> <span class="muted">{{ a.connector_name }}</span>{% if !a.groups.is_empty() %}<span class="note">Groups: {{ a.groups }}</span>{% endif %}{% if !a.verified && !a.badge.is_empty() %}<span class="note" data-verification>{{ a.connector_name }} connector: {{ a.badge }}. <a href="{{ a.guide }}" target="_blank" rel="noopener">Guide</a></span>{% endif %}{% if !a.note.is_empty() %}<span class="note">{{ a.note }}</span>{% endif %}{% if !a.analytics_note.is_empty() %}<span class="note" data-analytics-note>{{ a.analytics_note }}</span>{% endif %}<span class="result"></span></span>
       <span class="acts">
         <button type="button" class="secondary" data-op="check-account" data-account-id="{{ a.id }}">Check</button>
         {% if a.has_settings %}<a class="button secondary" href="/accounts/{{ a.id }}/settings">Settings</a>{% endif %}
+        {% if a.reconnect %}<a class="button secondary" href="/accounts/connect/{{ a.connector }}?account={{ a.id }}" title="Sign in again; keeps scheduled posts, groups and settings">Reconnect</a>{% endif %}
         <button type="button" class="danger" data-op="disconnect-account" data-account-id="{{ a.id }}">Disconnect</button>
       </span>
     </li>

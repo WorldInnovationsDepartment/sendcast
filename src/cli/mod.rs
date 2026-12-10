@@ -418,6 +418,29 @@ async fn run_remote(url: &str, token: &str, op: &Op, input: Value) -> Result<Val
         let text = resp.text().await.map_err(unreachable)?;
         return if status == 200 { Ok(serde_json::from_str(&text)?) } else { Err(http_error(status, &text)) };
     }
+    // An analytics export on this machine is streamed up the same way.
+    if op.name == "analytics-import"
+        && let (Some(path), Some(account)) =
+            (input.get("path").and_then(Value::as_str), input.get("account").and_then(Value::as_str))
+    {
+        let path = PathBuf::from(path);
+        let reader = crate::media::ChunkReader::open(&path, 1024 * 1024).await.map_err(|e| {
+            invalid("file_unreadable", Some("path"), format!("Cannot read {}: {e}", path.display()), None)
+        })?;
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let resp = http
+            .post(format!("{url}/api/v1/analytics/import"))
+            .query(&[("account", account), ("name", name.as_str())])
+            .bearer_auth(token)
+            .header("content-length", reader.size)
+            .body(reqwest::Body::wrap_stream(reader.into_stream()))
+            .send()
+            .await
+            .map_err(unreachable)?;
+        let status = resp.status().as_u16();
+        let text = resp.text().await.map_err(unreachable)?;
+        return if status == 200 { Ok(serde_json::from_str(&text)?) } else { Err(http_error(status, &text)) };
+    }
     let resp = http
         .post(format!("{url}/api/v1/{}", op.name))
         .bearer_auth(token)

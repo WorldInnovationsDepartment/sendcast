@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_pending_logins.sql"),
     include_str!("migrations/0003_upload_links.sql"),
+    include_str!("migrations/0004_analytics.sql"),
 ];
 
 /// Page cache per connection, in KiB (negative values are KiB for SQLite).
@@ -157,6 +158,50 @@ mod tests {
             .read(|c| Ok(c.query_row("SELECT value FROM settings WHERE key = 'probe'", [], |r| r.get(0))?))
             .unwrap();
         assert_eq!(v, "1");
+    }
+
+    #[test]
+    fn analytics_migration_keeps_existing_posts_and_accounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sendcast.db");
+        // A database as the previous release left it: migrations 1 to 3, with data.
+        {
+            let mut conn = open_conn(&path, false).unwrap();
+            let tx = conn.transaction().unwrap();
+            for sql in &MIGRATIONS[..3] {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.pragma_update(None, "user_version", 3).unwrap();
+            tx.execute_batch(
+                "INSERT INTO accounts (id, connector, external_id, name, secret, created_at, updated_at)
+                     VALUES ('acc_1', 'x', 'u1', 'Me', x'00', 1, 1);
+                 INSERT INTO posts (id, content, created_at, updated_at) VALUES ('post_1', '{\"text\":\"hi\"}', 1, 1);
+                 INSERT INTO targets (id, post_id, account_id, connector, state, result_id, updated_at)
+                     VALUES ('tgt_1', 'post_1', 'acc_1', 'x', 'published', '123', 1);",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.version().unwrap(), 4);
+        let (acc, post, result): (String, String, String) = store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT a.name, p.content, t.result_id FROM accounts a, posts p, targets t",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!((acc.as_str(), post.as_str(), result.as_str()), ("Me", "{\"text\":\"hi\"}", "123"));
+        for table in
+            ["tracked_posts", "post_snapshots", "account_days", "account_analytics", "analytics_imports"]
+        {
+            let n: i64 = store
+                .read(|c| Ok(c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?))
+                .unwrap();
+            assert_eq!(n, 0, "{table} exists and is empty");
+        }
     }
 
     #[test]

@@ -291,6 +291,20 @@ pub async fn fake_platform() -> Standin {
         Reply::json(201, json!({"id": format!("m{}", *n), "status": if video { "processing" } else { "ready" }, "bytes": r.body_len}))
     });
     s.on("GET", "/media/{}", |_| Reply::ok(json!({"status": "ready"})));
+    s.on("GET", "/analytics/posts", |_| Reply::ok(json!({"posts": [], "next": null})));
+    s.on("GET", "/analytics/numbers", |r| {
+        let ids = r.query.get("ids").cloned().unwrap_or_default();
+        let numbers: serde_json::Map<String, Value> = ids
+            .split(',')
+            .filter(|i| !i.is_empty())
+            .map(|i| (i.to_string(), json!({"views": 100, "reactions": 5, "comments": 1})))
+            .collect();
+        Reply::ok(json!({"numbers": numbers}))
+    });
+    s.on("GET", "/analytics/account", |r| {
+        let to = r.query.get("to").cloned().unwrap_or_default();
+        Reply::ok(json!({"days": [{"day": to, "followers": 42}]}))
+    });
     s.on("GET", "/boards", |_| {
         Reply::ok(json!([{"id": "b-1", "name": "Recipes"}, {"id": "b-2", "name": "Travel"}]))
     });

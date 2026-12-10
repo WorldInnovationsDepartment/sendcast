@@ -267,6 +267,17 @@ pub fn openapi() -> Value {
         format!("{base}/{{token}}/{{name}}"),
         json!({"put": by_link("put", true), "post": by_link("post", true)}),
     );
+    paths.insert(
+        "/api/v1/analytics/import".into(),
+        json!({"post": {
+            "operationId": "upload-analytics-export",
+            "summary": "Import an analytics export sent as the raw request body (up to 10 MB)",
+            "tags": ["analytics"],
+            "parameters": [{"name": "account", "in": "query", "required": true, "schema": {"type": "string"}}, {"name": "name", "in": "query", "schema": {"type": "string"}}],
+            "requestBody": {"content": {"application/octet-stream": {}}},
+            "responses": {"200": {"description": "The import result, as analytics-import gives it"}}
+        }}),
+    );
     json!({
         "openapi": "3.1.0",
         "info": {"title": "Sendcast", "version": env!("CARGO_PKG_VERSION"),
