@@ -413,6 +413,21 @@ pub fn place_files(layout: &Layout, options: &SiteOptions, parts: &[Part]) -> Ve
     out
 }
 
+/// How a placed file appears in an article: a markdown image, or a `<video>` element for a video.
+fn snippet_text(f: &PlacedFile) -> String {
+    let alt = f.media.alt.clone().unwrap_or_default();
+    if f.media.kind == crate::media::MediaKind::Video {
+        let label = if alt.is_empty() {
+            String::new()
+        } else {
+            format!(" aria-label=\"{}\"", alt.replace('&', "&amp;").replace('"', "&quot;"))
+        };
+        format!("<video controls playsinline preload=\"metadata\" src=\"{}\"{label}></video>", f.address)
+    } else {
+        format!("![{}]({})", alt.replace(['[', ']'], ""), f.address)
+    }
+}
+
 /// Build the commit's content from the layout and the target. Problems use target-relative paths.
 pub fn build(layout: &Layout, content: &TargetContent) -> Result<Article, Vec<Problem>> {
     let o = parse_options(&content.options);
@@ -502,6 +517,25 @@ pub fn build(layout: &Layout, content: &TargetContent) -> Result<Article, Vec<Pr
             }
         }
         header.push(l);
+    }
+    // An attached file that is neither the cover nor already in the text would be committed but never
+    // shown, so it goes after the text, in the order it was attached.
+    let mut text = text;
+    let missing: Vec<String> = files
+        .iter()
+        .filter(|f| cover.as_deref() != Some(f.address.as_str()) && !text.contains(&f.address))
+        .map(snippet_text)
+        .collect();
+    if !missing.is_empty() {
+        let kept = text.trim_end().len();
+        text.truncate(kept);
+        for s in &missing {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(s);
+        }
+        text.push('\n');
     }
     let body = if header.is_empty() { text } else { format!("{}\n\n{text}", header.join("\n")) };
     let vars = [("slug", slug.as_str()), ("year", &y), ("month", &m), ("day", &d)];
@@ -1050,20 +1084,7 @@ impl Connector for GitSite {
         place_files(&layout, &o, &content.parts)
             .into_iter()
             .map(|f| {
-                let alt = f.media.alt.clone().unwrap_or_default();
-                let text = if f.media.kind == crate::media::MediaKind::Video {
-                    let label = if alt.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" aria-label=\"{}\"", alt.replace('&', "&amp;").replace('"', "&quot;"))
-                    };
-                    format!(
-                        "<video controls playsinline preload=\"metadata\" src=\"{}\"{label}></video>",
-                        f.address
-                    )
-                } else {
-                    format!("![{}]({})", alt.replace(['[', ']'], ""), f.address)
-                };
+                let text = snippet_text(&f);
                 Snippet { media_id: f.media.id, address: f.address, text }
             })
             .collect()

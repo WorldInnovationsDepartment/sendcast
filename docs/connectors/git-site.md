@@ -85,7 +85,7 @@ A site target takes these options; in the composer they appear under **Options**
 | `date` | `YYYY-MM-DD`. Defaults to the publish day in the instance's time zone |
 | `update` | `true` replaces an existing article at the same path |
 
-The target's text is written after the header unchanged, as markdown. In the composer, **Insert** on a site card puts an attached file into the article's own text: a markdown image for an image, a `<video>` element for a video. Each points at the address the file will have on the site. Inserting gives the site its own text, so the other accounts keep the shared text.
+The target's text is written after the header unchanged, as markdown. In the composer, **Insert** on a site card puts an attached file into the article's own text: a markdown image for an image, a `<video>` element for a video. Each points at the address the file will have on the site. Inserting gives the site its own text, so the other accounts keep the shared text. An attached file that is neither the cover nor already in the text is added after the text, in the order it was attached, so nothing is committed without being shown.
 
 ### What validation checks
 

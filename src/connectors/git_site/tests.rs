@@ -473,7 +473,14 @@ async fn article_with_an_image_and_a_video_is_one_commit() {
     let blob = |path: &str| g.blobs[&g.files[path]].clone();
     assert_eq!(blob("static/images/hello-cover.png"), png);
     assert_eq!(blob("static/video/hello-demo-clip.mp4"), video_bytes);
-    assert!(String::from_utf8(blob("content/blog/hello.md")).unwrap().ends_with("\n\nText"));
+    // Neither file was inserted into the text, so both follow it rather than being committed unseen.
+    let article = String::from_utf8(blob("content/blog/hello.md")).unwrap();
+    assert!(
+        article.ends_with(
+            "\n\nText\n\n![A cup on a shelf](/static/images/hello-cover.png)\n\n<video controls playsinline preload=\"metadata\" src=\"/static/video/hello-demo-clip.mp4\" aria-label=\"A cup on a shelf\"></video>\n"
+        ),
+        "{article}"
+    );
     assert_eq!(
         out,
         Outcome::Published { id: g.head.clone(), url: Some("https://danylovorvul.com/blog/hello/".into()) }
@@ -615,4 +622,37 @@ fn insert_gives_a_video_element_at_the_public_address() {
         s[0].text
     );
     assert_eq!(s[1].text, "![A cup on a shelf](/static/images/hello-cover.webp)");
+}
+
+#[test]
+fn attached_image_left_out_of_the_text_is_added_at_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let img = file(dir.path(), "chart.png", MediaKind::Image, "image/png", b"i");
+    let a = build(
+        &Layout::defaults(None),
+        &content("Body.", vec![img], json!({"title": "Hello", "date": "2027-01-15"})),
+    )
+    .unwrap();
+    assert!(a.body.ends_with("Body.\n\n![A cup on a shelf](/static/images/hello-chart.png)\n"), "{}", a.body);
+}
+
+#[test]
+fn inserted_and_cover_files_are_not_added_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let cover = file(dir.path(), "cover.webp", MediaKind::Image, "image/webp", b"c");
+    let inline = file(dir.path(), "chart.png", MediaKind::Image, "image/png", b"i");
+    let vid = file(dir.path(), "demo.mp4", MediaKind::Video, "video/mp4", b"v");
+    let text = "Intro.\n\n![Chart](/static/images/hello-chart.png)\n\nMore.";
+    let a = build(
+        &Layout::defaults(None),
+        &content(
+            text,
+            vec![cover, inline, vid],
+            json!({"title": "Hello", "date": "2027-01-15", "cover": "cover.webp"}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(a.body.matches("hello-chart.png").count(), 1, "{}", a.body);
+    assert_eq!(a.body.matches("hello-cover.webp").count(), 1, "{}", a.body);
+    assert!(a.body.ends_with("More.\n\n<video controls playsinline preload=\"metadata\" src=\"/static/video/hello-demo.mp4\" aria-label=\"A cup on a shelf\"></video>\n"), "{}", a.body);
 }
