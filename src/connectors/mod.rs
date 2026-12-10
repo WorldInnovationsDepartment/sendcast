@@ -609,6 +609,182 @@ pub struct Count {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Analytics (change add-post-analytics)
+
+/// What a connector offers for analytics. Declared by [`Connector::analytics`], which defaults to
+/// none, so connectors without analytics need no change.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Analytics {
+    /// Numbers collected from the platform on a schedule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<AutoAnalytics>,
+    /// A platform export the person uploads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<ImportKind>,
+}
+
+impl Analytics {
+    pub fn none() -> Analytics {
+        Analytics::default()
+    }
+    pub fn is_none(&self) -> bool {
+        self.auto.is_none() && self.import.is_none()
+    }
+    /// The short label of the catalogue's Analytics column.
+    pub fn label(&self) -> String {
+        let auto = self
+            .auto
+            .as_ref()
+            .map(|a| if a.paid { "Automatic (paid reads)".to_string() } else { "Automatic".to_string() });
+        let import = self.import.as_ref().map(|i| format!("Import ({})", i.name));
+        match (auto, import) {
+            (None, None) => "None".into(),
+            (Some(a), None) => a,
+            (None, Some(i)) => i,
+            (Some(a), Some(i)) => format!("{a}, {i}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AutoAnalytics {
+    /// Whether every read costs money, so collection is off until the person turns it on.
+    pub paid: bool,
+    /// Permissions the login must have granted for collection (empty when publishing's suffice).
+    pub needs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ImportKind {
+    /// The export's name as the platform calls it.
+    pub name: String,
+    /// The file's extension, such as `xlsx`.
+    pub extension: String,
+    /// Where on the platform the person downloads it.
+    pub how: String,
+}
+
+/// A connector's declaration with its analytics support: what `list-connectors` and
+/// `get-connector` show.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Declaration {
+    #[serde(flatten)]
+    pub descriptor: Descriptor,
+    pub analytics: Analytics,
+}
+
+impl Declaration {
+    pub fn of(c: &dyn Connector) -> Declaration {
+        Declaration { descriptor: c.descriptor(), analytics: c.analytics() }
+    }
+}
+
+/// What the analytics methods receive.
+pub struct AnalyticsCx {
+    pub http: reqwest::Client,
+    pub account: AccountView,
+    pub secret: Value,
+    pub app: Option<AppKeys>,
+    pub now: i64,
+}
+
+impl AnalyticsCx {
+    pub fn bearer(&self) -> Result<String, ConnectorError> {
+        self.secret
+            .get("access_token")
+            .and_then(Value::as_str)
+            .map(|t| format!("Bearer {t}"))
+            .ok_or_else(|| ConnectorError::credentials("no access token is stored for this account"))
+    }
+}
+
+/// Where discovery starts and stops.
+#[derive(Debug, Clone, Default)]
+pub struct Discovery {
+    /// Only posts published at or after this time are wanted.
+    pub since: i64,
+    /// The cursor of the previous page, `None` for the first.
+    pub cursor: Option<String>,
+    /// The newest post already tracked: a connector that lists newest first may stop there.
+    pub newest_known: Option<String>,
+}
+
+/// One page of an account's posts, newest first.
+#[derive(Debug, Clone, Default)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    /// The cursor of the next page; `None` when there is no more.
+    pub next: Option<String>,
+}
+
+/// A post found on the account.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FoundPost {
+    /// The platform's id (normalised by the core).
+    pub external_id: String,
+    pub url: Option<String>,
+    pub kind: Option<String>,
+    pub text: Option<String>,
+    pub published_at: i64,
+}
+
+/// A tracked post whose numbers are wanted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackedRef {
+    pub external_id: String,
+    pub kind: Option<String>,
+    pub published_at: i64,
+}
+
+/// One post's numbers from the platform.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PostNumbers {
+    pub external_id: String,
+    pub numbers: crate::analytics::Numbers,
+    /// The platform may still be counting (Instagram within 48 hours).
+    pub partial: bool,
+}
+
+/// A post read from an export.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImportedPost {
+    pub external_id: String,
+    pub url: Option<String>,
+    pub kind: Option<String>,
+    /// Absent when the export gives no date for it.
+    pub published_at: Option<i64>,
+    pub numbers: crate::analytics::Numbers,
+}
+
+/// What an export holds, parsed without touching the store (design §2.3).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Imported {
+    /// The period the export covers (`YYYY-MM-DD`).
+    pub period_from: Option<String>,
+    pub period_to: Option<String>,
+    pub posts: Vec<ImportedPost>,
+    pub days: Vec<crate::analytics::AccountDay>,
+    /// Values or rows that could not be read, each with the reason.
+    pub skipped: Vec<String>,
+}
+
+/// The monthly cost of collecting an account's analytics, for a platform that charges per read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CostEstimate {
+    /// Posts per month the estimate assumes.
+    pub posts_per_month: i64,
+    pub reads_per_month: i64,
+    /// In US dollars.
+    pub usd_per_month: f64,
+    /// The rate used and when it was checked: "estimate at X's published rate on 2026-12-08".
+    pub rate: String,
+}
+
+fn no_analytics() -> ConnectorError {
+    ConnectorError::invalid("this connector does not collect analytics")
+}
+
+// ---------------------------------------------------------------------------------------------
 // The trait
 
 #[async_trait]
@@ -734,6 +910,57 @@ pub trait Connector: Send + Sync + 'static {
     /// Whether part of the content is already public (a thread stopped midway).
     fn published_partly(&self, _progress: &Value) -> bool {
         false
+    }
+
+    /// What the connector offers for analytics. Default: nothing.
+    fn analytics(&self) -> Analytics {
+        Analytics::none()
+    }
+
+    /// For a platform that charges per read: what collecting would cost a month for an account
+    /// that publishes `posts_per_month` posts.
+    fn analytics_cost(&self, _posts_per_month: i64) -> Option<CostEstimate> {
+        None
+    }
+
+    /// Whether the account's login granted what collection needs (read from the scopes recorded
+    /// in its secret at login). Default: not permitted.
+    fn analytics_permitted(&self, _secret: &Value) -> bool {
+        false
+    }
+
+    /// One page of the account's posts, newest first.
+    async fn discover_posts(
+        &self,
+        _cx: &AnalyticsCx,
+        _at: &Discovery,
+    ) -> Result<Page<FoundPost>, ConnectorError> {
+        Err(no_analytics())
+    }
+
+    /// The numbers of these posts. The connector batches the requests; a post it cannot read is
+    /// left out of the answer.
+    async fn post_numbers(
+        &self,
+        _cx: &AnalyticsCx,
+        _posts: &[TrackedRef],
+    ) -> Result<Vec<PostNumbers>, ConnectorError> {
+        Err(no_analytics())
+    }
+
+    /// The account's numbers per day from `from_day` to `to_day` (`YYYY-MM-DD`, inclusive).
+    async fn account_numbers(
+        &self,
+        _cx: &AnalyticsCx,
+        _from_day: &str,
+        _to_day: &str,
+    ) -> Result<Vec<crate::analytics::AccountDay>, ConnectorError> {
+        Err(no_analytics())
+    }
+
+    /// Parse an export file. Pure: the core writes what it returns.
+    fn import_export(&self, _file: &std::path::Path) -> Result<Imported, ConnectorError> {
+        Err(ConnectorError::invalid("this connector does not import an export"))
     }
 }
 

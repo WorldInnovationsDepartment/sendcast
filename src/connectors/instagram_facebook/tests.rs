@@ -178,3 +178,37 @@ async fn an_interrupted_upload_continues_without_creating_the_container_again() 
     assert!(matches!(c.publish(&mut cx).await.unwrap(), Outcome::Published { .. }));
     assert_eq!(s.calls("POST", &format!("{V}/1789/media")).len(), 1);
 }
+
+#[tokio::test]
+async fn the_granted_permissions_are_recorded_and_insights_work_through_the_page() {
+    let s = meta_graph(json!({"data": [
+        {"id": "101", "name": "Studio Page", "access_token": "PT1", "instagram_business_account": {"id": "1789", "username": "studio"}},
+    ]}))
+    .await;
+    s.on("GET", &format!("{V}/me/permissions"), |_| {
+        Reply::ok(json!({"data": [
+            {"permission": "instagram_basic", "status": "granted"},
+            {"permission": "instagram_content_publish", "status": "granted"},
+            {"permission": "instagram_manage_insights", "status": "declined"}
+        ]}))
+    });
+    let c = connector(&s);
+    let url = c.authorize_url(&keys(), "https://me/cb", "st", "ch").unwrap();
+    assert!(url.contains("instagram_manage_insights"), "{url}");
+    let found = c.complete_login(&http_client(), &keys(), "https://me/cb", "code", "v").await.unwrap();
+    assert_eq!(found[0].secret["scope"], "instagram_basic,instagram_content_publish");
+    assert!(!c.analytics_permitted(&found[0].secret), "declined: reconnect to collect analytics");
+    assert!(c.analytics_permitted(&json!({"scope": "instagram_basic,instagram_manage_insights"})));
+
+    crate::connectors::instagram::tests::insights_routes(&s);
+    let mut acx = crate::connectors::instagram::tests::analytics_cx(1_800_000_000);
+    acx.secret = json!({"access_token": "PT1", "page_id": "101", "scope": "instagram_manage_insights"});
+    let posts = vec![TrackedRef {
+        external_id: "album1".into(),
+        kind: Some("album".into()),
+        published_at: 1_800_000_000 - 5 * 86_400,
+    }];
+    let out = c.post_numbers(&acx, &posts).await.unwrap();
+    assert_eq!(out[0].numbers.views, Some(2000));
+    assert_eq!(s.calls("GET", &format!("{V}/album1/insights"))[0].headers["authorization"], "Bearer PT1");
+}

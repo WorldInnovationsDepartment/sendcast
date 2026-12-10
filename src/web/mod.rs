@@ -14,6 +14,8 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod performance;
+
 use crate::api::{SESSION_COOKIE, cookie_value, same_origin};
 use crate::app::App;
 use crate::core::accounts::{self, Health};
@@ -100,6 +102,13 @@ pub const ACTIONS: &[(&str, Option<&str>)] = &[
     ("groups: rename", Some("rename-group")),
     ("groups: membership", Some("update-group")),
     ("groups: delete", Some("delete-group")),
+    ("performance: list posts", Some("analytics-posts")),
+    ("performance: one post", Some("analytics-post")),
+    ("performance: account totals", Some("analytics-accounts")),
+    ("accounts: analytics on or off", Some("analytics-set")),
+    ("accounts: collect analytics now", Some("analytics-collect")),
+    ("accounts: scan all posts for analytics", Some("analytics-scan")),
+    ("accounts: import an analytics export", Some("analytics-import")),
     ("settings: time zone", Some("set-time-zone")),
     ("settings: turn the MCP server on or off", Some("set-mcp-server")),
     ("settings: status", Some("status")),
@@ -121,6 +130,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/accounts", get(accounts_page))
         .route("/accounts/connect/{connector}", get(connect_page))
         .route("/accounts/{id}/settings", get(account_settings))
+        .route("/performance", get(performance::page))
+        .route("/performance/{id}", get(performance::post))
         .route("/connect/{connector}/callback", get(callback))
         .route("/accounts/choose/{token}", get(choose_page))
         .route("/groups", get(groups_page))
@@ -519,6 +530,10 @@ struct AccountRow {
     note: String,
     groups: String,
     has_settings: bool,
+    /// A browser login: the row offers "Reconnect", which renews the login in place.
+    reconnect: bool,
+    /// "reconnect to collect analytics" when the login lacks the analytics permission.
+    analytics_note: String,
     verified: bool,
     badge: String,
     guide: String,
@@ -568,7 +583,14 @@ fn account_row(app: &App, a: &accounts::Account) -> AccountRow {
         verified: d.as_ref().is_some_and(|d| d.verification.is_verified()),
         badge: d.as_ref().map(|d| d.verification.badge().to_string()).unwrap_or_default(),
         guide: d.as_ref().map(|d| crate::connectors::guide_url(&d.guide)).unwrap_or_default(),
-        has_settings: d.is_some_and(|d| !d.account_settings.is_empty()),
+        reconnect: d.as_ref().is_some_and(|d| d.login == crate::connectors::LoginKind::Oauth),
+        has_settings: d.is_some_and(|d| !d.account_settings.is_empty())
+            || app.registry.get(&a.connector).is_some_and(|c| !c.analytics().is_none()),
+        analytics_note: crate::analytics::report::status(app, &a.id)
+            .ok()
+            .and_then(|s| s.needs)
+            .map(|n| format!("Analytics: {n}"))
+            .unwrap_or_default(),
     }
 }
 
@@ -808,6 +830,8 @@ mod link_docs_tests {
 struct ConnectPage {
     signed_in: bool,
     chrome: Chrome,
+    /// The account being reconnected, by name: the login renews it in place.
+    reconnecting: Option<String>,
     id: String,
     name: String,
     steps: Vec<String>,
@@ -827,10 +851,17 @@ struct ConnectPage {
     shared_with: Vec<String>,
 }
 
+#[derive(Deserialize, Default)]
+struct ConnectQuery {
+    /// An account to reconnect.
+    account: Option<String>,
+}
+
 async fn connect_page(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(connector): Path<String>,
+    Query(q): Query<ConnectQuery>,
 ) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r;
@@ -854,6 +885,12 @@ async fn connect_page(
         ConnectPage {
             signed_in: true,
             chrome: Chrome::new(&app, "accounts"),
+            reconnecting: q
+                .account
+                .as_deref()
+                .and_then(|id| accounts::get(&app, id).ok())
+                .filter(|a| a.connector == connector)
+                .map(|a| a.name),
             steps: oauth::setup_steps(&app, &connector)
                 .unwrap_or_default()
                 .iter()
@@ -889,6 +926,7 @@ struct AccountSettingsPage {
     id: String,
     name: String,
     fields: Vec<FieldRow>,
+    analytics: Option<performance::AnalyticsView>,
 }
 
 async fn account_settings(
@@ -917,6 +955,7 @@ async fn account_settings(
             signed_in: true,
             chrome: Chrome::new(&app, "accounts"),
             fields: field_rows(&fields, &a.settings),
+            analytics: performance::analytics_view(&app, &a.id, &a.connector),
             id: a.id,
             name: a.name,
         },

@@ -22,4 +22,28 @@
   <div class="errors" id="settings-errors"></div>
   <div class="result"></div>
 </section>
+{% if let Some(an) = analytics %}
+<section class="sect form-sect" id="analytics" aria-labelledby="analytics-h" data-account-id="{{ id }}">
+  <h2 id="analytics-h">Analytics</h2>
+  <p class="help">{{ an.label }}</p>
+  {% if let Some(n) = an.needs %}<p class="warn" id="analytics-needs">{{ n }}. <a href="{{ an.reconnect }}">Reconnect</a></p>{% endif %}
+  {% if an.automatic %}
+  <label class="check"><input id="analytics-enabled" type="checkbox"{% if an.enabled %} checked{% endif %}>Collect analytics for this account</label>
+  {% if let Some(c) = an.cost %}<p class="cost" id="analytics-cost">{{ c }}{% if let Some(r) = an.cost_rate %} <span class="help">({{ r }})</span>{% endif %}</p>{% endif %}
+  <p class="status">{% if let Some(t) = an.last_collected %}Last collected {{ t }}.{% else %}Not collected yet.{% endif %}</p>
+  {% if let Some(e) = an.last_error %}<p class="warn" id="analytics-error">Last error{% if let Some(t) = an.last_error_at %} ({{ t }}){% endif %}: {{ e }}</p>{% endif %}
+  {% if an.enabled %}<div class="actions"><button type="button" class="secondary" id="collect-now">Collect now</button>{% if an.cost.is_none() %}<button type="button" class="secondary" id="scan-all" title="Find every post this account ever published and collect each one's numbers once">Scan all posts</button>{% endif %}</div>{% endif %}
+  {% endif %}
+  {% if let Some(how) = an.import %}
+  <form id="analytics-import">
+    <label>Export file<input name="file" type="file" accept="{{ an.import_extension }}" required></label>
+    <span class="help">{{ how }}</span>
+    <div class="actions"><button type="submit">Import</button></div>
+  </form>
+  {% if let Some(l) = an.last_import %}<p class="status" id="last-import">{{ l }}</p>{% endif %}
+  {% endif %}
+  <div class="errors" id="analytics-errors"></div>
+  <div class="result" id="analytics-result" role="status"></div>
+</section>
+{% endif %}
 {% endblock %}

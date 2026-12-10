@@ -199,6 +199,96 @@ impl Connector for Fake {
         }))
     }
 
+    fn analytics(&self) -> Analytics {
+        Analytics { auto: Some(AutoAnalytics { paid: false, needs: vec!["analytics".into()] }), import: None }
+    }
+
+    /// Permitted unless the login recorded that the analytics permission was not granted.
+    fn analytics_permitted(&self, secret: &Value) -> bool {
+        secret.get("no_analytics").and_then(Value::as_bool) != Some(true)
+    }
+
+    async fn discover_posts(
+        &self,
+        cx: &AnalyticsCx,
+        at: &Discovery,
+    ) -> Result<Page<FoundPost>, ConnectorError> {
+        let mut q = vec![("since", at.since.to_string())];
+        if let Some(c) = &at.cursor {
+            q.push(("cursor", c.clone()));
+        }
+        let v = send_json(
+            NAME,
+            cx.http
+                .get(format!("{}/analytics/posts", self.base))
+                .query(&q)
+                .header("authorization", cx.bearer()?),
+        )
+        .await?;
+        let items = v["posts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|p| FoundPost {
+                        external_id: p["id"].as_str().unwrap_or_default().into(),
+                        url: p["url"].as_str().map(String::from),
+                        kind: p["kind"].as_str().map(String::from),
+                        text: p["text"].as_str().map(String::from),
+                        published_at: p["published_at"].as_i64().unwrap_or_default(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Page { items, next: v["next"].as_str().map(String::from) })
+    }
+
+    async fn post_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        posts: &[TrackedRef],
+    ) -> Result<Vec<PostNumbers>, ConnectorError> {
+        let ids: Vec<&str> = posts.iter().map(|p| p.external_id.as_str()).collect();
+        let v = send_json(
+            NAME,
+            cx.http
+                .get(format!("{}/analytics/numbers", self.base))
+                .query(&[("ids", ids.join(","))])
+                .header("authorization", cx.bearer()?),
+        )
+        .await?;
+        if v["error"] == "permission" {
+            return Err(ConnectorError::analytics_permission(
+                "Fake refused analytics: the permission is missing",
+            ));
+        }
+        let Some(map) = v["numbers"].as_object() else { return Ok(vec![]) };
+        Ok(map
+            .iter()
+            .map(|(id, n)| PostNumbers {
+                external_id: id.clone(),
+                numbers: serde_json::from_value(n.clone()).unwrap_or_default(),
+                partial: false,
+            })
+            .collect())
+    }
+
+    async fn account_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        from_day: &str,
+        to_day: &str,
+    ) -> Result<Vec<crate::analytics::AccountDay>, ConnectorError> {
+        let v = send_json(
+            NAME,
+            cx.http
+                .get(format!("{}/analytics/account", self.base))
+                .query(&[("from", from_day), ("to", to_day)])
+                .header("authorization", cx.bearer()?),
+        )
+        .await?;
+        Ok(serde_json::from_value(v["days"].clone()).unwrap_or_default())
+    }
+
     async fn check(
         &self,
         http: &reqwest::Client,

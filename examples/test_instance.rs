@@ -13,6 +13,9 @@
 //! of an account choice), each against its own stand-in. Every stand-in, the fake platform
 //! included, then answers `GET /_received` with the requests it received, and their addresses
 //! are printed under `standins`.
+//! `--analytics` gives the first two `--accounts` tracked posts with numbers (one of them published
+//! by Sendcast, printed as `analytics_post`); `--linkedin` connects a LinkedIn account (`linkedin`)
+//! for the export import.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -57,6 +60,7 @@ async fn main() {
         Arc::new(Fake::new(&platform.base)),
         Arc::new(sendcast::connectors::git_site::GitSite::new(&github.base)),
         Arc::new(sendcast::connectors::x::X::new(&x_platform.base, &x_platform.base)),
+        Arc::new(sendcast::connectors::linkedin::LinkedIn::default()),
     ];
     let catalogue = if args.iter().any(|a| a == "--catalogue") {
         let c = Catalogue::start().await;
@@ -165,6 +169,24 @@ async fn main() {
             .unwrap();
         out["mixed_post"] = json!(post);
     }
+    if args.iter().any(|a| a == "--linkedin") {
+        let new = sendcast::connectors::NewAccount {
+            external_id: "li-person".into(),
+            name: "Danylo on LinkedIn".into(),
+            handle: None,
+            picture: None,
+            secret: json!({"access_token": "li-at"}),
+            expires_in: None,
+            has_refresh: false,
+            settings: json!({}),
+        };
+        let saved = sendcast::core::accounts::save_new(&app, "linkedin", vec![new]).unwrap();
+        ids.insert("linkedin".to_string(), saved[0].id.clone());
+    }
+    if args.iter().any(|a| a == "--analytics") {
+        out["analytics_post"] =
+            json!(seed_analytics(&app, &ids, &arg("--accounts").unwrap_or_default()).await);
+    }
     if let Some(name) = arg("--reconnect") {
         sendcast::core::accounts::mark_reconnect_required(&app, &ids[&name], "Fake refused the saved access")
             .unwrap();
@@ -175,6 +197,92 @@ async fn main() {
     tokio::spawn(Scheduler::new(app.clone()).run());
     axum::serve(listener, sendcast::server::router(app)).await.unwrap();
     drop(dir);
+}
+
+/// Tracked posts with numbers for the first two accounts: three on the first (one published by
+/// Sendcast, with three snapshots), two on the second. Returns the Sendcast one's tracked id.
+async fn seed_analytics(app: &Arc<App>, ids: &HashMap<String, String>, accounts: &str) -> String {
+    use sendcast::analytics::{NewSnapshot, NewTracked, Numbers, Source, insert_snapshot, upsert_tracked};
+    let names: Vec<&str> = accounts.split(',').filter(|s| !s.is_empty()).collect();
+    let (a, b) = (&ids[names[0]], &ids[names[1]]);
+    let now = app.now();
+    // A Sendcast post published to the first account two days ago, as `fx-launch`.
+    let post = sendcast::testing::schedule_simple(app, &[a], "Launch day: Sendcast is out", now + 3600).await;
+    app.store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE targets SET state = 'published', published_at = ?2, result_id = 'fx-launch', result_url = 'https://fake.example/p/fx-launch' WHERE post_id = ?1",
+                rusqlite::params![post, now - 2 * 86_400],
+            )?;
+            tx.execute("UPDATE posts SET scheduled_at = ?2 WHERE id = ?1", rusqlite::params![post, now - 2 * 86_400])?;
+            Ok(())
+        })
+        .unwrap();
+    let n = |views: i64, reactions: i64| Numbers {
+        views: Some(views),
+        reach: None,
+        reactions: Some(reactions),
+        comments: Some(reactions / 4),
+        shares: Some(reactions / 10),
+        saves: None,
+        extra: Default::default(),
+    };
+    // (account, id, text, days ago, snapshots as (seconds ago, numbers))
+    type Seed<'a> = (&'a String, &'a str, &'a str, i64, Vec<(i64, Numbers)>);
+    let posts: Vec<Seed> = vec![
+        (
+            a,
+            "fx-launch",
+            "Launch day: Sendcast is out",
+            2,
+            vec![(2 * 86_400 - 3600, n(120, 8)), (86_400, n(900, 40)), (3600, n(1400, 61))],
+        ),
+        (a, "fx-notes", "Release notes for 0.4", 5, vec![(86_400, n(310, 12))]),
+        (a, "fx-old", "A post from last season", 120, vec![(86_400, n(5000, 200))]),
+        (b, "fx-tour", "Studio tour video", 3, vec![(86_400, n(2600, 95))]),
+        (b, "fx-poll", "Which feature next?", 6, vec![(86_400, n(75, 30))]),
+    ];
+    let mut launch = String::new();
+    app.store
+        .write(|tx| {
+            for (acc, ext, text, days, snaps) in &posts {
+                let published = now - days * 86_400;
+                let (id, _) = upsert_tracked(
+                    tx,
+                    &NewTracked {
+                        account_id: (*acc).clone(),
+                        connector: "fake".into(),
+                        external_id: ext.to_string(),
+                        url: Some(format!("https://fake.example/p/{ext}")),
+                        kind: Some("post".into()),
+                        excerpt: Some(text.to_string()),
+                        published_at: published,
+                    },
+                    now,
+                    None,
+                )?;
+                for (ago, numbers) in snaps {
+                    let taken = now - ago;
+                    insert_snapshot(
+                        tx,
+                        &id,
+                        &NewSnapshot {
+                            taken_at: taken,
+                            source: Source::Collected,
+                            import_id: None,
+                            partial: false,
+                            numbers: numbers.clone(),
+                        },
+                    )?;
+                }
+                if *ext == "fx-launch" {
+                    launch = id;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    launch
 }
 
 /// Stand-ins for one credentials connector (Mastodon), one with platform values (Pinterest's

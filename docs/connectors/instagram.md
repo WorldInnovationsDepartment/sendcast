@@ -30,8 +30,8 @@ Both are set up in one Meta app: see [the shared Meta setup](meta.md).
    1. Through a Facebook Page: `<public address>/connect/instagram_facebook/callback` in **Facebook Login for Business → Settings → Valid OAuth Redirect URIs**.
    2. With Instagram Login: `<public address>/connect/instagram/callback` under **API setup with Instagram login → Set up Instagram business login**.
 3. Add the permissions:
-   1. Through a Facebook Page: `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments`, `pages_show_list`, `pages_read_engagement`.
-   2. With Instagram Login: `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments`, and add your Instagram account as an Instagram tester (**App roles**) while the app is in development mode.
+   1. Through a Facebook Page: `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments`, `instagram_manage_insights` (for analytics), `pages_show_list`, `pages_read_engagement`.
+   2. With Instagram Login: `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments`, `instagram_business_manage_insights` (for analytics), and add your Instagram account as an Instagram tester (**App roles**) while the app is in development mode.
 4. Copy the keys into Sendcast:
    1. Through a Facebook Page: the **App ID** and **App Secret** (**App settings → Basic**). Sendcast does not ask again if you entered them for Facebook Page.
    2. With Instagram Login: the **Instagram App ID** and **Instagram App Secret** shown on the Instagram login page (not the Meta App ID).
@@ -71,6 +71,20 @@ Requests carry the token in the `Authorization` header. Containers stay invisibl
 4. **Publish.** `POST /{ig-user-id}/media_publish` with `creation_id`. A "posting" mark is saved first: if the answer is lost, the target needs attention instead of publishing twice.
 5. **Address.** `GET /{media-id}?fields=permalink` gives the address the target records.
 6. **First comment.** `POST /{media-id}/comments` with `message`. If it fails, the post stays, the target becomes `partial`, and **Retry** adds only the comment.
+
+## Analytics
+
+Both logins collect your Instagram numbers automatically when the login granted the insights permission: `instagram_manage_insights` through a Facebook Page, `instagram_business_manage_insights` with Instagram Login. An account connected without it keeps publishing; its page says "reconnect to collect analytics". Connect it again and allow every permission.
+
+What Sendcast collects:
+
+1. Every feed post, reel and album on the account, found once a day (`GET /{ig-user}/media`), whether or not Sendcast published it. The first run looks back 90 days, up to 200 posts.
+2. Each post's insights about 1 hour, 1 day, 3 days, 7 days, 30 days and 90 days after it was published: views, reach, likes (shown as reactions), comments, shares and saves. Reels also give the average watch time and the total watch time.
+3. Instagram's numbers settle over the first two days, so a snapshot taken within 48 hours of publishing is marked partial.
+4. When Instagram withholds one number for a post (error code 10), that number is left empty rather than 0 and the rest are still collected.
+5. Account days: reach and new followers per day, and the follower count on the day of collection. Instagram gives new followers only for accounts with at least 100 followers.
+
+**Stories are not tracked.** Their numbers last only 24 hours and Instagram sends them through webhooks, which Sendcast does not receive.
 
 ## Decisions taken from Postiz and siar
 

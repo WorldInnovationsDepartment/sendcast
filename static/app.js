@@ -192,6 +192,64 @@ document.addEventListener('DOMContentLoaded', () => {
         showErrors('settings-errors', { errors: [] });
       } catch (err) { showErrors('settings-errors', err); }
     });
+    const an = document.getElementById('analytics');
+    if (an) {
+      const account = an.dataset.accountId;
+      const result = document.getElementById('analytics-result');
+      const enabled = document.getElementById('analytics-enabled');
+      if (enabled) enabled.addEventListener('change', async () => {
+        try {
+          await api('analytics-set', { account, enabled: enabled.checked });
+          flash(enabled.checked ? 'Analytics on' : 'Analytics off');
+          setTimeout(() => location.reload(), 400);
+        } catch (err) { enabled.checked = !enabled.checked; showErrors('analytics-errors', err); }
+      });
+      const now = document.getElementById('collect-now');
+      if (now) now.addEventListener('click', async () => {
+        now.disabled = true;
+        try {
+          const r = await api('analytics-collect', { account });
+          result.textContent = r.error ? 'Collection failed: ' + r.error
+            : `Collected: ${r.discovered} new posts found, ${r.checked} posts checked.`;
+          showErrors('analytics-errors', { errors: [] });
+        } catch (err) { showErrors('analytics-errors', err); } finally { now.disabled = false; }
+      });
+      const scan = document.getElementById('scan-all');
+      if (scan) scan.addEventListener('click', async () => {
+        scan.disabled = true;
+        result.textContent = 'Scanning every post; a large account takes a minute…';
+        try {
+          const r = await api('analytics-scan', { account });
+          result.textContent = r.error ? 'Scan failed: ' + r.error
+            : `Scanned: ${r.discovered} new posts found, ${r.checked} posts checked, ${r.days} days of account numbers.`;
+          showErrors('analytics-errors', { errors: [] });
+        } catch (err) { result.textContent = ''; showErrors('analytics-errors', err); } finally { scan.disabled = false; }
+      });
+      const imp = document.getElementById('analytics-import');
+      if (imp) imp.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const file = imp.querySelector('input[type=file]').files[0];
+        if (!file) return;
+        const btn = imp.querySelector('button');
+        btn.disabled = true;
+        result.textContent = 'Importing…';
+        try {
+          const r = await fetch('/api/v1/analytics/import?account=' + encodeURIComponent(account) + '&name=' + encodeURIComponent(file.name),
+            { method: 'POST', credentials: 'same-origin', body: file });
+          const body = await r.json().catch(() => ({ errors: [{ code: 'bad_answer', message: 'The instance sent an unreadable answer' }] }));
+          if (!r.ok) throw body;
+          if (body.already_imported) {
+            result.textContent = `This file was already imported on ${new Date(body.import.imported_at).toLocaleString()}. Nothing changed.`;
+          } else {
+            const skipped = body.skipped ? `, ${body.skipped} skipped` : '';
+            result.textContent = `Imported ${file.name}: ${body.matched} matched to Sendcast posts, ${body.added} added, ${body.updated} updated${skipped}, ${body.days} days.`;
+            if (body.skipped_reasons && body.skipped_reasons.length) result.append(el('ul', { class: 'sample' }, body.skipped_reasons.map((r) => el('li', {}, r))));
+          }
+          showErrors('analytics-errors', { errors: [] });
+          imp.reset();
+        } catch (err) { result.textContent = ''; showErrors('analytics-errors', err); } finally { btn.disabled = false; }
+      });
+    }
   });
 
   onPage('groups', () => {

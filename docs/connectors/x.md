@@ -84,6 +84,21 @@ Because a link costs more than ten times as much, the composer shows a note on a
 
 If X refuses a request because the app is not enrolled, lacks the needed access, or has no credits left, the error says so. X answers `403` with a problem type ending in `client-forbidden`, or `402`. The error also links to this guide. Fix it in the developer console and retry the target.
 
+## Analytics
+
+X analytics are **off** for every X account until you turn them on, because X charges for every read. The switch is on the account's page in Sendcast, or `sendcast analytics-set --account <id> --enabled true`. Both show the monthly estimate first.
+
+What Sendcast collects:
+
+1. Your own posts, found daily through your timeline (`GET /2/users/:id/tweets`, replies and reposts excluded). Discovery stops at the newest post it already knows, so a steady day costs about one read per new post. The first run looks back 90 days, up to 200 posts.
+2. Each post's numbers about 1 hour, 1 day, 3 days, 7 days, 30 days and 90 days after it was published, then never again. Up to 100 posts are read in one request (`GET /2/tweets?ids=…`). Impressions are shown as views, likes as reactions, replies as comments, reposts plus quotes as shares, and bookmarks as saves. X gives no reach, so it is shown as not available.
+3. **Private numbers for 30 days.** X gives a post's private and organic numbers (profile clicks, link clicks, engagements, organic impressions) only in the first 30 days after it was published. Sendcast asks for them only in that window; later checks read the public numbers only. If X refuses the private numbers, the check falls back to the public ones and still succeeds.
+4. Your follower count once a day (`GET /2/users/me`).
+
+**What it costs.** Each post is read at most 7 times over its life (1 discovery and 6 checks), plus 30 user reads a month for the follower count. At X's published rate on 2026-12-10, $0.005 per post read and $0.010 per user read, an account that posts 30 times a month costs about 240 reads, or $1.35 a month. Sendcast bases the estimate on your last 30 days of posts (30 when there are none yet). X does not charge again for a post read twice in the same UTC day, and reads of your own timeline cost less when you own the developer app, so the real cost is usually lower. Prices change: check the current ones in the X developer console (https://console.x.com).
+
+"Collect now" reads every post still on its schedule, so it costs more than a scheduled run. Sendcast allows it once every 15 minutes per account.
+
 ## Decisions taken from Postiz and siar
 
 1. **Alternative text goes through `POST /2/media/metadata`** after the upload is finalised, as siar does. The post body has no field for it.

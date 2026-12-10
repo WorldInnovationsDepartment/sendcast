@@ -3,7 +3,7 @@
 //! the declaration, and agree with the declared verification label. The connectors index
 //! (`docs/connectors/README.md`) must have a row for every connector with the same label.
 
-use super::Descriptor;
+use super::{Declaration, Descriptor};
 
 /// The required sections of a connector guide, in order, as the start of a `## ` heading.
 /// "First real posts" is required for a verified connector and forbidden for an unverified one.
@@ -128,9 +128,14 @@ pub fn guide_problems(d: &Descriptor, text: &str) -> Vec<String> {
 
 /// What is wrong with the index for these connectors: a missing row, or a row whose label
 /// differs from the declaration. A row is the table line linking to the guide's file name.
-pub fn index_problems(index: &str, all: &[Descriptor]) -> Vec<String> {
+pub fn index_problems(index: &str, all: &[Declaration]) -> Vec<String> {
     let mut p = vec![];
-    for d in all {
+    let analytics_col = index
+        .lines()
+        .find(|l| l.starts_with("| Connector |"))
+        .and_then(|h| h.split('|').map(str::trim).position(|c| c == "Analytics"));
+    for decl in all {
+        let d = &decl.descriptor;
         let file = d.guide.rsplit('/').next().unwrap_or(&d.guide);
         let link = format!("]({file})");
         let Some(row) = index.lines().find(|l| l.starts_with('|') && l.contains(&link)) else {
@@ -145,6 +150,15 @@ pub fn index_problems(index: &str, all: &[Descriptor]) -> Vec<String> {
         } else {
             "no label"
         };
+        match analytics_col.and_then(|i| cells.get(i)) {
+            None => p.push(format!("connector {}: its row in {INDEX} has no Analytics cell", d.id)),
+            Some(cell) if *cell != decl.analytics.label() => p.push(format!(
+                "connector {}: its row in {INDEX} shows analytics \"{cell}\", the declaration \"{}\"",
+                d.id,
+                decl.analytics.label()
+            )),
+            _ => {}
+        }
         if shown != d.verification.label() {
             p.push(format!(
                 "connector {}: its row in {INDEX} shows {shown}, the declaration {}",
@@ -169,6 +183,10 @@ mod tests {
         BUILTIN.iter().map(|f| f().descriptor()).collect()
     }
 
+    fn declarations() -> Vec<Declaration> {
+        BUILTIN.iter().map(|f| Declaration::of(f().as_ref())).collect()
+    }
+
     #[test]
     fn every_builtin_connector_has_a_complete_guide() {
         let mut problems = vec![];
@@ -184,7 +202,7 @@ mod tests {
     #[test]
     fn every_builtin_connector_has_an_index_row_with_its_label() {
         let index = read(INDEX).expect("the connectors index exists");
-        let p = index_problems(&index, &builtin());
+        let p = index_problems(&index, &declarations());
         assert!(p.is_empty(), "{p:#?}");
         assert!(index.contains("## Never supported"), "the index lacks \"Never supported\"");
     }
@@ -262,15 +280,33 @@ mod tests {
 
     #[test]
     fn index_rows_are_checked() {
-        let d = Fake::new("http://x").descriptor();
+        let d = Declaration::of(&Fake::new("http://x"));
         let file = "authoring.md";
-        let good = format!("| [Fake]({file}) | OAuth | Not yet verified in Sendcast |\n");
+        let head = "| Connector | Login | Analytics | Label |\n";
+        let good = format!("{head}| [Fake]({file}) | OAuth | Automatic | Not yet verified in Sendcast |\n");
         assert!(index_problems(&good, std::slice::from_ref(&d)).is_empty());
         let p = index_problems("| nothing |\n", std::slice::from_ref(&d));
         assert!(p.iter().any(|m| m.contains("connector fake: no row")), "{p:?}");
-        let wrong = format!("| [Fake]({file}) | OAuth | Verified |\n");
+        let wrong = format!("{head}| [Fake]({file}) | OAuth | Automatic | Verified |\n");
         let p = index_problems(&wrong, std::slice::from_ref(&d));
         assert!(p.iter().any(|m| m.contains("shows verified")), "{p:?}");
+        let wrong = format!("{head}| [Fake]({file}) | OAuth | None | Not yet verified in Sendcast |\n");
+        let p = index_problems(&wrong, std::slice::from_ref(&d));
+        assert!(p.iter().any(|m| m.contains("shows analytics \"None\"")), "{p:?}");
+    }
+
+    #[test]
+    fn catalogue_lists_analytics_support() {
+        let index = read(INDEX).expect("the connectors index exists");
+        let row = |file: &str| {
+            let link = format!("]({file})");
+            index.lines().find(|l| l.contains(&link)).unwrap().split('|').map(str::trim).collect::<Vec<_>>()
+        };
+        assert!(row("telegram.md").contains(&"None"), "Telegram collects nothing");
+        assert!(row("x.md").contains(&"Automatic (paid reads)"), "X collects automatically and charges");
+        let by_id = |id: &str| declarations().into_iter().find(|d| d.descriptor.id == id).unwrap().analytics;
+        assert!(by_id("telegram").is_none());
+        assert!(by_id("x").auto.unwrap().paid);
     }
 
     #[test]
@@ -278,7 +314,7 @@ mod tests {
         let index = read(INDEX).expect("the connectors index exists");
         let without: String =
             index.lines().filter(|l| !l.contains("](x.md)")).map(|l| format!("{l}\n")).collect();
-        let p = index_problems(&without, &builtin());
+        let p = index_problems(&without, &declarations());
         assert!(p.iter().any(|m| m.starts_with("connector x: no row")), "{p:?}");
     }
 }

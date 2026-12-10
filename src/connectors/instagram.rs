@@ -19,8 +19,22 @@ pub(crate) const GUIDE: &str = "docs/connectors/instagram.md";
 pub const WWW: &str = "https://www.instagram.com";
 pub const API: &str = "https://api.instagram.com";
 pub const GRAPH: &str = "https://graph.instagram.com";
-const SCOPES: &str =
-    "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments";
+/// The insights permission of Instagram Login, needed to collect numbers.
+pub const INSIGHTS_SCOPE: &str = "instagram_business_manage_insights";
+
+/// Both Instagram logins collect numbers automatically once `scope` is granted.
+pub fn insights_analytics(scope: &str) -> Analytics {
+    Analytics { auto: Some(AutoAnalytics { paid: false, needs: vec![scope.into()] }), import: None }
+}
+const SCOPES: &str = "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments,instagram_business_manage_insights";
+
+/// Whether a stored login granted `scope`. The granted permissions are kept in the secret's
+/// `scope`, comma-separated; a login from before they were recorded has none.
+pub fn granted(secret: &Value, scope: &str) -> bool {
+    secret["scope"].as_str().is_some_and(|s| s.split([',', ' ']).any(|x| x.trim() == scope))
+}
+
+pub(crate) mod analytics;
 const MB: u64 = 1024 * 1024;
 const CAPTION_MAX: usize = 2200;
 const HASHTAGS_MAX: usize = 30;
@@ -508,6 +522,39 @@ impl Instagram {
 
 #[async_trait]
 impl Connector for Instagram {
+    fn analytics(&self) -> Analytics {
+        insights_analytics(INSIGHTS_SCOPE)
+    }
+
+    fn analytics_permitted(&self, secret: &Value) -> bool {
+        granted(secret, INSIGHTS_SCOPE)
+    }
+
+    async fn discover_posts(
+        &self,
+        cx: &AnalyticsCx,
+        at: &Discovery,
+    ) -> Result<Page<FoundPost>, ConnectorError> {
+        analytics::discover(&self.core, cx, at).await
+    }
+
+    async fn post_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        posts: &[TrackedRef],
+    ) -> Result<Vec<PostNumbers>, ConnectorError> {
+        analytics::numbers(&self.core, cx, posts).await
+    }
+
+    async fn account_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        from_day: &str,
+        to_day: &str,
+    ) -> Result<Vec<crate::analytics::AccountDay>, ConnectorError> {
+        analytics::account_days(&self.core, cx, from_day, to_day).await
+    }
+
     fn descriptor(&self) -> Descriptor {
         let mut d = shared_descriptor();
         d.id = "instagram".into();
@@ -528,7 +575,7 @@ impl Connector for Instagram {
         d.setup_steps = vec![
             "Create the Meta app as described in the shared Meta setup (docs/connectors/meta.md), with the Instagram use case and API setup with Instagram login.".into(),
             "Under API setup with Instagram login → Set up Instagram business login, add {redirect_uri} as a redirect URL.".into(),
-            "Add the permissions instagram_business_basic, instagram_business_content_publish and instagram_business_manage_comments, and add your Instagram account as an Instagram tester (App roles) while the app is in development mode.".into(),
+            "Add the permissions instagram_business_basic, instagram_business_content_publish, instagram_business_manage_comments and instagram_business_manage_insights (for analytics), and add your Instagram account as an Instagram tester (App roles) while the app is in development mode.".into(),
             "Copy the Instagram App ID and Instagram App Secret (shown on the same page, not the Meta App ID) into Sendcast.".into(),
             "Check that SENDCAST_PUBLIC_URL is this instance's https address, reachable from the internet, then connect.".into(),
         ];
@@ -614,7 +661,19 @@ impl Connector for Instagram {
                 .to_string(),
             handle: me["username"].as_str().map(String::from),
             picture: me["profile_picture_url"].as_str().map(String::from),
-            secret: json!({"access_token": token, "user_id": id}),
+            secret: {
+                let mut s = json!({"access_token": token, "user_id": id});
+                // Instagram Login answers the code with the permissions the person granted.
+                let perms = match &short["permissions"] {
+                    Value::String(p) => Some(p.clone()),
+                    Value::Array(a) => Some(a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(",")),
+                    _ => None,
+                };
+                if let Some(p) = perms {
+                    s["scope"] = json!(p);
+                }
+                s
+            },
             external_id: id,
             expires_in: meta::renew_by(Some(long["expires_in"].as_i64().unwrap_or(5_184_000))),
             has_refresh: true,

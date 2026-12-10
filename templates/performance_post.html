@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Post performance{% endblock %}
+{% block page %}performance-post{% endblock %}
+{% block content %}
+<p><a href="/performance">← Performance</a></p>
+<h1 class="excerpt">{{ excerpt }}</h1>
+<p class="meta">{{ account }} · published {{ published }}{% if let Some(n) = next_check %} · next check {{ n }}{% endif %}</p>
+<p class="links">
+  {% if let Some(u) = url %}<a class="button secondary" href="{{ u }}" rel="noopener noreferrer" target="_blank">Open on the platform</a>{% endif %}
+  {% if let Some(p) = post_id %}<a class="button secondary" href="/compose/{{ p }}">Sendcast post</a>{% endif %}
+</p>
+{% if let Some(c) = chart %}
+<figure class="chart">
+  <svg viewBox="0 0 600 160" role="img" aria-label="{{ c.label }}" preserveAspectRatio="none">
+    <line class="axis" x1="0" y1="152" x2="600" y2="152"></line>
+    <polyline class="line" points="{{ c.points }}" fill="none"></polyline>
+    {% for d in c.dots %}<circle class="dot" cx="{{ d.0 }}" cy="{{ d.1 }}" r="3"><title>{{ d.2 }}</title></circle>{% endfor %}
+  </svg>
+  <figcaption><span>{{ c.first }}</span><span>views, up to {{ c.max }}</span><span>{{ c.last }}</span></figcaption>
+</figure>
+{% endif %}
+<section class="sect" aria-labelledby="snaps-h">
+  <h2 id="snaps-h">Snapshots</h2>
+  <div class="table-wrap"><table class="numbers" id="snapshots">
+    <thead><tr><th scope="col">Taken</th><th scope="col">Source</th><th scope="col">Views</th><th scope="col">Reach</th><th scope="col">Reactions</th><th scope="col">Comments</th><th scope="col">Shares</th><th scope="col">Saves</th></tr></thead>
+    <tbody>{% for s in snapshots %}<tr><th scope="row" class="when">{{ s.taken }}{% if s.partial %} <span class="tag muted" title="Numbers still settling">partial</span>{% endif %}</th><td>{{ s.source }}</td>
+      <td>{{ s.n.views }}</td><td>{{ s.n.reach }}</td><td>{{ s.n.reactions }}</td><td>{{ s.n.comments }}</td><td>{{ s.n.shares }}</td><td>{{ s.n.saves }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endblock %}

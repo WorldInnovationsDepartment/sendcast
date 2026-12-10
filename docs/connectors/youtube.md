@@ -13,9 +13,9 @@ The YouTube connector uploads one video per target to your channel, with its tit
 ## Set up
 
 1. Set up the shared Google project once, following [google.md](google.md): a project, its OAuth consent screen and an OAuth client of type Web application. Skip this if you did it for Google Business Profile.
-2. In **APIs & Services → Library**, enable **YouTube Data API v3** for the project.
+2. In **APIs & Services → Library**, enable **YouTube Data API v3** for the project, and **YouTube Analytics API** if you want analytics.
 3. Open the OAuth client (**Google Auth Platform → Clients**) and add `{redirect_uri}` (your Sendcast address followed by `/connect/youtube/callback`) under **Authorized redirect URIs**.
-4. On the consent screen's **Data access** page, add the scopes `youtube.upload` and `youtube.force-ssl`. While the app is in testing, add your Google account under **Audience → Test users**.
+4. On the consent screen's **Data access** page, add the scopes `youtube.upload`, `youtube.force-ssl` and `yt-analytics.readonly` (the last only for analytics). While the app is in testing, add your Google account under **Audience → Test users**.
 5. Enter the client's **Client ID** and **Client secret** in Sendcast (once for both Google connectors), connect YouTube and pick your channel on Google's screen.
 
 When the login covers one channel, it is saved at once. When it covers several, Sendcast shows the choice screen (or `sendcast pick-accounts`) and saves only the channels you choose. A Google account without a channel is refused with a hint to create one.
@@ -53,6 +53,21 @@ Every public or unlisted target carries a warning (it does not stop scheduling):
 
 **Errors.** Every error carries YouTube's own message and reason. `401` and missing permissions are credentials errors (Sendcast renews access once, then shows "reconnect"). `rateLimitExceeded` and `5xx` answers are temporary; an interrupted piece is temporary too, because the session can always be asked where to continue. `quotaExceeded` and `uploadLimitExceeded` fail the target with a note that the quota renews at midnight Pacific time. `uploadStatus: rejected` fails it with YouTube's rejection reason. Renewal is described in [google.md](google.md).
 
+## Analytics
+
+Sendcast collects your channel's numbers automatically when the login granted read-only YouTube Analytics (`yt-analytics.readonly`). A channel connected before Sendcast asked for it, or with that box unticked on Google's screen, keeps publishing; its page says "reconnect to collect analytics". Connect it again and leave every box ticked. The Google project also needs the **YouTube Analytics API** enabled.
+
+What Sendcast collects:
+
+1. Every video on the channel, found once a day through the channel's uploads playlist, whether or not Sendcast uploaded it. The first run looks back 90 days, up to 200 videos.
+2. Each video's views, likes (shown as reactions) and comments from the Data API (`videos.list`, 50 videos per request), about 1 hour, 1 day, 3 days, 7 days, 30 days and 90 days after it was published.
+3. From the Analytics API (`reports.query`), at the same times: shares, watch time in minutes, average view duration, average view percentage and engaged views. YouTube's analytics run a day or two behind, so a new video's first check may lack them; they are left empty rather than 0.
+4. Channel days: views, subscribers gained and lost per day, and the subscriber count on the day of collection. A channel that hides its subscriber count has none.
+
+**Quota.** `videos.list` costs 1 unit per 50 videos and each page of the uploads playlist 1 unit, so collecting a channel with 500 tracked videos takes about 10 units of the default 10,000 a day. A video upload costs about 1,600. The Analytics API has its own quota and takes none of these units.
+
+To fill in older videos, press **Scan all posts** on the channel's settings page, or run `sendcast analytics-scan --account <id>`. It finds every video the channel ever published (up to 5,000), collects each one's numbers once, and asks for a year of channel numbers. Videos newer than 90 days stay on their usual schedule. It uses about one Data API quota unit per 50 videos.
+
 ## Decisions taken from Postiz and siar
 
 Read: Postiz `libraries/nestjs-libraries/src/integrations/social/youtube.provider.ts` (commit b4b7d80) and siar `rust/src/providers/youtube.rs` with the `youtube` entry of `rust/src/meta/platforms.json` (commit b77f938), both on 2026-12-06. Only behaviour was studied; no code was copied.
@@ -62,7 +77,7 @@ Read: Postiz `libraries/nestjs-libraries/src/integrations/social/youtube.provide
 3. **Thumbnail after processing.** Postiz waits up to 10 minutes for `processingDetails` before setting the thumbnail, because YouTube ignores a Short's thumbnail set earlier. Sendcast does the same. Both references keep the video published when the thumbnail fails; Sendcast marks the target `partial` so the person sees it.
 4. **Title and made-for-kids are required.** siar refuses a post without them ("ask the user, never assume"). Sendcast makes both required options.
 5. **Default category 22** (People & Blogs), as siar. Neither reference lists categories from YouTube; Sendcast does, for the channel's country.
-6. **Scopes.** Postiz asks for eight scopes (including analytics), siar for five. Sendcast asks for `youtube.upload` and `youtube.force-ssl` only: upload and thumbnail, then channel, playlist and category reads and the playlist insert.
+6. **Scopes.** Postiz asks for eight scopes (including analytics), siar for five. Sendcast asks for `youtube.upload` and `youtube.force-ssl`, which publishing needs: upload and thumbnail, then channel, playlist and category reads and the playlist insert. It also asks for `yt-analytics.readonly`, but does not require it: a channel connected without it publishes and only its analytics wait for a reconnect.
 7. **Channels.** Both references list `channels?mine=true` and connect each channel found; Sendcast lets the person choose when there are several.
 8. **Error reasons** (`uploadLimitExceeded`, `invalidTitle`, `invalidTags`, `youtubeSignupRequired`, the thumbnail refusal for unverified channels) follow Postiz's list of what YouTube answers.
 
@@ -85,3 +100,14 @@ The documentation did not confirm:
 3. **`processingDetails` timing for thumbnails.** The 10-minute wait comes from Postiz.
 4. **Longest video.** YouTube's help pages give 15 minutes for unverified channels and 12 hours otherwise; the API pages do not, so the declaration sets no duration limit and YouTube's refusal is shown.
 5. **Several channels in one login.** `channels.list?mine=true` returns the channel of the identity picked on Google's screen; a login covering several is handled with the choice screen but was not observed.
+
+## First real posts
+
+Published by the author from their own Sendcast instance; the author confirmed on 2026-12-10 that it worked.
+
+| Date | Post | Result |
+|---|---|---|
+| 2026-12-10 | Short (vertical video) | Published: https://youtube.com/shorts/CumyI2uuUzo |
+| | Regular video with thumbnail and playlist | Not yet run |
+
+Sendcast 0.1.0. The exact commit and publish time were not recorded.

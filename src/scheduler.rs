@@ -37,6 +37,8 @@ const MAX_SLEEP_SECS: i64 = 3600;
 pub struct Scheduler {
     app: Arc<App>,
     slots: Arc<Semaphore>,
+    /// Analytics collection runs in its own single slot and never takes a publishing slot.
+    analytics_slot: Arc<Semaphore>,
     /// Times the timer woke up (for the idle test and diagnostics).
     pub wakeups: AtomicU64,
     /// Accounts whose refresh failed for a temporary reason: retry after this time.
@@ -48,6 +50,7 @@ impl Scheduler {
         Arc::new(Scheduler {
             app,
             slots: Arc::new(Semaphore::new(MAX_CONCURRENT)),
+            analytics_slot: Arc::new(Semaphore::new(1)),
             wakeups: AtomicU64::new(0),
             refresh_backoff: Default::default(),
         })
@@ -121,6 +124,25 @@ impl Scheduler {
                 drop(permit);
                 app.poke();
             }));
+        }
+        // Analytics: one account at a time, after publishing has taken what it needs.
+        if let Ok(permit) = self.analytics_slot.clone().try_acquire_owned() {
+            for account in crate::analytics::collect::due_accounts(app, now)? {
+                if !crate::analytics::collect::claim(app, &account, now)? {
+                    continue;
+                }
+                let app = app.clone();
+                tasks.push(tokio::spawn(async move {
+                    crate::analytics::collect::run_claimed(
+                        &app,
+                        &account,
+                        crate::analytics::collect::Mode::Due,
+                    )
+                    .await;
+                    drop(permit);
+                }));
+                break;
+            }
         }
         Ok(tasks)
     }
@@ -203,6 +225,7 @@ pub fn next_wake(app: &App) -> crate::Result<Option<i64>> {
             c.query_row("SELECT MIN(expires_at) + 1 FROM pending_logins", [], |r| r.get(0))?;
         Ok([targets, leases, refresh, cleanup, pending].into_iter().flatten().min())
     })
+    .and_then(|t| Ok([t, crate::analytics::collect::next_due(app)?].into_iter().flatten().min()))
 }
 
 fn cleanup_due(app: &App, now: i64) -> crate::Result<bool> {
@@ -432,7 +455,7 @@ async fn attempt(app: &Arc<App>, id: &str, job: Job) -> crate::Result<()> {
         let now = app.now();
         match result {
             Ok(Outcome::Published { id: result_id, url }) => {
-                return app.store.write(|tx| {
+                let written = app.store.write(|tx| {
                     tx.execute(
                         "UPDATE targets SET state = 'published', result_id = ?2, result_url = ?3, published_at = ?4,
                              reason = NULL, claimed_by = NULL, due_at = NULL, processing_deadline = NULL, updated_at = ?4
@@ -442,6 +465,12 @@ async fn attempt(app: &Arc<App>, id: &str, job: Job) -> crate::Result<()> {
                     record_attempt(tx, id, now, "published", None)?;
                     Ok(())
                 });
+                if written.is_ok()
+                    && let Err(e) = crate::analytics::collect::track_published(app, id)
+                {
+                    tracing::warn!(target_id = id, "tracking the published post for analytics: {e}");
+                }
+                return written;
             }
             Ok(Outcome::Processing { poll_after_secs }) => {
                 let deadline = loaded.deadline.unwrap_or(now + timeout);

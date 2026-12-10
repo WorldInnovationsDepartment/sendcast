@@ -2,7 +2,9 @@
 {% block title %}Connect {{ name }}{% endblock %}
 {% block page %}connect{% endblock %}
 {% block content %}
-<h1>Connect {{ name }} <span class="badge {% if verified %}ok{% else %}unverified{% endif %}" data-verification>{{ badge }}</span></h1>
+{% if let Some(acc) = reconnecting %}<h1>Reconnect {{ acc }} <span class="muted">{{ name }}</span></h1>
+<p class="ok para" id="reconnecting">Nothing is disconnected. Sign in as the same account and pick it again on {{ name }}'s screen: Sendcast renews its access and keeps its scheduled posts, groups, settings and analytics. A different account would be added as a new one.</p>
+{% else %}<h1>Connect {{ name }} <span class="badge {% if verified %}ok{% else %}unverified{% endif %}" data-verification>{{ badge }}</span></h1>{% endif %}
 <section class="sect lead-sect" id="before-you-start" aria-labelledby="before-head">
   <div class="sect-head"><h2 id="before-head">Before you start</h2></div>
   {% if !verified %}<p class="muted para">Nobody has yet recorded real posts with this connector. It is built from {{ name }}'s documentation and tested against a stand-in; tell us how it goes.</p>{% endif %}

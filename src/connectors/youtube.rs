@@ -17,7 +17,13 @@ const GUIDE: &str = "docs/connectors/youtube.md";
 pub const API: &str = "https://www.googleapis.com";
 const UPLOAD_SCOPE: &str = "https://www.googleapis.com/auth/youtube.upload";
 const MANAGE_SCOPE: &str = "https://www.googleapis.com/auth/youtube.force-ssl";
+/// The permissions a login must grant: publishing fails without them.
 const SCOPES: &[&str] = &[UPLOAD_SCOPE, MANAGE_SCOPE];
+/// Read-only YouTube Analytics, needed to collect watch time and channel days. Asked for at
+/// login but not required: a channel connected without it still publishes.
+pub const ANALYTICS_SCOPE: &str = "https://www.googleapis.com/auth/yt-analytics.readonly";
+const LOGIN_SCOPES: &[&str] = &[UPLOAD_SCOPE, MANAGE_SCOPE, ANALYTICS_SCOPE];
+pub const ANALYTICS_API: &str = "https://youtubeanalytics.googleapis.com";
 const MB: u64 = 1024 * 1024;
 const GB: u64 = 1024 * MB;
 /// Bytes sent per upload request: a multiple of 256 KiB, as YouTube asks.
@@ -116,12 +122,18 @@ impl Progress {
 pub struct YouTube {
     oauth: GoogleOauth,
     api: String,
+    analytics_api: String,
     piece: u64,
 }
 
 impl Default for YouTube {
     fn default() -> Self {
-        YouTube { oauth: GoogleOauth::default(), api: API.into(), piece: PIECE }
+        YouTube {
+            oauth: GoogleOauth::default(),
+            api: API.into(),
+            analytics_api: ANALYTICS_API.into(),
+            piece: PIECE,
+        }
     }
 }
 
@@ -129,7 +141,8 @@ impl YouTube {
     /// A connector talking to one stand-in for Google's login, token and API hosts (tests), sending
     /// the upload in pieces of `piece` bytes.
     pub fn new(base: &str, piece: u64) -> YouTube {
-        YouTube { oauth: GoogleOauth::new(base, base), api: base.trim_end_matches('/').into(), piece }
+        let base = base.trim_end_matches('/');
+        YouTube { oauth: GoogleOauth::new(base, base), api: base.into(), analytics_api: base.into(), piece }
     }
 
     fn data(&self, path: &str) -> String {
@@ -394,6 +407,42 @@ pub const AUDIT_WARNING: &str = "Uploads from Google projects that had not passe
 
 #[async_trait]
 impl Connector for YouTube {
+    fn analytics(&self) -> Analytics {
+        Analytics {
+            auto: Some(AutoAnalytics { paid: false, needs: vec![ANALYTICS_SCOPE.into()] }),
+            import: None,
+        }
+    }
+
+    fn analytics_permitted(&self, secret: &Value) -> bool {
+        secret["scope"].as_str().is_some_and(|s| s.split(' ').any(|x| x == ANALYTICS_SCOPE))
+    }
+
+    async fn discover_posts(
+        &self,
+        cx: &AnalyticsCx,
+        at: &Discovery,
+    ) -> Result<Page<FoundPost>, ConnectorError> {
+        analytics::discover(self, cx, at).await
+    }
+
+    async fn post_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        posts: &[TrackedRef],
+    ) -> Result<Vec<PostNumbers>, ConnectorError> {
+        analytics::numbers(self, cx, posts).await
+    }
+
+    async fn account_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        from_day: &str,
+        to_day: &str,
+    ) -> Result<Vec<crate::analytics::AccountDay>, ConnectorError> {
+        analytics::channel_days(self, cx, from_day, to_day).await
+    }
+
     fn descriptor(&self) -> Descriptor {
         Descriptor {
             id: "youtube".into(),
@@ -402,7 +451,7 @@ impl Connector for YouTube {
             login: LoginKind::Oauth,
             login_fields: vec![],
             oauth: Some(OauthInfo {
-                scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
+                scopes: LOGIN_SCOPES.iter().map(|s| s.to_string()).collect(),
                 developer_portal: google::CONSOLE.into(),
                 client_id_label: "Client ID".into(),
                 client_secret_label: "Client secret".into(),
@@ -436,20 +485,28 @@ impl Connector for YouTube {
             ],
             setup_steps: vec![
                 "Set up the shared Google project once, following docs/connectors/google.md: a project, its OAuth consent screen and an OAuth client of type Web application. Skip this if you did it for Google Business Profile.".into(),
-                "In APIs & Services → Library, enable YouTube Data API v3 for the project.".into(),
+                "In APIs & Services → Library, enable YouTube Data API v3 for the project, and YouTube Analytics API if you want analytics.".into(),
                 "Open the OAuth client (Google Auth Platform → Clients) and add {redirect_uri} under Authorized redirect URIs.".into(),
-                "On the consent screen's Data access page, add the scopes youtube.upload and youtube.force-ssl. While the app is in testing, add your Google account under Audience → Test users.".into(),
+                "On the consent screen's Data access page, add the scopes youtube.upload, youtube.force-ssl and yt-analytics.readonly (the last is for analytics only). While the app is in testing, add your Google account under Audience → Test users.".into(),
                 "Enter the client's Client ID and Client secret in Sendcast (once for both Google connectors), connect YouTube and pick your channel on Google's screen.".into(),
             ],
             app_family: Some(google::FAMILY.into()),
             choose_accounts: true,
             guide: GUIDE.into(),
-            verification: Verification::Unverified,
+            verification: Verification::Verified {
+                date: "2026-12-10".into(),
+                guide_section: "First real posts".into(),
+            },
             references: vec![
                 "Postiz libraries/nestjs-libraries/src/integrations/social/youtube.provider.ts (read at b4b7d80, 2026-12-06)".into(),
                 "siar rust/src/providers/youtube.rs (read at b77f938, 2026-12-06)".into(),
             ],
-            hosts: vec!["accounts.google.com".into(), "oauth2.googleapis.com".into(), "www.googleapis.com".into()],
+            hosts: vec![
+                "accounts.google.com".into(),
+                "oauth2.googleapis.com".into(),
+                "www.googleapis.com".into(),
+                "youtubeanalytics.googleapis.com".into(),
+            ],
         }
     }
 
@@ -460,7 +517,7 @@ impl Connector for YouTube {
         state: &str,
         challenge: &str,
     ) -> Result<String, ConnectorError> {
-        self.oauth.authorize_url(app, redirect_uri, state, challenge, SCOPES)
+        self.oauth.authorize_url(app, redirect_uri, state, challenge, LOGIN_SCOPES)
     }
 
     fn login_error_hint(&self, error: &str, _description: &str) -> Option<String> {
@@ -708,6 +765,8 @@ impl Connector for YouTube {
         p.video.is_some()
     }
 }
+
+mod analytics;
 
 #[cfg(test)]
 mod tests;

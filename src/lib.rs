@@ -4,6 +4,7 @@
 //! `store` is SQLite; `scheduler` publishes; `connectors` talk to platforms; `ops` is the one
 //! operation registry behind `api` (HTTP), `cli` and `web`; `vault` seals secrets; `media` stores files.
 
+pub mod analytics;
 pub mod api;
 pub mod app;
 pub mod cli;

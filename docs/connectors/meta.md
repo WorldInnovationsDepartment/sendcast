@@ -47,6 +47,10 @@ Meta requires `https` redirect addresses for apps in live mode.
 
 While the app is in development mode it works only for people who have a role on the app (and, for Instagram Login and Threads, for accounts added as testers). That is enough to publish to your own Pages and accounts. Publishing for other people needs Meta's App Review of every permission Sendcast asks for, and Meta asks for business verification first. Each connector's guide lists its permissions.
 
+## Insights permissions for analytics
+
+Sendcast collects Instagram numbers with one more permission on each Instagram login: `instagram_manage_insights` through a Facebook Page, and `instagram_business_manage_insights` with Instagram Login. Add it to the app with the others. It needs App Review like every permission, except for people with a role on the app while it is in development mode. An account connected before Sendcast asked for it, or whose person declined it, keeps publishing; only its analytics wait for a reconnect, and its page says "reconnect to collect analytics". Sendcast records which permissions each login granted (Instagram Login lists them in its token answer; Facebook Login through `GET /me/permissions`). See [instagram.md](instagram.md) for the numbers collected. Stories are not tracked.
+
 ## API versions
 
 Sendcast pins the versions in one place, `src/connectors/meta.rs`:

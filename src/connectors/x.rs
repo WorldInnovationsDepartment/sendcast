@@ -12,6 +12,7 @@ use super::*;
 use crate::error::Problem;
 use crate::media::MediaKind;
 
+pub mod analytics;
 pub mod count;
 
 const NAME: &str = "X";
@@ -301,6 +302,45 @@ fn explain(mut e: ConnectorError, status: u16) -> ConnectorError {
 
 #[async_trait]
 impl Connector for X {
+    fn analytics(&self) -> Analytics {
+        Analytics { auto: Some(AutoAnalytics { paid: true, needs: vec![] }), import: None }
+    }
+
+    fn analytics_cost(&self, posts_per_month: i64) -> Option<CostEstimate> {
+        Some(analytics::cost(posts_per_month))
+    }
+
+    /// `tweet.read` and `users.read` come with every login; an older login without a recorded
+    /// scope had them too.
+    fn analytics_permitted(&self, secret: &Value) -> bool {
+        secret["scope"].as_str().is_none_or(|s| s.split(' ').any(|x| x == "tweet.read"))
+    }
+
+    async fn discover_posts(
+        &self,
+        cx: &AnalyticsCx,
+        at: &Discovery,
+    ) -> Result<Page<FoundPost>, ConnectorError> {
+        analytics::discover(self, cx, at).await
+    }
+
+    async fn post_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        posts: &[TrackedRef],
+    ) -> Result<Vec<PostNumbers>, ConnectorError> {
+        analytics::numbers(self, cx, posts).await
+    }
+
+    async fn account_numbers(
+        &self,
+        cx: &AnalyticsCx,
+        _from_day: &str,
+        to_day: &str,
+    ) -> Result<Vec<crate::analytics::AccountDay>, ConnectorError> {
+        analytics::followers(self, cx, to_day).await
+    }
+
     fn descriptor(&self) -> Descriptor {
         Descriptor {
             id: "x".into(),

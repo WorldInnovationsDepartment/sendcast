@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Performance{% endblock %}
+{% block page %}performance{% endblock %}
+{% block content %}
+<h1>Performance</h1>
+<form class="toolbar" method="get" action="/performance">
+  <select name="account" aria-label="Account"><option value="">All accounts</option>
+    {% for a in accounts %}<option value="{{ a.0 }}" {% if a.0.as_str() == account.as_str() %}selected{% endif %}>{{ a.1 }}</option>{% endfor %}</select>
+  <select name="group" aria-label="Group"><option value="">All groups</option>
+    {% for gr in groups %}<option value="{{ gr }}" {% if gr.as_str() == group.as_str() %}selected{% endif %}>{{ gr }}</option>{% endfor %}</select>
+  <select name="days" aria-label="Period">
+    {% for p in periods %}<option value="{{ p.0 }}" {% if p.0 == days %}selected{% endif %}>{{ p.1 }}</option>{% endfor %}</select>
+  <select name="sort" aria-label="Sort by">
+    {% for s in sorts %}<option value="{{ s.0 }}" {% if s.0 == sort.as_str() %}selected{% endif %}>{{ s.1 }}</option>{% endfor %}</select>
+  <button type="submit" class="secondary">Show</button>
+</form>
+{% if let Some(e) = error %}<div class="errors"><ul><li>{{ e }}</li></ul></div>{% endif %}
+{% if !totals.is_empty() %}
+<section class="sect" aria-labelledby="totals-h">
+  <h2 id="totals-h">Accounts</h2>
+  <div class="table-wrap"><table class="numbers" id="account-totals">
+    <thead><tr><th scope="col">Account</th><th scope="col">Followers</th><th scope="col">Change</th><th scope="col">Posts</th><th scope="col">Views</th><th scope="col">Reactions</th><th scope="col">Comments</th></tr></thead>
+    <tbody>{% for a in totals %}<tr><th scope="row">{{ a.name }}{% if let Some(n) = a.needs %} <span class="tag warn">{{ n }}</span>{% endif %}</th><td>{{ a.followers }}</td><td>{{ a.change }}</td><td>{{ a.posts }}</td><td>{{ a.views }}</td><td>{{ a.reactions }}</td><td>{{ a.comments }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+<section class="sect" aria-labelledby="posts-h">
+  <h2 id="posts-h">Posts</h2>
+  {% if posts.is_empty() %}<p class="empty">No posts with numbers in this period yet. Numbers appear after an account's first collection, or after you import an export on the account's settings page.</p>
+  {% else %}
+  <div class="table-wrap"><table class="numbers" id="post-numbers">
+    <thead><tr><th scope="col">Post</th><th scope="col">Account</th><th scope="col">Published</th><th scope="col">Views</th><th scope="col">Reach</th><th scope="col">Reactions</th><th scope="col">Comments</th><th scope="col">Shares</th><th scope="col">Saves</th></tr></thead>
+    <tbody>{% for p in posts %}<tr data-post="{{ p.id }}">
+      <th scope="row"><a href="/performance/{{ p.id }}">{{ p.excerpt }}</a>{% if p.from_sendcast %} <span class="tag">Sendcast</span>{% endif %}{% if p.partial %} <span class="tag muted" title="Numbers still settling">partial</span>{% endif %}</th>
+      <td class="acct">{{ p.account }}</td><td class="when">{{ p.published }}</td>
+      <td class="views">{{ p.n.views }}</td><td>{{ p.n.reach }}</td><td>{{ p.n.reactions }}</td><td>{{ p.n.comments }}</td><td>{{ p.n.shares }}</td><td>{{ p.n.saves }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  <p class="help">A dash means the platform does not give that number.</p>
+</section>
+{% endblock %}

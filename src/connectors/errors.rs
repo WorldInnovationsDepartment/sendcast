@@ -26,7 +26,17 @@ pub struct ConnectorError {
     pub retry_after: Option<u64>,
 }
 
+/// The hint of an analytics request the platform refused for a missing permission.
+pub const RECONNECT_FOR_ANALYTICS: &str = "reconnect to collect analytics";
+
 impl ConnectorError {
+    /// The platform refused an analytics request because the login lacks a permission.
+    pub fn analytics_permission(m: impl Into<String>) -> Self {
+        Self::invalid(m).hint(RECONNECT_FOR_ANALYTICS)
+    }
+    pub fn is_analytics_permission(&self) -> bool {
+        self.hint.as_deref() == Some(RECONNECT_FOR_ANALYTICS)
+    }
     pub fn new(class: ErrorClass, message: impl Into<String>) -> Self {
         ConnectorError { class, message: message.into(), hint: None, retry_after: None }
     }

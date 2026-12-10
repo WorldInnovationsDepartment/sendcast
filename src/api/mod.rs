@@ -40,6 +40,7 @@ pub fn router(app: Arc<App>) -> Router {
             "/api/v1/media/upload/link/{token}/{name}",
             put(upload_by_link_named).post(upload_by_link_named),
         )
+        .route("/api/v1/analytics/import", post(import_upload))
         .route("/api/v1/{op}", post(call_op))
         .route("/media/{id}", get(serve_media))
         .route(crate::links::ROUTE, get(serve_public_media))
@@ -249,6 +250,30 @@ async fn store_body(
     };
     match result {
         Ok(rec) => axum::Json(rec).into_response(),
+        Err(e) => ApiError(e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ImportQuery {
+    account: String,
+    name: Option<String>,
+}
+
+/// An analytics export as the raw request body (the CLI streams a local file here in remote mode).
+async fn import_upload(State(app): State<Arc<App>>, Query(q): Query<ImportQuery>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    if let Err(e) = authenticate(&app, &parts.headers, &parts.method) {
+        return ApiError(e).into_response();
+    }
+    let stream = body.into_data_stream();
+    let file = match crate::analytics::import::spool(&app, stream).await {
+        Ok(f) => f,
+        Err(e) => return ApiError(e).into_response(),
+    };
+    let name = q.name.unwrap_or_else(|| "export.xlsx".into());
+    match crate::analytics::import::import_file(&app, &q.account, file.path(), &name).await {
+        Ok(r) => axum::Json(r).into_response(),
         Err(e) => ApiError(e).into_response(),
     }
 }
