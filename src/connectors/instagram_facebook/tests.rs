@@ -88,28 +88,36 @@ async fn text_only_fails_validation() {
 }
 
 #[test]
-fn only_images_are_fetched_from_public_links() {
-    // Video goes through rupload, so only images need SENDCAST_PUBLIC_URL to be https; the core
-    // refuses them otherwise (`public_address_needed`).
+fn images_and_video_are_fetched_from_public_links() {
+    // Meta fetches both from signed links, so SENDCAST_PUBLIC_URL must be https; the core refuses
+    // them otherwise (`public_address_needed`).
     let d = InstagramFacebook::default().descriptor();
-    assert_eq!(d.media.public_links, vec![MediaKind::Image]);
+    assert_eq!(d.media.public_links, vec![MediaKind::Image, MediaKind::Video]);
     assert!(d.account_settings.is_empty(), "no media address setting any more");
 }
 
 #[tokio::test]
-async fn reel_video_is_uploaded_to_rupload_with_the_page_token() {
+async fn reel_video_is_fetched_by_meta_from_a_signed_link_and_polled() {
     let s = meta_graph(json!({"data": []})).await;
+    s.on_seq(
+        "GET",
+        &format!("{V}/c1"),
+        vec![Reply::ok(json!({"status_code": "IN_PROGRESS"})), Reply::ok(json!({"status_code": "FINISHED"}))],
+    );
     let dir = tempfile::tempdir().unwrap();
     let c = connector(&s);
-    let mut cx = page_cx(vec![file(dir.path(), "v.mp4", MediaKind::Video, 70_000)], json!({}));
-    assert!(matches!(c.publish(&mut cx).await.unwrap(), Outcome::Published { .. }));
-    let create = s.calls("POST", &format!("{V}/1789/media"))[0].form();
-    assert_eq!((create["media_type"].as_str(), create["upload_type"].as_str()), ("REELS", "resumable"));
-    assert!(!create.contains_key("video_url"));
-    let up = &s.calls("POST", &format!("/ig-api-upload{V}/c1"))[0];
-    assert_eq!(up.headers["authorization"], "OAuth PAGE-TOKEN");
-    assert_eq!((up.headers["offset"].as_str(), up.headers["file_size"].as_str()), ("0", "70000"));
-    assert_eq!(up.body_len, 70_000);
+    let v = file(dir.path(), "v.mp4", MediaKind::Video, 70_000);
+    let mut cx = page_cx(vec![v.clone()], json!({}));
+    assert_eq!(c.publish(&mut cx).await.unwrap(), Outcome::Processing { poll_after_secs: 30 });
+    assert!(s.calls("POST", &format!("{V}/1789/media_publish")).is_empty(), "not before FINISHED");
+    assert!(matches!(c.poll(&mut cx).await.unwrap(), Outcome::Published { .. }));
+    let creates = s.calls("POST", &format!("{V}/1789/media"));
+    assert_eq!(creates.len(), 1, "the container is made once");
+    let create = creates[0].form();
+    assert_eq!(create["media_type"], "REELS");
+    assert!(!create.contains_key("upload_type"));
+    assert!(is_link_to(&create["video_url"], &v), "{}", create["video_url"]);
+    assert!(s.calls("POST", &format!("/ig-api-upload{V}/{{}}")).is_empty(), "nothing goes to rupload");
     assert_eq!(
         s.calls("POST", &format!("{V}/1789/media_publish"))[0].headers["authorization"],
         "Bearer PAGE-TOKEN"
@@ -135,12 +143,11 @@ async fn carousel_of_four_images_and_a_video_is_published_once_after_processing(
     assert!(matches!(c.poll(&mut cx).await.unwrap(), Outcome::Published { .. }));
     let creates: Vec<_> = s.calls("POST", &format!("{V}/1789/media")).iter().map(|r| r.form()).collect();
     assert!(is_link_to(&creates[0]["image_url"], &first), "{}", creates[0]["image_url"]);
-    assert_eq!(
-        (creates[4]["media_type"].as_str(), creates[4]["upload_type"].as_str()),
-        ("VIDEO", "resumable")
-    );
+    assert_eq!(creates[4]["media_type"], "VIDEO");
+    assert!(!creates[4].contains_key("upload_type"));
+    assert!(creates[4]["video_url"].contains("/public/media/"));
     assert_eq!(creates[5]["children"], "c1,c2,c3,c4,c5");
-    assert_eq!(s.calls("POST", &format!("/ig-api-upload{V}/{{}}")).len(), 1, "the video is uploaded once");
+    assert!(s.calls("POST", &format!("/ig-api-upload{V}/{{}}")).is_empty(), "nothing goes to rupload");
     assert_eq!(s.calls("POST", &format!("{V}/1789/media_publish")).len(), 1);
 }
 
@@ -160,23 +167,17 @@ async fn processing_failure_fails_with_meta_s_reason() {
 }
 
 #[tokio::test]
-async fn an_interrupted_upload_continues_without_creating_the_container_again() {
+async fn a_container_saved_for_a_resumable_upload_still_gets_its_bytes() {
+    // Progress saved by an older build: a resumable container whose upload did not finish.
     let s = meta_graph(json!({"data": []})).await;
-    s.on_seq(
-        "POST",
-        &format!("/ig-api-upload{V}/{{}}"),
-        vec![
-            Reply::json(503, json!({"debug_info": {"message": "busy"}})),
-            Reply::ok(json!({"success": true})),
-        ],
-    );
     let dir = tempfile::tempdir().unwrap();
     let c = connector(&s);
-    let mut cx = page_cx(vec![file(dir.path(), "v.mp4", MediaKind::Video, 1000)], json!({}));
-    assert_eq!(c.publish(&mut cx).await.unwrap_err().class, ErrorClass::Temporary);
-    assert!(c.nothing_sent(&cx.progress));
+    let v = file(dir.path(), "v.mp4", MediaKind::Video, 1000);
+    let mut cx = page_cx(vec![v.clone()], json!({}));
+    cx.progress = json!({"items": {v.id.clone(): {"container": "c9", "uploaded": false}}});
     assert!(matches!(c.publish(&mut cx).await.unwrap(), Outcome::Published { .. }));
-    assert_eq!(s.calls("POST", &format!("{V}/1789/media")).len(), 1);
+    assert!(s.calls("POST", &format!("{V}/1789/media")).is_empty(), "the container is not made again");
+    assert_eq!(s.calls("POST", &format!("/ig-api-upload{V}/c9")).len(), 1);
 }
 
 #[tokio::test]

@@ -91,6 +91,10 @@ struct Item {
     /// The video's bytes were sent to rupload.facebook.com (Facebook path).
     #[serde(default)]
     uploaded: bool,
+    /// The container was made with `video_url`: Meta fetches the file itself, nothing to upload.
+    /// Containers saved before this field existed were made for a resumable upload.
+    #[serde(default)]
+    by_url: bool,
 }
 
 /// The publishing steps both Instagram connectors share.
@@ -146,10 +150,11 @@ impl Core {
                     } else {
                         form.push(("media_type", "VIDEO".into()));
                     }
-                    match self.login {
-                        Login::Facebook => form.push(("upload_type", "resumable".into())),
-                        Login::Instagram => form.push(("video_url", cx.links.url(f)?)),
-                    }
+                    // Both logins let Meta fetch the video from a signed link and process it in
+                    // the background (polled through `status_code`). The resumable upload to
+                    // rupload.facebook.com processes inside the upload request and gives up after
+                    // about 35 seconds, so longer reels failed with ProcessingFailedError.
+                    form.push(("video_url", cx.links.url(f)?));
                 }
                 _ => {
                     form.push(("image_url", cx.links.url(f)?));
@@ -171,11 +176,12 @@ impl Core {
             )
             .await?;
             let id = r["id"].as_str().map(String::from).ok_or_else(|| missing("a container id"))?;
-            p.items.insert(f.id.clone(), Item { container: id, uploaded: false });
+            let by_url = f.kind == MediaKind::Video;
+            p.items.insert(f.id.clone(), Item { container: id, uploaded: false, by_url });
             Self::save(cx, p)?;
         }
         let item = p.items[&f.id].clone();
-        if self.login == Login::Facebook && f.kind == MediaKind::Video && !item.uploaded {
+        if self.login == Login::Facebook && f.kind == MediaKind::Video && !item.uploaded && !item.by_url {
             let url = format!("{}/ig-api-upload/{GRAPH_VERSION}/{}", self.rupload, item.container);
             meta::rupload(NAME, &cx.http, &url, &token, f).await?;
             if let Some(i) = p.items.get_mut(&f.id) {

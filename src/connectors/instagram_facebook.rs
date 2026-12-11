@@ -88,12 +88,12 @@ impl Connector for InstagramFacebook {
             client_id_label: "App ID".into(),
             client_secret_label: "App Secret".into(),
         });
-        // Video goes through rupload, so only images are fetched from a public link.
-        d.media.public_links = vec![MediaKind::Image];
+        // Meta fetches images and video from signed public links (video by `video_url`).
+        d.media.public_links = vec![MediaKind::Image, MediaKind::Video];
         d.before_you_start = vec![
             "Only Instagram professional accounts (Business or Creator) linked to a Facebook Page you manage can be published to; personal accounts are refused.".into(),
             "You need your own Meta app. In development mode it publishes only for people with a role on the app; publishing for anyone else needs Meta's App Review. If you got your Page role through a Business portfolio, Meta also asks for ads_management and ads_read.".into(),
-            "Meta fetches images from Sendcast's public address through signed links valid for 2 days, so to post images SENDCAST_PUBLIC_URL must be an https address Meta can reach. Video is uploaded directly.".into(),
+            "Meta fetches every image and video from Sendcast's public address through signed links valid for 2 days, so SENDCAST_PUBLIC_URL must be an https address Meta can reach.".into(),
             "Instagram allows 100 API-published posts per account in 24 hours (a carousel counts as one), images in JPEG only, and has no text-only posts.".into(),
         ];
         d.setup_steps = vec![
