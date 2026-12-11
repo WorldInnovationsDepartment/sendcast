@@ -283,7 +283,7 @@ mod fitting {
     async fn a_3_by_4_png_is_published_as_a_4_by_5_jpeg_and_the_original_is_kept() {
         let s = meta_graph(json!({"data": []})).await;
         let (app, dir, acc) = instance(&s).await;
-        let original = stage(&app, dir.path(), "evisa--5.png", 900, 1200).await;
+        let original = stage(&app, dir.path(), "design-5.png", 900, 1200).await;
         assert_eq!(original.mime, "image/png");
 
         // Without the option the post is refused.
@@ -304,7 +304,7 @@ mod fitting {
         let sent_id = url.rsplit('/').next().unwrap().strip_suffix(".jpg").unwrap().to_string();
         assert_ne!(sent_id, original.id);
         let sent = app.media.get(&app.store, &sent_id).unwrap();
-        assert_eq!((sent.mime.as_str(), sent.name.as_str()), ("image/jpeg", "evisa--5-fitted.jpg"));
+        assert_eq!((sent.mime.as_str(), sent.name.as_str()), ("image/jpeg", "design-5-fitted.jpg"));
         let (w, h) = (sent.width.unwrap(), sent.height.unwrap());
         assert!((0.8 - 1e-3..=1.91).contains(&(w as f64 / h as f64)), "{w}×{h}");
         assert_eq!((w, h), (960, 1200), "padded on the sides to 4:5, not cut");

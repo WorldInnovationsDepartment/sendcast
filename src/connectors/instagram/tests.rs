@@ -391,11 +391,11 @@ fn image(dir: &std::path::Path, name: &str, mime: &str, w: u32, h: u32, size: us
 async fn a_3_by_4_image_is_refused_and_the_message_names_the_way_out() {
     let s = instagram().await;
     let dir = tempfile::tempdir().unwrap();
-    let c = content(vec![image(dir.path(), "evisa--5.jpg", "image/jpeg", 3504, 4672, 100)]);
+    let c = content(vec![image(dir.path(), "design-5.jpg", "image/jpeg", 3504, 4672, 100)]);
     let p = problems_of(&s, c).await;
     assert_eq!(p.len(), 1, "{p:?}");
     assert_eq!(p[0].code, "aspect_ratio");
-    assert_eq!(p[0].message, "Instagram takes images from 4:5 to 1.91:1; evisa--5.jpg is 3504×4672");
+    assert_eq!(p[0].message, "Instagram takes images from 4:5 to 1.91:1; design-5.jpg is 3504×4672");
     assert!(p[0].hint.as_deref().unwrap().contains("fit_images"), "{:?}", p[0].hint);
 }
 
