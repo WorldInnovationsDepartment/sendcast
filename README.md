@@ -32,7 +32,8 @@ A web composer for you, a CLI and an MCP server for your agents.
 3. **One post, many accounts.** Write once; any account can carry its own text, media and options. Groups ("Personal", "Music") pick their accounts in one click.
 4. **No double posts.** Retries, token refresh, and no double posting after a crash or restart.
 5. **34 platforms.** LinkedIn, X, Mastodon, Bluesky, Threads, Telegram, YouTube, WordPress, your own static site and more. LinkedIn and X are verified with real posts; the other 32 are waiting for their first. [The catalogue](docs/connectors/README.md) says what each platform needs before you start. Post through an unverified one, tell us how it went, and you are in the credits.
-6. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out, and an MCP tool for Claude, Cursor and other clients.
+6. **Numbers for what you posted.** Sendcast collects views, reach, reactions, comments, shares and followers from YouTube and Instagram on a schedule, and from X when you turn it on (X charges for every read). For LinkedIn, import its creator analytics export. Ask for them with the `analytics-*` commands or the MCP tools ([docs/cli.md](docs/cli.md#analytics)).
+7. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out, and an MCP tool for Claude, Cursor and other clients.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/composer-dark.png">
@@ -142,9 +143,10 @@ It is not a team tool: one owner signs in, and there are no roles or approval fl
 | What you run to self-host | One binary; SQLite is inside | The app, Postgres, Redis, and Temporal with its own Postgres and Elasticsearch | PHP 8.3, MySQL or MariaDB, Redis, Supervisor and cron (or their Docker image) | Not self-hostable | Not self-hostable |
 | Memory | 5 to 12 MB idle, measured on a Raspberry Pi | Tested on a 2 GB virtual machine | Not stated | Not your concern | Not your concern |
 | Licence | AGPL-3.0-only | AGPL-3.0 | MIT for Lite; Pro is commercial | Proprietary | Proprietary |
-| Teams and analytics | No | Yes | Yes | Yes | Yes |
+| Teams | No | Yes | Yes | Yes | Yes |
+| Analytics | YouTube, Instagram and X collected on a schedule; LinkedIn by import | Yes | Yes | Yes | Yes |
 
-What we could check in their own docs, December 2026; corrections are welcome. If you need a team or analytics, one of the others is the better choice.
+What we could check in their own docs, December 2026; corrections are welcome. If you need a team, or analytics from more platforms, one of the others is the better choice.
 
 ## Security
 
