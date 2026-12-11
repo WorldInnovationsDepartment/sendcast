@@ -75,7 +75,7 @@ Don't want to host it yourself? [Tell me in Discussions](https://github.com/Worl
 Piping a script from the internet into a shell asks for trust. The installer is one file with everything it writes inside it, so you can read it first, or have your AI assistant review it:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/v0.4.0/install.sh
+curl -fsSLO https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/v0.4.1/install.sh
 less install.sh
 sh install.sh --dry-run   # prints the plan, changes nothing
 sh install.sh

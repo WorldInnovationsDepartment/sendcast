@@ -32,7 +32,7 @@ Options: `--dry-run` prints the plan and changes nothing, `--version v0.1.0` ins
 The installer is one file. Everything it writes is in it, and it downloads nothing else but the release binary and its checksum. The body is wrapped in a function that runs on the last line, so a download cut off halfway runs nothing. To read it first, take it from a release tag rather than `main`:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/v0.4.0/install.sh
+curl -fsSLO https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast/v0.4.1/install.sh
 less install.sh          # or ask your AI assistant to review it
 sh install.sh --dry-run  # what it would do
 sh install.sh
