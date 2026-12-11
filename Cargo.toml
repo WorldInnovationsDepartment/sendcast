@@ -46,6 +46,7 @@ rustls-platform-verifier = "0.7"
 # Analytics exports (LinkedIn's XLSX): a zip of XML files, read with deflate only and a streaming XML reader.
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 quick-xml = { version = "0.42.0", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 
 
 [profile.release]

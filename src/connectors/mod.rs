@@ -877,6 +877,12 @@ pub trait Connector: Send + Sync + 'static {
     /// Fill defaults into the options (a slug from the title) before validation and publishing.
     fn normalise_options(&self, _options: &mut Value, _content: &TargetContent) {}
 
+    /// What the platform takes of an image and what the target asked Sendcast to do about images
+    /// outside it, when the connector can have them fitted before publishing (`imagefit`).
+    fn image_fit(&self, _options: &Value) -> Option<(crate::imagefit::Limits, crate::imagefit::Plan)> {
+        None
+    }
+
     /// The allowed values of an option marked with [`X_CHOICES`], for the account in `cx`.
     /// `source` is the mark's value; `options` are the target's other options, for values that
     /// depend on them (a subreddit's flairs). Values are fetched when asked for and not stored.

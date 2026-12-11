@@ -12,6 +12,7 @@ pub mod config;
 pub mod connectors;
 pub mod core;
 pub mod error;
+pub mod imagefit;
 pub mod links;
 pub mod logging;
 pub mod mcp;

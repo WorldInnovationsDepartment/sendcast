@@ -421,13 +421,22 @@ async fn attempt(app: &Arc<App>, id: &str, job: Job) -> crate::Result<()> {
             .ok()
             .and_then(|p| serde_json::from_str(&p).ok())
             .unwrap_or_else(|| loaded.progress.clone());
+        let content = match connector.image_fit(&loaded.content.options) {
+            Some((limits, plan)) => {
+                match crate::imagefit::prepare(app, &limits, plan, loaded.content.clone()).await {
+                    Ok(c) => c,
+                    Err(e) => return finish_failed(app, id, &e, false),
+                }
+            }
+            None => loaded.content.clone(),
+        };
         let mut cx = PublishCx {
             links: app.media_links(),
             http: app.http.clone(),
             account: accounts::view(app, &loaded.account_id)?,
             secret,
             app: accounts::app_keys(app, &loaded.connector)?,
-            content: loaded.content.clone(),
+            content,
             progress: current_progress,
             sink: Arc::new(DbSink { app: app.clone(), target: id.into() }),
         };

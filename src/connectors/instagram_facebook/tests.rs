@@ -212,3 +212,192 @@ async fn the_granted_permissions_are_recorded_and_insights_work_through_the_page
     assert_eq!(out[0].numbers.views, Some(2000));
     assert_eq!(s.calls("GET", &format!("{V}/album1/insights"))[0].headers["authorization"], "Bearer PT1");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fitting images before they reach Instagram (`imagefit`), through the scheduler
+
+mod fitting {
+    use std::sync::Arc;
+
+    use image::{DynamicImage, Rgb, RgbImage};
+
+    use super::*;
+    use crate::app::App;
+    use crate::config::Config;
+    use crate::connectors::Registry;
+    use crate::core::posts::{self, Mode, PostInput, State, TargetInput};
+    use crate::core::time::ManualClock;
+    use crate::core::validation::MediaRef;
+    use crate::scheduler::Scheduler;
+    use crate::testing::T0;
+
+    async fn instance(s: &Standin) -> (Arc<App>, tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::for_dir(dir.path());
+        config.public_url = crate::connectors::instagram::tests::LINKS.into();
+        let registry = Registry::with(vec![Arc::new(connector(s))]);
+        let app = App::open_with(config, registry, Arc::new(ManualClock::at(T0))).unwrap();
+        crate::core::accounts::save_app_keys(&app, "instagram_facebook", "meta-app", "secret").unwrap();
+        let acc = crate::core::accounts::save_new(
+            &app,
+            "instagram_facebook",
+            vec![NewAccount {
+                external_id: "1789".into(),
+                name: "Studio".into(),
+                handle: Some("studio".into()),
+                picture: None,
+                secret: json!({"access_token": "PAGE-TOKEN", "page_id": "101"}),
+                expires_in: None,
+                has_refresh: false,
+                settings: json!({}),
+            }],
+        )
+        .unwrap();
+        (app, dir, acc[0].id.clone())
+    }
+
+    async fn stage(
+        app: &App,
+        dir: &std::path::Path,
+        name: &str,
+        w: u32,
+        h: u32,
+    ) -> crate::media::MediaRecord {
+        let path = dir.join(name);
+        let img = DynamicImage::ImageRgb8(RgbImage::from_pixel(w, h, Rgb([180, 40, 40])));
+        img.save(&path).unwrap();
+        app.media.ingest_path(&app.store, &path).await.unwrap()
+    }
+
+    fn post(acc: &str, media: &str, options: Value) -> PostInput {
+        PostInput {
+            text: "Caption".into(),
+            media: vec![MediaRef { id: media.into(), alt: Some("A design".into()) }],
+            accounts: vec![],
+            groups: vec![],
+            targets: vec![TargetInput { account: acc.into(), parts: None, options: Some(options) }],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_3_by_4_png_is_published_as_a_4_by_5_jpeg_and_the_original_is_kept() {
+        let s = meta_graph(json!({"data": []})).await;
+        let (app, dir, acc) = instance(&s).await;
+        let original = stage(&app, dir.path(), "evisa--5.png", 900, 1200).await;
+        assert_eq!(original.mime, "image/png");
+
+        // Without the option the post is refused.
+        let refused = posts::save(&app, None, &post(&acc, &original.id, json!({})), Mode::Now).await;
+        let text = refused.expect_err("refused").to_string();
+        assert!(text.contains("Instagram takes JPEG images only"), "{text}");
+
+        let input = post(&acc, &original.id, json!({"fit_images": "pad"}));
+        let saved = posts::save(&app, None, &input, Mode::Now).await.unwrap();
+        assert!(saved.targets.iter().all(|t| t.ok()), "{:?}", saved.targets[0].problems);
+        let sched = Scheduler::new(app.clone());
+        sched.step().await;
+        let t = posts::get(&app, &saved.post.id).unwrap().targets.remove(0);
+        assert_eq!(t.state, State::Published, "{:?}", t.reason);
+
+        // Instagram was given a signed link to a different file: a JPEG inside 4:5 to 1.91:1.
+        let url = s.calls("POST", &format!("{V}/1789/media"))[0].form()["image_url"].clone();
+        let sent_id = url.rsplit('/').next().unwrap().strip_suffix(".jpg").unwrap().to_string();
+        assert_ne!(sent_id, original.id);
+        let sent = app.media.get(&app.store, &sent_id).unwrap();
+        assert_eq!((sent.mime.as_str(), sent.name.as_str()), ("image/jpeg", "evisa--5-fitted.jpg"));
+        let (w, h) = (sent.width.unwrap(), sent.height.unwrap());
+        assert!((0.8 - 1e-3..=1.91).contains(&(w as f64 / h as f64)), "{w}×{h}");
+        assert_eq!((w, h), (960, 1200), "padded on the sides to 4:5, not cut");
+        assert_eq!(s.calls("POST", &format!("{V}/1789/media"))[0].form()["alt_text"], "A design");
+
+        // The original is untouched, for any other target of the post.
+        let kept = app.media.get(&app.store, &original.id).unwrap();
+        assert_eq!((kept.mime.as_str(), kept.width, kept.height), ("image/png", Some(900), Some(1200)));
+    }
+
+    #[tokio::test]
+    async fn with_allow_3_4_a_3_by_4_jpeg_is_sent_as_it_is_and_taller_ones_are_padded_to_3_by_4() {
+        let s = meta_graph(json!({"data": []})).await;
+        let (app, dir, acc) = instance(&s).await;
+        let keep = stage(&app, dir.path(), "keep.jpg", 900, 1200).await;
+        let tall = stage(&app, dir.path(), "tall.png", 800, 1200).await;
+        for (m, expect) in [(&keep, (900, 1200)), (&tall, (900, 1200))] {
+            let input = post(&acc, &m.id, json!({"fit_images": "pad", "allow_3_4": true}));
+            let saved = posts::save(&app, None, &input, Mode::Now).await.unwrap();
+            Scheduler::new(app.clone()).step().await;
+            let t = posts::get(&app, &saved.post.id).unwrap().targets.remove(0);
+            assert_eq!(t.state, State::Published, "{:?}", t.reason);
+            let url = s.calls("POST", &format!("{V}/1789/media")).pop().unwrap().form()["image_url"].clone();
+            let sent = app
+                .media
+                .get(&app.store, url.rsplit('/').next().unwrap().split('.').next().unwrap())
+                .unwrap();
+            assert_eq!((sent.width, sent.height), (Some(expect.0), Some(expect.1)));
+            assert_eq!(sent.id == m.id, m.id == keep.id, "only the 3:4 JPEG is untouched");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_image_instagram_takes_is_sent_as_it_is() {
+        let s = meta_graph(json!({"data": []})).await;
+        let (app, dir, acc) = instance(&s).await;
+        let jpg = stage(&app, dir.path(), "ok.jpg", 1080, 1350).await;
+        let input = post(&acc, &jpg.id, json!({"fit_images": "crop"}));
+        let saved = posts::save(&app, None, &input, Mode::Now).await.unwrap();
+        Scheduler::new(app.clone()).step().await;
+        let t = posts::get(&app, &saved.post.id).unwrap().targets.remove(0);
+        assert_eq!(t.state, State::Published, "{:?}", t.reason);
+        let url = s.calls("POST", &format!("{V}/1789/media"))[0].form()["image_url"].clone();
+        assert!(url.ends_with(&format!("/{}.jpg", jpg.id)), "{url}");
+        assert_eq!(app.media.list(&app.store).unwrap().len(), 1, "no copy was made");
+    }
+
+    #[tokio::test]
+    async fn a_polled_target_reuses_its_prepared_copy() {
+        let s = meta_graph(json!({"data": []})).await;
+        s.on_seq(
+            "GET",
+            &format!("{V}/c1"),
+            vec![
+                Reply::ok(json!({"status_code": "IN_PROGRESS"})),
+                Reply::ok(json!({"status_code": "FINISHED"})),
+            ],
+        );
+        let (app, dir, acc) = instance(&s).await;
+        let png = stage(&app, dir.path(), "wide.png", 3000, 1000).await;
+        let input = post(&acc, &png.id, json!({"fit_images": "crop", "fit_background": "auto"}));
+        let saved = posts::save(&app, None, &input, Mode::Now).await.unwrap();
+        let sched = Scheduler::new(app.clone());
+        sched.step().await;
+        assert_eq!(posts::get(&app, &saved.post.id).unwrap().targets[0].state, State::Processing);
+        crate::testing::manual_clock(&app).advance(31);
+        sched.step().await;
+        let t = posts::get(&app, &saved.post.id).unwrap().targets.remove(0);
+        assert_eq!(t.state, State::Published, "{:?}", t.reason);
+        assert_eq!(s.calls("POST", &format!("{V}/1789/media")).len(), 1, "one container");
+        assert_eq!(app.media.list(&app.store).unwrap().len(), 2, "the original and one prepared copy");
+    }
+
+    #[tokio::test]
+    async fn an_image_that_cannot_be_decoded_fails_the_target_with_the_reason() {
+        let s = meta_graph(json!({"data": []})).await;
+        let (app, dir, acc) = instance(&s).await;
+        // A PNG header with no image data behind it: detected as a PNG, but not decodable.
+        let path = dir.path().join("broken.png");
+        let mut bytes = crate::media::tests::sample_png(900, 1200);
+        bytes.truncate(40);
+        std::fs::write(&path, bytes).unwrap();
+        let rec = app.media.ingest_path(&app.store, &path).await.unwrap();
+        let input = post(&acc, &rec.id, json!({"fit_images": "pad"}));
+        let saved = posts::save(&app, None, &input, Mode::Now).await.unwrap();
+        Scheduler::new(app.clone()).step().await;
+        let t = posts::get(&app, &saved.post.id).unwrap().targets.remove(0);
+        assert_eq!(t.state, State::Failed);
+        assert!(
+            t.reason.as_deref().unwrap().contains("could not prepare broken.png for Instagram"),
+            "{:?}",
+            t.reason
+        );
+        assert!(s.calls("POST", &format!("{V}/1789/media")).is_empty());
+    }
+}

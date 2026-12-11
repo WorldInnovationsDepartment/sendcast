@@ -216,6 +216,10 @@ impl Connector for InstagramFacebook {
         .map(|_| ())
     }
 
+    fn image_fit(&self, options: &Value) -> Option<(crate::imagefit::Limits, crate::imagefit::Plan)> {
+        super::instagram::image_fit(options)
+    }
+
     async fn validate(&self, _cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
         self.core.validate(content)
     }

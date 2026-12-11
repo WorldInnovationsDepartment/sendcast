@@ -47,13 +47,36 @@ A login that finds no professional account fails and says to switch the account 
 |---|---|---|
 | Caption | 2,200 characters, at most 30 hashtags and 20 @ tags | IG User Media reference ("Maximum 2200 characters, 30 hashtags, and 20 @ tags") |
 | Media | At least 1; a post without media is refused at validation ("Instagram needs at least one image or video") | Content publishing: every post is a media container |
-| One image | JPEG, up to 8 MB, aspect ratio 4:5 to 1.91:1 | IG User Media reference, image specifications |
+| One image | JPEG, up to 8 MB, aspect ratio 4:5 to 1.91:1; other types and ratios are accepted with the option `fit_images`, which prepares a JPEG copy | IG User Media reference, image specifications |
 | One video | Published as a reel; MP4 or MOV, 3 seconds to 15 minutes, up to 300 MB | IG User Media reference, reel specifications; single feed videos are reels |
 | Carousel | 2 to 10 images and videos mixed; the caption is set on the carousel, not on its items | Connector catalogue specification (Meta now allows 20; see below) |
 | Alternative text | On images, up to 1,000 characters (`alt_text`) | IG User Media reference |
 | Option `share_to_feed` | For a reel: also show it in the main feed (default) or only in the Reels tab | IG User Media reference |
 | Option `first_comment` | A comment added by the account right after publishing | IG Media comments endpoint |
+| Option `fit_images` | `off` (default), `pad` or `crop`: what Sendcast does with an image Instagram would refuse (not a JPEG, a ratio outside 4:5 to 1.91:1, over 8 MB). See [Images Instagram would refuse](#images-instagram-would-refuse) | Sendcast's own; the limits are the image specifications above |
+| Option `fit_background` | The colour `pad` fills with, and shows through transparent areas: `white` (default), `black`, `auto` (the image's average edge colour) or `#rrggbb` | Sendcast's own |
+| Option `allow_3_4` | `true` treats 3:4 (0.75) as the tallest accepted ratio instead of 4:5 (0.8): 3:4 images are sent as they are and `fit_images` pads or crops to 3:4. Default off. Meta's reference still says 4:5; see [Is 3:4 accepted?](#is-34-accepted) | Sendcast's own |
 | Public links | Images (and, with Instagram Login, video) are fetched by Meta from signed links to Sendcast's public address, valid for 2 days. A target with such media is refused with `public_address_needed` unless `SENDCAST_PUBLIC_URL` is `https` | [meta.md](meta.md#media-fetched-from-sendcasts-public-address) |
+
+## Images Instagram would refuse
+
+Instagram's API takes JPEG only, from 4:5 (0.8) to 1.91:1, up to 8 MB. A common design is 3:4 (a 3504×4672 phone photo or a portrait poster), which is narrower than 4:5. By default Sendcast refuses such an image when the post is saved, with the reason (`aspect_ratio`, `media_type_not_supported` or `media_too_large`) and a hint naming `fit_images`.
+
+Set the target option `fit_images` and Sendcast prepares the image instead:
+
+| `fit_images` | What happens to an image Instagram would refuse |
+|---|---|
+| `off` (default) | The post is refused, as above |
+| `pad` | The whole image is kept, centred on a canvas of the nearest accepted ratio (4:5 for a portrait, 1.91:1 for a banner), with bands of `fit_background` on the short sides |
+| `crop` | The long side is cut from both ends to the nearest accepted ratio; the image fills the frame |
+
+In both modes the result is a JPEG at quality 90, scaled down to 1440 px wide (Instagram's maximum; never scaled up), transparency flattened onto `fit_background`, and the camera's rotation applied. An image Instagram already takes (a JPEG within the ratios and under 8 MB) is sent as it is, untouched.
+
+The preparation happens just before publishing, once per file and setting. The prepared copy is stored as its own file next to the original (`design-fitted.jpg`) and cleaned up like any media that no post uses. The original is never changed, so the same post sent to other platforms publishes the original. Colour profiles are not converted: Instagram converts to sRGB itself. Animated GIFs and WebP use their first frame. Sendcast decodes images of up to 64 million pixels (about 8000×8000); a 16-megapixel photo (3504×4672) takes about 150 MB of memory for under a second while it is prepared, and images are prepared one at a time.
+
+### Is 3:4 accepted?
+
+Meta's reference says 4:5 to 1.91:1, and error 36003 / 2207009 refuses anything outside. The Instagram app itself takes 3:4 (Instagram Help Center, "Image resolution of photos you share on Instagram": 1.91:1 to 3:4), and some scheduler vendors report that the API takes 3:4 too, while others report it refuses it; Sendcast has not confirmed it against its own accounts. So the default follows Meta's reference. To try 3:4, set `allow_3_4` on a target and read the result: if Instagram answers 2207009, turn it off and use `fit_images`.
 
 ## How publishing works
 

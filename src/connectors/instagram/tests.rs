@@ -362,6 +362,121 @@ async fn too_many_hashtags_fail_validation() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Images Instagram would refuse
+
+async fn problems_of(s: &Standin, c: TargetContent) -> Vec<crate::error::Problem> {
+    let http = http_client();
+    let account = AccountView {
+        id: "a".into(),
+        external_id: "1".into(),
+        name: "S".into(),
+        handle: None,
+        settings: json!({}),
+    };
+    let vcx = ValidateCx { http: &http, account: &account, secret: None };
+    connector(s).validate(&vcx, &c).await
+}
+
+fn image(dir: &std::path::Path, name: &str, mime: &str, w: u32, h: u32, size: usize) -> MediaFile {
+    MediaFile {
+        mime: mime.into(),
+        width: Some(w),
+        height: Some(h),
+        size: size as u64,
+        ..file(dir, name, MediaKind::Image, size)
+    }
+}
+
+#[tokio::test]
+async fn a_3_by_4_image_is_refused_and_the_message_names_the_way_out() {
+    let s = instagram().await;
+    let dir = tempfile::tempdir().unwrap();
+    let c = content(vec![image(dir.path(), "evisa--5.jpg", "image/jpeg", 3504, 4672, 100)]);
+    let p = problems_of(&s, c).await;
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(p[0].code, "aspect_ratio");
+    assert_eq!(p[0].message, "Instagram takes images from 4:5 to 1.91:1; evisa--5.jpg is 3504×4672");
+    assert!(p[0].hint.as_deref().unwrap().contains("fit_images"), "{:?}", p[0].hint);
+}
+
+#[tokio::test]
+async fn a_png_and_a_large_file_are_refused_without_fitting() {
+    let s = instagram().await;
+    let dir = tempfile::tempdir().unwrap();
+    let png = image(dir.path(), "a.png", "image/png", 1080, 1350, 100);
+    let big = image(dir.path(), "b.jpg", "image/jpeg", 1080, 1350, 9 * 1024 * 1024);
+    let p = problems_of(&s, content(vec![png, big])).await;
+    let codes: Vec<_> = p.iter().map(|p| (p.code.as_str(), p.path.as_deref())).collect();
+    assert_eq!(
+        codes,
+        [
+            ("media_type_not_supported", Some("parts[0].media[0]")),
+            ("media_too_large", Some("parts[0].media[1]"))
+        ]
+    );
+    assert!(
+        p[0].message.contains("JPEG images only") && p[0].message.contains("image/png"),
+        "{}",
+        p[0].message
+    );
+}
+
+#[tokio::test]
+async fn asking_for_fitting_accepts_what_it_can_prepare() {
+    let s = instagram().await;
+    let dir = tempfile::tempdir().unwrap();
+    for options in [json!({"fit_images": "pad"}), json!({"fit_images": "crop", "fit_background": "auto"})] {
+        let mut c = content(vec![
+            image(dir.path(), "a.jpg", "image/jpeg", 3504, 4672, 100),
+            image(dir.path(), "b.png", "image/png", 1080, 1350, 100),
+            image(dir.path(), "c.webp", "image/webp", 4000, 1000, 20 * 1024 * 1024),
+        ]);
+        c.options = options;
+        assert!(problems_of(&s, c).await.is_empty());
+    }
+    let mut c = content(vec![image(dir.path(), "a.jpg", "image/jpeg", 3504, 4672, 100)]);
+    c.options = json!({"fit_images": "off"});
+    assert_eq!(problems_of(&s, c).await[0].code, "aspect_ratio", "off keeps today's behaviour");
+}
+
+#[tokio::test]
+async fn allow_3_4_widens_the_accepted_range_to_3_by_4_and_no_further() {
+    let s = instagram().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = content(vec![image(dir.path(), "a.jpg", "image/jpeg", 3504, 4672, 100)]);
+    c.options = json!({"allow_3_4": true});
+    assert!(problems_of(&s, c).await.is_empty(), "3:4 passes untouched");
+    let mut c = content(vec![image(dir.path(), "b.jpg", "image/jpeg", 1080, 1620, 100)]);
+    c.options = json!({"allow_3_4": true});
+    let p = problems_of(&s, c).await;
+    assert_eq!(p[0].message, "Instagram takes images from 3:4 to 1.91:1; b.jpg is 1080×1620");
+    let mut c = content(vec![image(dir.path(), "a.jpg", "image/jpeg", 3504, 4672, 100)]);
+    c.options = json!({"allow_3_4": false});
+    assert_eq!(problems_of(&s, c).await[0].code, "aspect_ratio");
+}
+
+#[tokio::test]
+async fn the_fit_options_are_checked() {
+    let s = instagram().await;
+    let dir = tempfile::tempdir().unwrap();
+    let check = |options: Value| {
+        let mut c = content(vec![image(dir.path(), "a.jpg", "image/jpeg", 1080, 1350, 100)]);
+        c.options = options;
+        problems_of(&s, c)
+    };
+    assert!(check(json!({"fit_images": "pad", "fit_background": "#ffffff"})).await.is_empty());
+    assert!(check(json!({"fit_images": "off"})).await.is_empty());
+    let p = check(json!({"fit_images": "stretch"})).await;
+    assert_eq!(p[0].code, "bad_option");
+    assert!(p[0].message.contains("stretch") && p[0].message.contains("pad"), "{}", p[0].message);
+    let p = check(json!({"fit_images": "pad", "fit_background": "teal"})).await;
+    assert_eq!((p[0].code.as_str(), p[0].path.as_deref()), ("bad_option", Some("options.fit_background")));
+    let d = Instagram::default().descriptor();
+    assert!(d.options_schema.to_string().contains("fit_images"), "listed with the connector's options");
+    assert_eq!(d.media.image_types.len(), 4, "the types fit_images can convert");
+}
+
+// ---------------------------------------------------------------------------------------------
 // Analytics
 
 const NOW: i64 = 1_800_000_000;

@@ -31,6 +31,10 @@ pub struct App {
     pub throttle: std::sync::Mutex<crate::core::auth::Throttle>,
     /// When this process opened the instance, for the uptime in the web footer.
     pub started: std::time::Instant,
+    /// Images prepared for a platform by this process (`imagefit`), so a poll does not redo them.
+    pub fitted: crate::imagefit::Fitted,
+    /// One image is decoded at a time: a decoded photo takes tens of megabytes.
+    pub fitting: tokio::sync::Mutex<()>,
 }
 
 impl App {
@@ -84,6 +88,8 @@ impl App {
             refresh_lock: tokio::sync::Mutex::new(()),
             throttle: Default::default(),
             started: std::time::Instant::now(),
+            fitted: Default::default(),
+            fitting: tokio::sync::Mutex::new(()),
         }))
     }
 

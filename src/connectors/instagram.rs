@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::meta::{self, Container, GRAPH_VERSION};
 use super::*;
 use crate::error::Problem;
+use crate::imagefit::{self, FitImages};
 use crate::media::MediaKind;
 
 pub(crate) const NAME: &str = "Instagram";
@@ -52,6 +53,40 @@ pub struct InstagramOptions {
     /// A comment the account adds under the post right after publishing it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_comment: Option<String>,
+    /// What to do with an image Instagram would refuse (not a JPEG, a ratio outside 4:5 to
+    /// 1.91:1, over 8 MB): `off` refuses it (default); `pad` adds bands of `fit_background` on the
+    /// short sides so the whole image shows; `crop` cuts the long side from both ends. Sendcast
+    /// makes a JPEG copy at publish time and keeps the original for other targets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_images: Option<FitImages>,
+    /// The colour of the bands `pad` adds, and of transparent areas: `white` (default), `black`,
+    /// `auto` (the image's average edge colour) or `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_background: Option<String>,
+    /// Treat 3:4 (ratio 0.75) as accepted instead of the documented 4:5 (0.8): such images are
+    /// sent as they are, and `fit_images` pads or crops to 3:4 instead of 4:5. Meta's reference
+    /// still says 4:5, but the Instagram app takes 3:4 and some schedulers report the API does
+    /// too. If Instagram refuses a 3:4 image (error 2207009), leave this off. Default off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_3_4: Option<bool>,
+}
+
+/// What the target takes of an image: Meta's documented limits, or with `allow_3_4` a ratio of
+/// 3:4 as the tallest.
+pub(crate) fn image_limits(options: &Value) -> imagefit::Limits {
+    let o: Option<InstagramOptions> = serde_json::from_value(options.clone()).ok();
+    let mut l = imagefit::INSTAGRAM;
+    if o.is_some_and(|o| o.allow_3_4 == Some(true)) {
+        l.min_ratio = 0.75;
+    }
+    l
+}
+
+/// The fitting a target's options ask for, with what Instagram takes of an image.
+pub(crate) fn image_fit(options: &Value) -> Option<(imagefit::Limits, imagefit::Plan)> {
+    let o: InstagramOptions = serde_json::from_value(options.clone()).ok()?;
+    imagefit::Plan::from_options(o.fit_images, o.fit_background.as_deref())
+        .map(|p| (image_limits(options), p))
 }
 
 /// How the connector reaches Instagram.
@@ -352,6 +387,22 @@ impl Core {
                     .hint("Attach an image or a video; Instagram has no text-only posts."),
             );
         }
+        match serde_json::from_value::<InstagramOptions>(content.options.clone()) {
+            Err(e) => out.push(
+                Problem::new("bad_option", format!("The Instagram options are not valid: {e}")).at("options"),
+            ),
+            Ok(o) => {
+                if let Some(b) = o.fit_background.as_deref()
+                    && imagefit::Background::parse(b).is_none()
+                {
+                    out.push(
+                        Problem::new("bad_option", format!("'{b}' is not a colour for fit_background"))
+                            .at("options.fit_background")
+                            .hint("Use white, black, auto or a colour like #1a2b3c."),
+                    );
+                }
+            }
+        }
         let tags = part.text.split_whitespace().filter(|w| w.starts_with('#')).count();
         if tags > HASHTAGS_MAX {
             out.push(
@@ -399,20 +450,8 @@ impl Core {
                     .at(format!("{at}.alt")),
                 );
             }
-            if m.kind == MediaKind::Image
-                && let (Some(w), Some(h)) = (m.width, m.height)
-                && h > 0
-            {
-                let r = w as f64 / h as f64;
-                if !(0.8 - 1e-3..=1.91 + 1e-3).contains(&r) {
-                    out.push(
-                        Problem::new(
-                            "aspect_ratio",
-                            format!("Instagram takes images from 4:5 to 1.91:1; {} is {w}×{h}", m.name),
-                        )
-                        .at(at),
-                    );
-                }
+            if m.kind == MediaKind::Image && image_fit(&content.options).is_none() {
+                out.extend(image_problems(m, &at, &image_limits(&content.options)));
             }
         }
         out
@@ -427,6 +466,49 @@ impl Core {
         let p: Progress = serde_json::from_value(progress.clone()).unwrap_or_default();
         p.post.is_some()
     }
+}
+
+/// Why Instagram would refuse an image as it is, when the target does not ask for fitting.
+fn image_problems(m: &MediaFile, at: &str, limits: &imagefit::Limits) -> Vec<Problem> {
+    let hint = "Set the target's option fit_images to \"pad\" or \"crop\" and Sendcast prepares a JPEG copy for Instagram.";
+    let mut out = vec![];
+    if m.mime != limits.mime {
+        out.push(
+            Problem::new(
+                "media_type_not_supported",
+                format!("Instagram takes JPEG images only; {} is {}", m.name, m.mime),
+            )
+            .at(at.to_string())
+            .hint(format!("Use a JPEG, or: {hint}")),
+        );
+    }
+    if m.size > limits.max_bytes {
+        out.push(
+            Problem::new(
+                "media_too_large",
+                format!(
+                    "{} is {:.1} MB; Instagram takes up to {} MB",
+                    m.name,
+                    m.size as f64 / MB as f64,
+                    limits.max_bytes / MB
+                ),
+            )
+            .at(at.to_string()),
+        );
+    }
+    if !imagefit::ratio_ok(limits, m.width, m.height) {
+        let (w, h) = (m.width.unwrap_or(0), m.height.unwrap_or(0));
+        let low = if limits.min_ratio < 0.79 { "3:4" } else { "4:5" };
+        out.push(
+            Problem::new(
+                "aspect_ratio",
+                format!("Instagram takes images from {low} to 1.91:1; {} is {w}×{h}", m.name),
+            )
+            .at(at.to_string())
+            .hint(format!("Crop or pad the image to 4:5 or wider, or: {hint}")),
+        );
+    }
+    out
 }
 
 pub(crate) fn missing(what: &str) -> ConnectorError {
@@ -460,10 +542,13 @@ pub(crate) fn shared_descriptor() -> Descriptor {
             max_images: 10,
             max_videos: 10,
             mix: true,
-            max_image_bytes: 8 * MB,
+            // What Sendcast will prepare; `validate` holds a file sent as it is to 8 MB.
+            max_image_bytes: 50 * MB,
             max_video_bytes: 300 * MB,
             max_video_secs: Some(15 * 60),
-            image_types: vec!["image/jpeg".into()],
+            // Instagram takes JPEG only; the others are accepted for `fit_images` to convert, and
+            // refused by `validate` without it.
+            image_types: ["image/jpeg", "image/png", "image/webp", "image/gif"].map(String::from).to_vec(),
             video_types: vec!["video/mp4".into(), "video/quicktime".into()],
             max_documents: 0,
             max_document_bytes: 0,
@@ -698,6 +783,10 @@ impl Connector for Instagram {
         secret: &Value,
     ) -> Result<(), ConnectorError> {
         self.me(http, secret["access_token"].as_str().unwrap_or_default()).await.map(|_| ())
+    }
+
+    fn image_fit(&self, options: &Value) -> Option<(crate::imagefit::Limits, crate::imagefit::Plan)> {
+        image_fit(options)
     }
 
     async fn validate(&self, _cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
