@@ -10,6 +10,7 @@
 /* Hallmark · dismissed kept on post /signout (/settings) · the settings screen holds two unchanged sign-out forms and the record matches both against the first, so the old page fails the same check against itself */
 /* Hallmark · folded tokens.css and base.css into this file · one request and one embedded constant on a Pi over Tailscale */
 /* Hallmark · finish-review: subagent · fix · 7 findings · 5 resolved (selected chips inverse, strip under the time on Home and after the title in the list, group and copy rows at the form measure, auth column centred, disabled controls dashed and opaque) · 1 answered (Signal rule, now on the posture line) · 1 unresolved: the empty grain stays Dim, as the spec's cancelled scenario sets it · gap: none */
+/* Hallmark · component: keyboard shortcuts (keytip, seq-hint, keys-sheet, palette, list cursor) · genre: modern-minimal · theme: brand (existing tokens) · states: 8 · contrast: pass (kbd ink on well as field text, scrim behind dialogs only) · signature: the grain as the palette and list cursor · v2.0.0 */
 
 @font-face { font-family: "JetBrains Mono"; src: url("/static/fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url("/static/fonts/jetbrains-mono-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
@@ -38,12 +39,14 @@
   --radius: 2px; --radius-card: 4px; --rule-hair: 1px;
   --control: 36px; --hit: 44px; --label-col: 13rem;
   --grain: 8px; --grain-gap: 2px; --pitch: 10px; --grain-radius: 1px;
-  --z-sticky: 200;
+  --z-sticky: 200; --z-float: 300;
+  --scrim: rgb(15 18 22 / 0.62); --palette: 36rem; --sheet: 24rem;
 }
 @media (prefers-color-scheme: light) {
   :root {
     --ground: var(--sc-paper); --panel: var(--sc-paper-2); --field: var(--sc-paper-well); --ink: var(--sc-wafer); --muted: var(--sc-wafer-muted);
     --hairline: var(--sc-paper-rule); --edge: var(--sc-paper-edge); --bad: var(--sc-red-light);
+    --scrim: rgb(20 24 29 / 0.28);
   }
 }
 
@@ -387,3 +390,55 @@ table.numbers td.acct { text-align: left; }
 .chart figcaption { display: flex; justify-content: space-between; font-size: var(--text-xs); color: var(--muted); }
 .chart { margin: var(--space-md) 0; }
 #analytics .cost { font-weight: 600; }
+
+/* ---- shortcuts: keys on hover, the "G then" hint, the ? sheet and the ⌘K palette.
+ * Keys are mono like every other figure; the palette's cursor is a grain, the same mark as the strip. */
+kbd { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--edge); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1; color: var(--ink); background: var(--field); }
+.keys { display: inline-flex; align-items: center; gap: var(--space-2xs); font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
+
+.keytip { position: fixed; top: 0; left: 0; z-index: var(--z-float); display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-2xs) var(--space-xs); border: var(--rule-hair) solid var(--edge); border-radius: var(--radius); background: var(--panel); color: var(--ink); font-size: var(--text-xs); pointer-events: none; transform: translate(var(--tip-x, 0), var(--tip-y, 0)); transition: opacity var(--dur-micro) var(--ease-out); }
+@starting-style { .keytip { opacity: 0; } }
+
+.seq-hint { position: fixed; right: var(--gutter); bottom: var(--gutter); z-index: var(--z-float); display: grid; grid-template-columns: auto auto; gap: var(--space-2xs) var(--space-sm); align-items: center; padding: var(--space-sm) var(--space-md); border: var(--rule-hair) solid var(--edge); border-radius: var(--radius-card); background: var(--panel); font-size: var(--text-sm); }
+.seq-hint .lead { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-2xs); color: var(--muted); }
+
+dialog.keys-sheet, dialog.palette { padding: 0; border: var(--rule-hair) solid var(--edge); border-radius: var(--radius-card); background: var(--panel); color: var(--ink); max-width: calc(100% - 2 * var(--gutter)); }
+dialog.keys-sheet::backdrop, dialog.palette::backdrop { background: var(--scrim); }
+
+dialog.keys-sheet { margin: 0 0 0 auto; width: var(--sheet); height: 100dvh; max-height: 100dvh; border-width: 0 0 0 var(--rule-hair); border-radius: 0; overflow: hidden; }
+dialog.keys-sheet[open] { display: flex; flex-direction: column; }
+.keys-sheet .keys-body:focus { outline: 0; }
+.keys-sheet .keys-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: var(--space-lg); }
+.keys-sheet header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); padding: var(--space-md) var(--space-lg); background: var(--panel); border-bottom: var(--rule-hair) solid var(--hairline); }
+.keys-sheet h2 { font-size: var(--text-lg); }
+.keys-sheet section { padding: var(--space-md) var(--space-lg) var(--space-xs); }
+.keys-sheet h3 { margin: 0 0 var(--space-xs); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
+.keys-sheet dl { margin: 0; }
+.keys-sheet dl > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-height: 2.25rem; border-top: var(--rule-hair) solid var(--hairline); }
+.keys-sheet dl > div:first-child { border-top: 0; }
+.keys-sheet dt { font-size: var(--text-sm); }
+.keys-sheet dd { margin: 0; }
+
+dialog.palette { margin: 14dvh auto auto; width: var(--palette); }
+.palette input { min-height: var(--hit); padding: var(--space-sm) var(--space-md); border: 0; border-bottom: var(--rule-hair) solid var(--hairline); border-radius: 0; background: transparent; font-size: var(--text-lg); }
+.palette input:hover { border-color: var(--hairline); }
+.palette input:focus-visible { outline: 0; border-bottom-color: var(--ink); }
+.palette ul { list-style: none; margin: 0; padding: var(--space-2xs) 0; max-height: min(22rem, 56dvh); overflow-y: auto; overscroll-behavior: contain; }
+.palette li { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-height: var(--control); padding: 0 var(--space-md) 0 var(--space-lg); font-size: var(--text-sm); cursor: pointer; }
+.palette li::before { content: ""; position: absolute; left: var(--space-xs); top: 50%; width: var(--grain); height: var(--grain); margin-top: calc(var(--grain) / -2); border-radius: var(--grain-radius); background: var(--ink); opacity: 0; }
+.palette li:hover { background: var(--ground); }
+.palette li[aria-selected="true"] { background: var(--ground); }
+.palette li[aria-selected="true"]::before { opacity: 1; }
+.palette li[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.palette li.warn .name { color: var(--bad); }
+.palette .confirm { padding: var(--space-sm) var(--space-md); border-top: var(--rule-hair) solid var(--hairline); font-size: var(--text-sm); }
+.palette .empty { padding: var(--space-sm) var(--space-md); font-size: var(--text-sm); }
+
+/* The row under j and k: a grain in the gutter, the strip's mark, plus the ring for whoever reads by outline. */
+.list > li.at-cursor { position: relative; }
+.list > li.at-cursor::before { content: ""; position: absolute; left: calc(var(--space-md) * -1 - var(--grain) / 2); top: calc(var(--space-sm) + 0.5em); width: var(--grain); height: var(--grain); border-radius: var(--grain-radius); background: var(--ink); }
+.month .post.at-cursor { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+
+@media (hover: none) { .keytip, .seq-hint { display: none; } }
+@media (prefers-reduced-motion: reduce) { .keytip { transition: none; } }
+@media (max-width: 700px) { .list > li.at-cursor::before { left: calc(var(--space-sm) * -1 - var(--space-3xs)); } dialog.keys-sheet { width: 100%; max-width: 100%; } dialog.palette { margin-top: var(--space-lg); } }
