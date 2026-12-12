@@ -1100,5 +1100,6 @@ mod tests {
         assert_eq!(label("x"), "verified");
         assert_eq!(label("git_site"), "verified");
         assert_eq!(label("slack"), "verified");
+        assert_eq!(label("youtube"), "verified");
     }
 }

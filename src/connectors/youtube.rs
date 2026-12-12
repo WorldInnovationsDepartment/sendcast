@@ -494,7 +494,7 @@ impl Connector for YouTube {
             choose_accounts: true,
             guide: GUIDE.into(),
             verification: Verification::Verified {
-                date: "2026-12-10".into(),
+                date: "2026-12-08".into(),
                 guide_section: "First real posts".into(),
             },
             references: vec![
