@@ -103,11 +103,12 @@ The documentation did not confirm:
 
 ## First real posts
 
-Published by the author from their own Sendcast instance; the author confirmed on 2026-12-10 that it worked.
+Published by the author from their own Sendcast instances, each channel connected with its own login through one Google project.
 
 | Date | Post | Result |
 |---|---|---|
-| 2026-12-10 | Short (vertical video) | Published: https://youtube.com/shorts/CumyI2uuUzo |
+| 2026-12-08 | Sendcast 0.2.1: one 46-second 1920×1080 MP4 (7.1 MB) with a title and a description, privacy `private`, made for kids `false`, subscribers not notified, to two of the author's channels in one post | Both targets published on the first attempt, each in one resumable upload; Sendcast stored each video's id and watch address. The videos are private, so there is no public link |
+| 2026-12-10 | Sendcast 0.1.0: Short (vertical video) | Published: https://youtube.com/shorts/CumyI2uuUzo. The author confirmed it worked; the exact commit and publish time were not recorded |
 | | Regular video with thumbnail and playlist | Not yet run |
 
-Sendcast 0.1.0. The exact commit and publish time were not recorded.
+Thumbnails, playlists, categories, tags and unlisted privacy are not yet checked against a real channel.
