@@ -20,14 +20,14 @@
 <body data-page="{% block page %}{% endblock %}">
 {% if signed_in %}
 <header class="top">
-  <a class="home" href="/" aria-label="Sendcast"{% if chrome.page == "home" %} aria-current="page"{% endif %}>{% include "symbol.html" %}</a>
+  <a class="home" href="/" aria-label="Sendcast" data-command="go-home"{% if chrome.page == "home" %} aria-current="page"{% endif %}>{% include "symbol.html" %}</a>
   <nav aria-label="Main">
-    <a href="/compose"{% if chrome.page == "compose" %} aria-current="page"{% endif %}>write</a>
-    <a href="/calendar"{% if chrome.page == "calendar" %} aria-current="page"{% endif %}>calendar</a>
-    <a href="/performance"{% if chrome.page == "performance" %} aria-current="page"{% endif %}>performance</a>
-    <a href="/accounts"{% if chrome.page == "accounts" %} aria-current="page"{% endif %}>accounts</a>
-    <a href="/groups"{% if chrome.page == "groups" %} aria-current="page"{% endif %}>groups</a>
-    <a href="/settings"{% if chrome.page == "settings" %} aria-current="page"{% endif %}>settings</a>
+    <a href="/compose" data-command="new-post"{% if chrome.page == "compose" %} aria-current="page"{% endif %}>write</a>
+    <a href="/calendar" data-command="go-calendar"{% if chrome.page == "calendar" %} aria-current="page"{% endif %}>calendar</a>
+    <a href="/performance" data-command="go-performance"{% if chrome.page == "performance" %} aria-current="page"{% endif %}>performance</a>
+    <a href="/accounts" data-command="go-accounts"{% if chrome.page == "accounts" %} aria-current="page"{% endif %}>accounts</a>
+    <a href="/groups" data-command="go-groups"{% if chrome.page == "groups" %} aria-current="page"{% endif %}>groups</a>
+    <a href="/settings" data-command="go-settings"{% if chrome.page == "settings" %} aria-current="page"{% endif %}>settings</a>
   </nav>
   <form method="post" action="/signout" class="signout"><button type="submit" class="secondary">Sign out</button></form>
 </header>

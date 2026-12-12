@@ -417,6 +417,17 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('publish-now').addEventListener('click', () => save('publish-now', false));
   document.getElementById('save-draft').addEventListener('click', () => save('save-draft', false));
 
+  // Keyboard commands: each presses its own button, so a key does exactly what a click does.
+  const press = (id) => () => document.getElementById(id).click();
+  const here = () => document.body.dataset.page === 'compose';
+  window.sendcast.command({ id: 'schedule', name: 'Schedule', group: 'Write', keys: 'mod+Enter', inFields: true, when: here, run: press('schedule') });
+  window.sendcast.command({ id: 'save-draft', name: 'Save draft', group: 'Write', keys: 'mod+s', inFields: true, when: here, run: press('save-draft') });
+  window.sendcast.command({ id: 'publish-now', name: 'Publish now', group: 'Write', when: here, run: press('publish-now'),
+    confirm: () => {
+      const n = state.selected.length;
+      return 'Publish to ' + n + ' account' + (n === 1 ? '' : 's') + ' now? Publishing cannot be undone.';
+    } });
+
   if (state.postId) {
     document.querySelector('.actions').append(el('button', { type: 'button', class: 'danger', id: 'cancel-post', onclick: async () => {
       if (!confirm('Cancel every target of this post that has not started? Published items stay on the platforms.')) return;

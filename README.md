@@ -33,7 +33,8 @@ A web composer for you, a CLI and an MCP server for your agents.
 4. **No double posts.** Retries, token refresh, and no double posting after a crash or restart.
 5. **34 platforms.** LinkedIn, X, Mastodon, Bluesky, Threads, Telegram, YouTube, WordPress, your own static site and more. LinkedIn and X are verified with real posts; the other 32 are waiting for their first. [The catalogue](docs/connectors/README.md) says what each platform needs before you start. Post through an unverified one, tell us how it went, and you are in the credits.
 6. **Numbers for what you posted.** Sendcast collects views, reach, reactions, comments, shares and followers from YouTube and Instagram on a schedule, and from X when you turn it on (X charges for every read). For LinkedIn, import its creator analytics export. Ask for them with the `analytics-*` commands or the MCP tools ([docs/cli.md](docs/cli.md#analytics)).
-7. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out, and an MCP tool for Claude, Cursor and other clients.
+7. **Keys you already know.** Linear's letters: `c` writes a post, `g` then `c` opens the calendar, `j` and `k` walk a list, ⌘↵ schedules, ⌘K finds any command, and `?` lists them all.
+8. **Agents get the same powers as people.** Every operation of the web screens is also a CLI command with JSON in and out, and an MCP tool for Claude, Cursor and other clients.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/composer-dark.png">

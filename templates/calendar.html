@@ -4,7 +4,7 @@
 {% block page %}calendar{% endblock %}
 {% block content %}
 <h1>Calendar</h1>
-<form class="toolbar" method="get" action="/calendar">
+<form class="toolbar" method="get" action="/calendar" data-key-month="{{ month_link }}" data-key-list="{{ list_link }}" data-key-today="{{ today_link }}"{% if view == "month" %} data-key-prev="{{ prev_link }}" data-key-next="{{ next_link }}"{% endif %}>
   <input type="hidden" name="view" value="{{ view }}">
   <input type="hidden" name="month" value="{{ month }}">
   <select name="account" aria-label="Account"><option value="">All accounts</option>
