@@ -59,6 +59,16 @@ async fn facebook(n_pages: usize) -> Standin {
         _ => Reply::json(400, json!({"error": {"message": "bad phase", "code": 100}})),
     });
     s.on("POST", &format!("/video-upload{V}/{{}}"), |_| Reply::ok(json!({"success": true})));
+    s.on("POST", &format!("{V}/{{}}/photo_stories"), |_| {
+        Reply::ok(json!({"success": true, "post_id": "S100"}))
+    });
+    s.on("POST", &format!("{V}/{{}}/video_stories"), |r| match r.json()["upload_phase"].as_str() {
+        Some("start") => Reply::ok(
+            json!({"video_id": "SV1", "upload_url": "https://rupload.facebook.com/video-upload/v27.0/SV1"}),
+        ),
+        Some("finish") => Reply::ok(json!({"success": true, "post_id": 1234})),
+        _ => Reply::json(400, json!({"error": {"message": "bad phase", "code": 100}})),
+    });
     s.on("POST", &format!("{V}/{{}}/comments"), |_| Reply::ok(json!({"id": "101_9001_c1"})));
     s
 }
@@ -436,4 +446,106 @@ async fn validation_refuses_a_horizontal_reel_and_a_link_with_images() {
     assert_eq!(p[0].code, "link_with_media");
     let p = c.validate(&vcx, &content(text(""), json!({}))).await;
     assert_eq!(p[0].code, "empty_post");
+}
+
+#[tokio::test]
+async fn one_photo_as_a_story_is_uploaded_unpublished_then_posted_as_a_story() {
+    let s = facebook(1).await;
+    let dir = tempfile::tempdir().unwrap();
+    let img = file(dir.path(), "s.jpg", MediaKind::Image, "image/jpeg", 2000);
+    let c = connector(&s);
+    let mut cx = cx(Part { text: "".into(), media: vec![img] }, json!({"post_as": "story"}));
+    let out = c.publish(&mut cx).await.unwrap();
+    assert_eq!(
+        out,
+        Outcome::Published { id: "S100".into(), url: Some("https://www.facebook.com/stories/S100".into()) }
+    );
+    assert_eq!(s.calls("POST", &format!("{V}/101/photos")).len(), 1);
+    let story = &s.calls("POST", &format!("{V}/101/photo_stories"))[0];
+    assert_eq!(story.json()["photo_id"], "ph1");
+    assert!(s.calls("POST", &format!("{V}/101/feed")).is_empty(), "a story is not a feed post");
+    // A retry does not publish the story again.
+    assert!(matches!(c.publish(&mut cx).await.unwrap(), Outcome::Published { .. }));
+    assert_eq!(s.calls("POST", &format!("{V}/101/photo_stories")).len(), 1);
+}
+
+#[tokio::test]
+async fn one_video_as_a_story_finishes_with_its_post_id() {
+    let s = facebook(1).await;
+    let dir = tempfile::tempdir().unwrap();
+    let v = file(dir.path(), "s.mp4", MediaKind::Video, "video/mp4", 50_000);
+    let c = connector(&s);
+    let mut cx = cx(Part { text: "".into(), media: vec![v] }, json!({"post_as": "story"}));
+    let out = c.publish(&mut cx).await.unwrap();
+    assert_eq!(
+        out,
+        Outcome::Published { id: "1234".into(), url: Some("https://www.facebook.com/stories/1234".into()) }
+    );
+    let up = &s.calls("POST", &format!("/video-upload{V}/SV1"))[0];
+    assert_eq!(up.headers["authorization"], "OAuth PAGE-TOKEN-1");
+    assert_eq!(up.body_len, 50_000);
+    let calls: Vec<Value> =
+        s.calls("POST", &format!("{V}/101/video_stories")).iter().map(|r| r.json()).collect();
+    assert_eq!(calls.len(), 2, "started and finished once");
+    assert_eq!(calls[1]["upload_phase"], "finish");
+    assert_eq!(calls[1]["video_id"], "SV1");
+    assert!(calls[1].get("description").is_none(), "a story carries no text");
+    assert!(s.calls("POST", &format!("{V}/101/video_reels")).is_empty());
+    assert!(!c.nothing_sent(&cx.progress));
+}
+
+#[tokio::test]
+async fn story_validation_refuses_text_a_link_and_two_files() {
+    let s = facebook(1).await;
+    let c = connector(&s);
+    let http = http_client();
+    let account = AccountView {
+        id: "a".into(),
+        external_id: "101".into(),
+        name: "P".into(),
+        handle: None,
+        settings: json!({}),
+    };
+    let vcx = ValidateCx { http: &http, account: &account, secret: None };
+    let dir = tempfile::tempdir().unwrap();
+    let media = vec![
+        file(dir.path(), "1.jpg", MediaKind::Image, "image/jpeg", 10),
+        file(dir.path(), "2.jpg", MediaKind::Image, "image/jpeg", 10),
+    ];
+    let content = |part: Part, options: Value| TargetContent {
+        target_id: "t".into(),
+        parts: vec![part],
+        options,
+        publish_at: None,
+        utc_offset_secs: 0,
+    };
+    let p = c
+        .validate(
+            &vcx,
+            &content(
+                Part { text: "Hello".into(), media },
+                json!({"post_as": "story", "link": "https://e.com", "first_comment": "First!"}),
+            ),
+        )
+        .await;
+    let codes: Vec<&str> = p.iter().map(|p| p.code.as_str()).collect();
+    assert!(codes.contains(&"story_media_count"), "{codes:?}");
+    assert!(codes.contains(&"story_text"), "{codes:?}");
+    assert!(codes.contains(&"story_link"), "{codes:?}");
+    assert!(codes.contains(&"story_first_comment"), "{codes:?}");
+    // One vertical video with no text is a valid story; a long horizontal one is not.
+    let v = file(dir.path(), "s.mp4", MediaKind::Video, "video/mp4", 10);
+    let p = c
+        .validate(&vcx, &content(Part { text: "".into(), media: vec![v] }, json!({"post_as": "story"})))
+        .await;
+    assert!(p.is_empty(), "{p:?}");
+    let mut v = file(dir.path(), "w.mp4", MediaKind::Video, "video/mp4", 10);
+    v.width = Some(1920);
+    v.height = Some(1080);
+    v.duration_ms = Some(61_000);
+    let p = c
+        .validate(&vcx, &content(Part { text: "".into(), media: vec![v] }, json!({"post_as": "story"})))
+        .await;
+    let codes: Vec<&str> = p.iter().map(|p| p.code.as_str()).collect();
+    assert_eq!(codes, ["story_video_duration", "story_not_vertical"]);
 }

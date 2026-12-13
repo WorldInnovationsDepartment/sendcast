@@ -81,7 +81,7 @@ impl Connector for InstagramFacebook {
         let mut d = shared_descriptor();
         d.id = "instagram_facebook".into();
         d.name = "Instagram (through a Facebook Page)".into();
-        d.summary = "Posts images, carousels and reels to Instagram professional accounts linked to your Facebook Pages".into();
+        d.summary = "Posts images, carousels, reels and stories to Instagram professional accounts linked to your Facebook Pages".into();
         d.oauth = Some(OauthInfo {
             scopes: SCOPES.split(',').map(String::from).collect(),
             developer_portal: "https://developers.facebook.com/apps".into(),

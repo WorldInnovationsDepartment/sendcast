@@ -23,6 +23,22 @@ const READ_CHUNK: usize = 1024 * 1024;
 /// Wait asked for when Meta reports a rate limit without saying how long.
 const RATE_LIMIT_WAIT_SECS: u64 = 15 * 60;
 
+/// Where a Facebook Page or Instagram target publishes: the feed (default) or a story, which
+/// lasts 24 hours and carries one photo or video and no caption, link or first comment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PostAs {
+    #[default]
+    Feed,
+    Story,
+}
+
+impl PostAs {
+    pub fn is_story(self) -> bool {
+        self == PostAs::Story
+    }
+}
+
 /// The renewal time Sendcast records for a 60-day token: ten days before Meta's expiry.
 pub fn renew_by(expires_in: Option<i64>) -> Option<i64> {
     expires_in.map(|s| if s > 2 * RENEW_EARLY_SECS { s - RENEW_EARLY_SECS } else { s })

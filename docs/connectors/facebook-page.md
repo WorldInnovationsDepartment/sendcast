@@ -1,12 +1,13 @@
 # Facebook Page: post to the Pages you manage
 
-The Facebook Page connector publishes text posts, link posts, posts with up to 10 images, feed videos and reels to Facebook Pages you manage, with an optional first comment. It logs in with Facebook Login through your own Meta app, then lets you choose which of your Pages to save; each Page becomes one account with its own Page access token. The Meta app is shared with Instagram through a Facebook Page: see [the shared Meta setup](meta.md).
+The Facebook Page connector publishes text posts, link posts, posts with up to 10 images, feed videos and reels to Facebook Pages you manage, with an optional first comment. With the option `post_as: story`, one photo or video is published as a story instead, with no text; it disappears after 24 hours. It logs in with Facebook Login through your own Meta app, then lets you choose which of your Pages to save; each Page becomes one account with its own Page access token. The Meta app is shared with Instagram through a Facebook Page: see [the shared Meta setup](meta.md).
 
 ## Before you start
 
 1. You need your own Meta app. While it is in development mode it can publish only to Pages of people who have a role on the app (you); publishing for anyone else needs Meta's App Review of each permission and a verified business.
 2. Only Facebook Pages can be published to, not personal profiles or groups, and your Facebook user needs the Create content task on each Page.
 3. Meta allows 30 reels per Page in 24 hours through the API.
+4. A story (`post_as: story`) takes one photo or a vertical video of 3 to 60 seconds, carries no text, link or first comment, and disappears after 24 hours. It needs no permission beyond the ones above.
 
 ## Set up
 
@@ -26,6 +27,7 @@ When the login finds one Page, Sendcast saves it at once. When it finds several,
 | Images | Up to 10, JPEG, PNG, GIF or WebP, up to 4 MB each | Up to 10 from the connector catalogue's specification; 4 MB from Meta's Page photo error (subcode 1366046, "smaller than 4 MB"), see below |
 | Video | 1 per post, MP4 or MOV, up to 1 GB and 20 minutes, as a feed video or a reel | Non-resumable video upload limits; see below |
 | Images and video together | Refused | A Page feed post attaches photos; a video is its own post |
+| Story | Option `post_as: story`: exactly one photo, or one vertical (9:16) video of 3 to 60 seconds; no text, link, video title or first comment; checked at validation. The photo or video must not have been used in a previously published post | Facebook Stories API guide |
 | Reel | Option `video_as: reel`: vertical (9:16), 3 to 90 seconds; checked at validation | Reels publishing guide |
 | Link | Option `link`: an http(s) address shown with a preview; only on posts without images or video | Pages API `/{page-id}/feed` `link` |
 | Video title | Option `video_title` | Video and reels APIs `title` |
@@ -41,8 +43,9 @@ Requests use the Page access token in the `Authorization` header, never in an ad
 2. **Images.** Each image is streamed from disk to `POST /v27.0/{page-id}/photos` with `published=false`, and its photo id is saved. Unpublished photos are invisible. Then one `POST /{page-id}/feed` with `attached_media` lists every photo, so the images appear as one post.
 3. **Feed video.** The video is streamed in one request to `POST graph-video.facebook.com/v27.0/{page-id}/videos` with `description` and `title`. A lost answer needs attention, because Facebook may have created the video.
 4. **Reel.** `POST /{page-id}/video_reels` with `upload_phase=start` returns a video id (saved). The file is streamed to `rupload.facebook.com/video-upload/v27.0/{video-id}` with the `offset` and `file_size` headers (saved as uploaded). Then `upload_phase=finish` with `video_state=PUBLISHED` and the description asks Facebook to publish it once processed. The target becomes `processing`, and Sendcast reads `GET /{video-id}?fields=status` until the publishing phase is complete; a processing error fails the target with Facebook's reason.
-5. **Address.** Sendcast reads the post's `permalink_url` and records it (a reel's address is `https://www.facebook.com/reel/{id}`, a feed video's `https://www.facebook.com/{page-id}/videos/{id}`).
-6. **First comment.** `POST /{post-id}/comments` with the comment. If it fails, the post stays published, the target becomes `partial` and the reason says the comment failed; **Retry** adds only the comment.
+5. **Story.** A photo story uploads the photo unpublished as in step 2, then `POST /{page-id}/photo_stories` with its `photo_id`; the answer's `post_id` is the story. A video story starts, uploads and finishes on `/{page-id}/video_stories` like a reel (step 4), except the finish takes only `video_id` and answers with the story's `post_id`; if it does not, Sendcast polls the video status as for a reel. The recorded address is `https://www.facebook.com/stories/{post_id}`.
+6. **Address.** Sendcast reads the post's `permalink_url` and records it (a reel's address is `https://www.facebook.com/reel/{id}`, a feed video's `https://www.facebook.com/{page-id}/videos/{id}`).
+7. **First comment.** `POST /{post-id}/comments` with the comment. If it fails, the post stays published, the target becomes `partial` and the reason says the comment failed; **Retry** adds only the comment.
 
 Progress is saved after each upload, each publish request and the comment, so a retry or a restart never repeats a finished step.
 
@@ -60,13 +63,14 @@ Read: Postiz `libraries/nestjs-libraries/src/integrations/social/facebook.provid
 
 ## Checked against Meta's documentation
 
-Checked on 2026-12-06.
+Checked on 2026-12-06; the story facts on 2026-12-13.
 
 | Fact | Page |
 |---|---|
 | Graph API v27.0 is the latest version (2026-11-04) | https://developers.facebook.com/docs/graph-api/changelog |
 | Login dialog `www.facebook.com/v27.0/dialog/oauth` (`client_id`, `redirect_uri`, `state`, `response_type`, `scope`); code exchange `GET graph.facebook.com/v27.0/oauth/access_token` with `client_id`, `redirect_uri`, `client_secret`, `code`; no PKCE parameters documented | https://developers.facebook.com/docs/facebook-login/guides/advanced/manual-flow |
 | Publishing needs a Page token from a person with the `CREATE_CONTENT` task and `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` | https://developers.facebook.com/docs/video-api/guides/publishing |
+| Stories: photo uploaded unpublished, then `POST /{page-id}/photo_stories` with `photo_id`; video through `/{page-id}/video_stories` start, upload to `rupload.facebook.com`, finish with `video_id`; both answers carry `post_id`; permissions `pages_manage_posts`, `pages_read_engagement`, `pages_show_list` and the `CREATE_CONTENT` task, already asked for; photo up to 10 MB; video 9:16, at most 60 seconds; media must not have been used in a previously published post | https://developers.facebook.com/documentation/video-api |
 | Reels: `video_reels` start, upload to `rupload.facebook.com/video-upload/{version}/{video-id}` with `Authorization: OAuth`, `offset`, `file_size`, finish with `video_state=PUBLISHED`, `description`, `title`; status phases; 3 to 90 seconds, 9:16; 30 reels per Page per 24 hours | https://developers.facebook.com/docs/video-api/guides/reels-publishing |
 
 The documentation did not confirm these facts:

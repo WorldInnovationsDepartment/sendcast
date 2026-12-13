@@ -523,3 +523,78 @@ async fn daily_reach_new_followers_and_the_follower_count() {
     // The follower count belongs to the day of collection.
     assert_eq!((days[2].day.as_str(), days[2].followers, days[2].reach), ("2027-01-15", Some(4321), None));
 }
+
+#[tokio::test]
+async fn one_image_as_a_story_has_no_caption() {
+    let s = instagram().await;
+    let dir = tempfile::tempdir().unwrap();
+    let img = file(dir.path(), "s.jpg", MediaKind::Image, 100);
+    let c = connector(&s);
+    let mut cx = ig_cx(vec![img.clone()], json!({"post_as": "story"}));
+    cx.content.parts[0].text = String::new();
+    let out = c.publish(&mut cx).await.unwrap();
+    assert!(matches!(out, Outcome::Published { ref id, .. } if id == "M900"));
+    let create = s.calls("POST", &format!("{V}/1789/media"))[0].form();
+    assert_eq!(create["media_type"], "STORIES");
+    assert!(is_link_to(&create["image_url"], &img), "{}", create["image_url"]);
+    assert!(!create.contains_key("caption"));
+    assert!(!create.contains_key("alt_text"));
+    assert_eq!(s.calls("POST", &format!("{V}/1789/media_publish"))[0].form()["creation_id"], "c1");
+    assert!(s.calls("POST", &format!("{V}/{{}}/comments")).is_empty());
+}
+
+#[tokio::test]
+async fn one_video_as_a_story_is_not_a_reel() {
+    let s = instagram().await;
+    let dir = tempfile::tempdir().unwrap();
+    let video = file(dir.path(), "s.mp4", MediaKind::Video, 100);
+    let c = connector(&s);
+    let mut cx = ig_cx(vec![video.clone()], json!({"post_as": "story"}));
+    cx.content.parts[0].text = String::new();
+    assert!(matches!(c.publish(&mut cx).await.unwrap(), Outcome::Published { .. }));
+    let create = s.calls("POST", &format!("{V}/1789/media"))[0].form();
+    assert_eq!(create["media_type"], "STORIES");
+    assert!(is_link_to(&create["video_url"], &video), "{}", create["video_url"]);
+    assert!(!create.contains_key("share_to_feed"));
+    assert!(!create.contains_key("caption"));
+}
+
+#[tokio::test]
+async fn story_validation_refuses_a_carousel_a_caption_and_a_first_comment() {
+    let s = instagram().await;
+    let http = http_client();
+    let account = AccountView {
+        id: "a".into(),
+        external_id: "1".into(),
+        name: "S".into(),
+        handle: None,
+        settings: json!({}),
+    };
+    let vcx = ValidateCx { http: &http, account: &account, secret: None };
+    let dir = tempfile::tempdir().unwrap();
+    let media = vec![
+        file(dir.path(), "1.jpg", MediaKind::Image, 10),
+        file(dir.path(), "2.jpg", MediaKind::Image, 10),
+    ];
+    let mut c = content(media);
+    c.options = json!({"post_as": "story", "first_comment": "First!", "share_to_feed": true});
+    let p = connector(&s).validate(&vcx, &c).await;
+    let codes: Vec<&str> = p.iter().map(|p| p.code.as_str()).collect();
+    assert_eq!(codes, ["story_media_count", "story_caption", "story_first_comment", "story_share_to_feed"]);
+    // One vertical image with no caption is a valid story, though the feed would refuse its shape.
+    let mut img = file(dir.path(), "v.jpg", MediaKind::Image, 10);
+    img.width = Some(1080);
+    img.height = Some(1920);
+    let mut c = content(vec![img]);
+    c.parts[0].text = String::new();
+    c.options = json!({"post_as": "story"});
+    assert!(connector(&s).validate(&vcx, &c).await.is_empty());
+    // A story video over 60 seconds is refused.
+    let mut v = file(dir.path(), "long.mp4", MediaKind::Video, 10);
+    v.duration_ms = Some(61_000);
+    let mut c = content(vec![v]);
+    c.parts[0].text = String::new();
+    c.options = json!({"post_as": "story"});
+    let p = connector(&s).validate(&vcx, &c).await;
+    assert_eq!(p[0].code, "story_video_too_long");
+}
