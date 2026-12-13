@@ -863,3 +863,29 @@ async fn settings_screen_shows_the_mcp_switch_and_client_configs() {
     assert!(p.contains(r#"<span id="mcp-state" class="badge caution">off</span>"#));
     assert!(p.contains(r#"data-enabled="false">Turn on</button>"#));
 }
+
+#[tokio::test]
+async fn account_filters_name_the_platform() {
+    // Two accounts can share a name on different platforms; each filter says which is which.
+    let (app, _d) = test_app().await;
+    let acc = connect_fake(&app, "a").await;
+    let platform = super::platform_name(&app, "fake");
+    let base = serve(app.clone()).await;
+    let cookie = signed_in(&app).await;
+    let http = client();
+    for p in ["/calendar", "/calendar?view=list", "/performance"] {
+        let html = http
+            .get(format!("{base}{p}"))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            html.contains(&format!("<option value=\"{acc}\" >Fake a · {platform}</option>")),
+            "{p} does not name the platform in the account filter"
+        );
+    }
+}

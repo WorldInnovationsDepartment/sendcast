@@ -15,8 +15,8 @@ use super::{Chrome, guard, message, render_page};
 use crate::analytics::report::{self, Filter, Sort};
 use crate::analytics::{Numbers, Source};
 use crate::app::App;
+use crate::core::groups;
 use crate::core::time::to_local_display;
-use crate::core::{accounts, groups};
 
 /// A number for a cell: absent numbers show as a dash, never as 0.
 pub(super) fn cell(n: Option<i64>) -> String {
@@ -76,6 +76,7 @@ struct PostLine {
 
 struct AccountLine {
     name: String,
+    platform: String,
     followers: String,
     change: String,
     posts: i64,
@@ -143,7 +144,7 @@ pub(super) async fn page(
             group: q.group.unwrap_or_default(),
             days,
             sort: sort.as_str().into(),
-            accounts: accounts::list(&app).unwrap_or_default().into_iter().map(|a| (a.id, a.name)).collect(),
+            accounts: super::filter_accounts(&app),
             groups: groups::list(&app).unwrap_or_default().into_iter().map(|g| g.name).collect(),
             periods: vec![(7, "Last 7 days"), (30, "Last 30 days"), (90, "Last 90 days"), (365, "Last year")],
             sorts: vec![
@@ -159,6 +160,7 @@ pub(super) async fn page(
                 .into_iter()
                 .filter(|a| !a.status.supported.is_none())
                 .map(|a| AccountLine {
+                    platform: super::platform_name(&app, &a.connector),
                     name: a.name,
                     followers: cell(a.followers),
                     change: match a.followers_change {
