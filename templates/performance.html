@@ -20,7 +20,7 @@
   <h2 id="totals-h">Accounts</h2>
   <div class="table-wrap"><table class="numbers" id="account-totals">
     <thead><tr><th scope="col">Account</th><th scope="col">Followers</th><th scope="col">Change</th><th scope="col">Posts</th><th scope="col">Views</th><th scope="col">Reactions</th><th scope="col">Comments</th></tr></thead>
-    <tbody>{% for a in totals %}<tr><th scope="row">{{ a.name }}{% if let Some(n) = a.needs %} <span class="tag warn">{{ n }}</span>{% endif %}</th><td>{{ a.followers }}</td><td>{{ a.change }}</td><td>{{ a.posts }}</td><td>{{ a.views }}</td><td>{{ a.reactions }}</td><td>{{ a.comments }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for a in totals %}<tr><th scope="row">{{ a.name }} <span class="muted">{{ a.platform }}</span>{% if let Some(n) = a.needs %} <span class="tag warn">{{ n }}</span>{% endif %}</th><td>{{ a.followers }}</td><td>{{ a.change }}</td><td>{{ a.posts }}</td><td>{{ a.views }}</td><td>{{ a.reactions }}</td><td>{{ a.comments }}</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
 {% endif %}

@@ -567,6 +567,25 @@ struct Home {
     upcoming: Vec<Upcoming>,
 }
 
+/// The choices of an account filter: each account's id and its name with its platform, such as
+/// `Danylo Vorvul · LinkedIn`, so two accounts with the same name on different platforms can
+/// be told apart.
+pub(crate) fn filter_accounts(app: &App) -> Vec<(String, String)> {
+    accounts::list(app)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| {
+            let platform = platform_name(app, &a.connector);
+            (a.id, format!("{} · {}", a.name, platform))
+        })
+        .collect()
+}
+
+/// A connector's display name, such as `LinkedIn` for `linkedin`; its id if it is not installed.
+pub(crate) fn platform_name(app: &App, connector: &str) -> String {
+    app.registry.get(connector).map(|c| c.descriptor().name).unwrap_or_else(|| connector.to_string())
+}
+
 fn account_row(app: &App, a: &accounts::Account) -> AccountRow {
     let state =
         serde_json::to_value(a.state).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
@@ -1555,7 +1574,7 @@ async fn calendar(
             view,
             account: account.unwrap_or_default(),
             group: group.unwrap_or_default(),
-            accounts: accounts::list(&app).unwrap_or_default().into_iter().map(|a| (a.id, a.name)).collect(),
+            accounts: filter_accounts(&app),
             groups: groups::list(&app).unwrap_or_default().into_iter().map(|g| g.name).collect(),
             days,
             posts: posts_rows,
