@@ -108,7 +108,7 @@ async fn connects_with_an_api_key_on_the_entered_forem_site() {
 }
 
 #[test]
-fn the_forem_address_defaults_to_dev_and_must_be_http() {
+fn the_forem_address_defaults_to_dev_and_must_be_https() {
     assert_eq!(forem_address("").unwrap(), "https://dev.to");
     assert_eq!(forem_address("  ").unwrap(), "https://dev.to");
     assert_eq!(forem_address("community.example.org/").unwrap(), "https://community.example.org");
@@ -116,6 +116,22 @@ fn the_forem_address_defaults_to_dev_and_must_be_http() {
     for bad in ["ftp://dev.to", "javascript:alert(1)", "https://dev.to/?a=1"] {
         assert_eq!(forem_address(bad).unwrap_err().class, ErrorClass::Invalid, "{bad}");
     }
+    // The API key goes with every request: plain http only where it does not leave this machine.
+    let e = forem_address("http://community.example.org").unwrap_err();
+    assert_eq!(e.class, ErrorClass::Invalid);
+    assert!(e.message.contains("not an https address"), "{}", e.message);
+    for local in ["http://localhost:3000", "http://127.0.0.1:8080", "http://[::1]:9000"] {
+        assert_eq!(forem_address(local).unwrap(), local);
+    }
+}
+
+#[test]
+fn an_account_stored_with_a_plain_http_address_is_refused_before_sending_the_key() {
+    let e =
+        Forem::from_secret(&json!({"base_url": "http://community.example.org", "api_key": KEY})).unwrap_err();
+    assert_eq!(e.class, ErrorClass::Credentials);
+    assert!(Forem::from_secret(&json!({"base_url": "http://127.0.0.1:1", "api_key": KEY})).is_ok());
+    assert!(Forem::from_secret(&json!({"base_url": "https://dev.to", "api_key": KEY})).is_ok());
 }
 
 #[tokio::test]

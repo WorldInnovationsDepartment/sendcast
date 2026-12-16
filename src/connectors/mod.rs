@@ -1040,6 +1040,13 @@ impl Registry {
     }
 }
 
+/// Whether the address points at this machine, where plain http does not leave it.
+pub fn is_loopback(url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or("");
+    let ip = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost") || ip.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// The shared HTTP client: rustls, bounded timeouts, a plain user agent.
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()

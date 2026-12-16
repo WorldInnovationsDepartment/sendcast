@@ -181,13 +181,6 @@ pub fn normalise_address(input: &str) -> Result<String, ConnectorError> {
     }
 }
 
-/// Whether the address points at this machine, where plain http does not leave it.
-fn is_loopback(url: &reqwest::Url) -> bool {
-    let host = url.host_str().unwrap_or("");
-    let ip = host.trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost") || ip.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
 /// Send a request to the site. Refusals carry WordPress's own message and code. When `unsure`
 /// (the request creates something) and the answer is lost after sending, the outcome is unknown.
 async fn send(req: reqwest::RequestBuilder, unsure: bool) -> Result<Value, ConnectorError> {
