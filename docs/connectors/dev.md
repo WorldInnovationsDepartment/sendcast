@@ -12,7 +12,7 @@ The DEV connector publishes a target as an article on DEV (`https://dev.to`) or 
 1. On DEV open **Settings → Extensions**, find **DEV Community API Keys**, enter a description such as `Sendcast` and choose **Generate API Key**. On another Forem site the same page is under its own settings.
 2. Copy the key and in Sendcast open **Accounts → Connect → DEV** and enter it. Leave the Forem site address as `https://dev.to` unless you publish to another Forem site.
 
-Before saving the account, Sendcast reads `GET /api/users/me` with the key. An empty address means `https://dev.to`; `https://` is added to a bare host, a trailing `/` is removed, and anything other than an `http` or `https` address is refused before any request. A refused key is a credentials error whose hint says where to create one. An address that does not answer as a Forem API is refused.
+Before saving the account, Sendcast reads `GET /api/users/me` with the key. An empty address means `https://dev.to`; `https://` is added to a bare host, a trailing `/` is removed, and anything other than an `https` address is refused before any request. Plain `http` is accepted only for this machine (`localhost`, `127.0.0.1`, `::1`), because the API key goes with every request. An account saved earlier with a plain `http` address for another machine gets a credentials error and must be reconnected with its `https` address. A refused key is a credentials error whose hint says where to create one. An address that does not answer as a Forem API is refused.
 
 From the command line, keep the key out of shell history:
 

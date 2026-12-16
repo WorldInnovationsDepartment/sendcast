@@ -1,0 +1,7 @@
+# Test code holds fixture passwords and keys on purpose; findings there are noise.
+# Inline `#[cfg(test)] mod tests { … }` blocks inside a source file are not covered by a path.
+paths-ignore:
+  - tests
+  - examples
+  - "**/tests.rs"
+  - "**/tests/**"

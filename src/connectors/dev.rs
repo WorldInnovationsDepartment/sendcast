@@ -72,8 +72,17 @@ struct Forem {
 
 impl Forem {
     fn from_secret(secret: &Value) -> Result<Forem, ConnectorError> {
-        serde_json::from_value(secret.clone())
-            .map_err(|_| ConnectorError::credentials("the DEV API key is not stored"))
+        let forem: Forem = serde_json::from_value(secret.clone())
+            .map_err(|_| ConnectorError::credentials("the DEV API key is not stored"))?;
+        // Accounts connected before plain http was refused may still hold an http address.
+        if !safe_to_send_key(&forem.base_url) {
+            return Err(ConnectorError::credentials(format!(
+                "{NAME}: '{}' is not an https address, so the API key is not sent to it",
+                forem.base_url
+            ))
+            .hint("Reconnect the account with the site's https:// address."));
+        }
+        Ok(forem)
     }
 
     fn req(&self, method: reqwest::Method, http: &reqwest::Client, path: &str) -> reqwest::RequestBuilder {
@@ -84,25 +93,34 @@ impl Forem {
 }
 
 /// The Forem site's address: `https://dev.to` when empty, `https://` added to a bare host,
-/// trailing slashes removed, anything other than http or https refused.
+/// trailing slashes removed, anything other than https refused. Plain http is accepted only on
+/// this machine (`localhost`, `127.0.0.1`, `::1`): the API key goes with every request, and over
+/// http anyone on the way could read it.
 pub fn forem_address(input: &str) -> Result<String, ConnectorError> {
     let s = input.trim().trim_end_matches('/');
     if s.is_empty() {
         return Ok(DEFAULT_ADDRESS.into());
     }
     let with_scheme = if s.contains("://") { s.to_string() } else { format!("https://{s}") };
-    let ok = reqwest::Url::parse(&with_scheme).ok().is_some_and(|u| {
-        matches!(u.scheme(), "http" | "https")
-            && u.host_str().is_some_and(|h| !h.is_empty())
-            && u.query().is_none()
-            && u.fragment().is_none()
-    });
-    if ok {
-        Ok(with_scheme)
-    } else {
-        Err(ConnectorError::invalid(format!("'{}' is not an http or https address", input.trim()))
-            .hint("Leave it empty for DEV, or enter the Forem site's address, like https://dev.to."))
+    let url = reqwest::Url::parse(&with_scheme)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()));
+    match url {
+        Some(u) if u.scheme() == "http" && !is_loopback(&u) => Err(ConnectorError::invalid(format!(
+            "'{}' is not an https address",
+            input.trim()
+        ))
+        .hint("The API key is sent with every request, so the site must use https. Enter its address as https://…")),
+        Some(u) if u.query().is_none() && u.fragment().is_none() => Ok(with_scheme),
+        _ => Err(ConnectorError::invalid(format!("'{}' is not an http or https address", input.trim()))
+            .hint("Leave it empty for DEV, or enter the Forem site's address, like https://dev.to.")),
     }
+}
+
+/// Whether the API key may be sent to this address: https, or plain http on this machine.
+fn safe_to_send_key(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url)
+        .is_ok_and(|u| u.scheme() == "https" || (u.scheme() == "http" && is_loopback(&u)))
 }
 
 /// Tags as DEV takes them: trimmed, without a leading '#', empty ones dropped.
