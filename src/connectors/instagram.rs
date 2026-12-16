@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::meta::{self, Container, GRAPH_VERSION};
+use super::meta::{self, Container, GRAPH_VERSION, PostAs};
 use super::*;
 use crate::error::Problem;
 use crate::media::MediaKind;
@@ -45,6 +45,9 @@ const ALT_MAX: usize = 1000;
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InstagramOptions {
+    /// Where the post goes: the feed (default), or a story with one photo or video and no caption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_as: Option<PostAs>,
     /// For a single video, which Instagram publishes as a reel: also show it in the main feed
     /// (default) or only in the Reels tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,10 +141,16 @@ impl Core {
         let token = Self::token(cx)?;
         let ig = cx.account.external_id.clone();
         if !p.items.contains_key(&f.id) {
+            let story = Self::options(cx).post_as.is_some_and(PostAs::is_story);
             let mut form: Vec<(&str, String)> = vec![];
+            if story {
+                form.push(("media_type", "STORIES".into()));
+            }
             match f.kind {
                 MediaKind::Video => {
-                    if single {
+                    if story {
+                        // A story container takes only the file: no caption, no share_to_feed.
+                    } else if single {
                         form.push(("media_type", "REELS".into()));
                         form.push((
                             "share_to_feed",
@@ -158,12 +167,14 @@ impl Core {
                 }
                 _ => {
                     form.push(("image_url", cx.links.url(f)?));
-                    if let Some(alt) = f.alt.as_ref().filter(|a| !a.trim().is_empty()) {
+                    if !story && let Some(alt) = f.alt.as_ref().filter(|a| !a.trim().is_empty()) {
                         form.push(("alt_text", alt.clone()));
                     }
                 }
             }
-            if single {
+            if story {
+                // Stories carry no caption; validation refuses one.
+            } else if single {
                 if !caption.is_empty() {
                     form.push(("caption", caption.to_string()));
                 }
@@ -228,6 +239,9 @@ impl Core {
             return Err(ConnectorError::invalid("Instagram needs at least one image or video"));
         }
         let single = part.media.len() == 1;
+        if Self::options(cx).post_as.is_some_and(PostAs::is_story) && !single {
+            return Err(ConnectorError::invalid("an Instagram story takes exactly one image or video"));
+        }
         for f in &part.media {
             self.create(cx, &mut p, f, single, &part.text).await?;
         }
@@ -310,7 +324,12 @@ impl Core {
 
     async fn finish(&self, cx: &mut PublishCx, p: &mut Progress) -> Result<Outcome, ConnectorError> {
         let id = p.post.clone().ok_or_else(|| ConnectorError::unknown("the post id was not saved"))?;
-        let comment = Self::options(cx).first_comment.filter(|c| !c.trim().is_empty());
+        let opts = Self::options(cx);
+        let comment = if opts.post_as.is_some_and(PostAs::is_story) {
+            None
+        } else {
+            opts.first_comment.filter(|c| !c.trim().is_empty())
+        };
         if let (Some(text), None) = (comment, &p.comment) {
             if p.commenting {
                 return Err(ConnectorError::unknown(
@@ -350,8 +369,47 @@ impl Core {
 
     pub fn validate(&self, content: &TargetContent) -> Vec<Problem> {
         let mut out = vec![];
+        let opts: InstagramOptions = serde_json::from_value(content.options.clone()).unwrap_or_default();
+        let story = opts.post_as.is_some_and(PostAs::is_story);
         let Some(part) = content.parts.first() else { return out };
-        if part.media.is_empty() {
+        if story {
+            if part.media.len() != 1 {
+                out.push(
+                    Problem::new(
+                        "story_media_count",
+                        format!(
+                            "An Instagram story takes exactly one image or video; this target has {}",
+                            part.media.len()
+                        ),
+                    )
+                    .at("parts[0].media")
+                    .hint("Keep one file, or publish to the feed (post_as: feed) for a carousel."),
+                );
+            }
+            if !part.text.trim().is_empty() {
+                out.push(
+                    Problem::new("story_caption", "An Instagram story carries no caption")
+                        .at("parts[0].text")
+                        .hint("Clear the text for this target, or publish to the feed (post_as: feed)."),
+                );
+            }
+            if opts.first_comment.as_deref().is_some_and(|c| !c.trim().is_empty()) {
+                out.push(
+                    Problem::new("story_first_comment", "An Instagram story takes no first comment")
+                        .at("options.first_comment"),
+                );
+            }
+            if opts.share_to_feed.is_some() {
+                out.push(
+                    Problem::new(
+                        "story_share_to_feed",
+                        "share_to_feed is for reels; a story is not shown in the feed",
+                    )
+                    .at("options.share_to_feed"),
+                );
+            }
+        }
+        if !story && part.media.is_empty() {
             out.push(
                 Problem::new("media_required", "Instagram needs at least one image or video")
                     .at("parts[0].media")
@@ -396,6 +454,23 @@ impl Core {
                     .at(at.clone()),
                 );
             }
+            if story
+                && m.kind == MediaKind::Video
+                && let Some(ms) = m.duration_ms
+                && ms > 60_000
+            {
+                out.push(
+                    Problem::new(
+                        "story_video_too_long",
+                        format!(
+                            "An Instagram story video lasts at most 60 seconds; {} lasts {} s",
+                            m.name,
+                            ms / 1000
+                        ),
+                    )
+                    .at(at.clone()),
+                );
+            }
             if m.alt.as_ref().is_some_and(|a| a.chars().count() > ALT_MAX) {
                 out.push(
                     Problem::new(
@@ -405,7 +480,8 @@ impl Core {
                     .at(format!("{at}.alt")),
                 );
             }
-            if m.kind == MediaKind::Image
+            if !story
+                && m.kind == MediaKind::Image
                 && let (Some(w), Some(h)) = (m.width, m.height)
                 && h > 0
             {
@@ -565,7 +641,7 @@ impl Connector for Instagram {
         let mut d = shared_descriptor();
         d.id = "instagram".into();
         d.name = "Instagram (Instagram Login)".into();
-        d.summary = "Posts images, carousels and reels to an Instagram professional account, logging in with Instagram".into();
+        d.summary = "Posts images, carousels, reels and stories to an Instagram professional account, logging in with Instagram".into();
         d.oauth = Some(OauthInfo {
             scopes: SCOPES.split(',').map(String::from).collect(),
             developer_portal: "https://developers.facebook.com/apps".into(),

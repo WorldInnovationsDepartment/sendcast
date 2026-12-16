@@ -1,6 +1,6 @@
 # Instagram: post to professional accounts, through a Facebook Page or with Instagram Login
 
-Two connectors publish to Instagram professional accounts (Business or Creator). They publish the same posts: one image, a carousel of up to 10 images and videos, or a single video as a reel, with a caption and an optional first comment. They differ in how you log in:
+Two connectors publish to Instagram professional accounts (Business or Creator). They publish the same posts: one image, a carousel of up to 10 images and videos, or a single video as a reel, with a caption and an optional first comment. With the option `post_as: story`, one image or video is published as a story instead, with no caption; it disappears after 24 hours. They differ in how you log in:
 
 | | Instagram through a Facebook Page (`instagram_facebook`) | Instagram with Instagram Login (`instagram`) |
 |---|---|---|
@@ -51,6 +51,7 @@ A login that finds no professional account fails and says to switch the account 
 | One video | Published as a reel; MP4 or MOV, 3 seconds to 15 minutes, up to 300 MB | IG User Media reference, reel specifications; single feed videos are reels |
 | Carousel | 2 to 10 images and videos mixed; the caption is set on the carousel, not on its items | Connector catalogue specification (Meta now allows 20; see below) |
 | Alternative text | On images, up to 1,000 characters (`alt_text`) | IG User Media reference |
+| Story | Option `post_as: story`: exactly one image (JPEG, up to 8 MB) or one video (MP4 or MOV, 3 to 60 seconds, up to 100 MB), 9:16 recommended; no caption, first comment or `share_to_feed`, and no link, poll or location stickers | IG User Media reference, story specifications |
 | Option `share_to_feed` | For a reel: also show it in the main feed (default) or only in the Reels tab | IG User Media reference |
 | Option `first_comment` | A comment added by the account right after publishing | IG Media comments endpoint |
 | Public links | Images (and, with Instagram Login, video) are fetched by Meta from signed links to Sendcast's public address, valid for 2 days. A target with such media is refused with `public_address_needed` unless `SENDCAST_PUBLIC_URL` is `https` | [meta.md](meta.md#media-fetched-from-sendcasts-public-address) |
@@ -62,8 +63,9 @@ Requests carry the token in the `Authorization` header. Containers stay invisibl
 1. **Containers.** For each file not yet in progress, `POST /v27.0/{ig-user-id}/media`:
    1. An image: `image_url` (a signed link to the file on Sendcast's public address), `alt_text`.
    2. A single video: `media_type=REELS`, `share_to_feed`; a video in a carousel: `media_type=VIDEO`.
-   3. In a carousel each item gets `is_carousel_item=true`; a single item gets the `caption`.
-   4. Video, with either login: `video_url`, a signed link like `image_url`. Meta fetches and processes the file in the background. (Until v0.4.0 the Facebook Page path used `upload_type=resumable` and streamed the file to `rupload.facebook.com`; Meta processes the video inside that upload request and gave up after about 35 seconds, so longer reels failed with `ProcessingFailedError`. A container saved by that version is still finished with its upload.)
+   3. A story (`post_as: story`): `media_type=STORIES` with `image_url` or `video_url`, and no caption or `alt_text`. It then follows the same processing check and `media_publish` steps; there is no first comment.
+   4. In a carousel each item gets `is_carousel_item=true`; a single feed item gets the `caption`.
+   5. Video, with either login: `video_url`, a signed link like `image_url`. Meta fetches and processes the file in the background. (Until v0.4.0 the Facebook Page path used `upload_type=resumable` and streamed the file to `rupload.facebook.com`; Meta processes the video inside that upload request and gave up after about 35 seconds, so longer reels failed with `ProcessingFailedError`. A container saved by that version is still finished with its upload.)
 
    Each container id, and each finished upload, is saved before the next step.
 2. **Processing.** Sendcast reads `GET /{container-id}?fields=status_code,status` for every container. While any is `IN_PROGRESS`, the target is `processing` and Sendcast asks again every 30 seconds. `ERROR` or `EXPIRED` fails the target with Meta's reason, and nothing is published.
@@ -100,13 +102,14 @@ Read: Postiz `libraries/nestjs-libraries/src/integrations/social/instagram.provi
 
 ## Checked against Meta's documentation
 
-Checked on 2026-12-06.
+Checked on 2026-12-06; the story facts on 2026-12-13.
 
 | Fact | Page |
 |---|---|
 | Hosts and tokens per login (Facebook Login: `graph.facebook.com`, `rupload.facebook.com`, Page token; Instagram Login: `graph.instagram.com`, Instagram user token); permissions `instagram_basic`, `instagram_content_publish`, `pages_read_engagement` (plus `ads_management`, `ads_read` for Business portfolio roles) and `instagram_business_basic`, `instagram_business_content_publish`; JPEG only; container states `EXPIRED`, `ERROR`, `FINISHED`, `IN_PROGRESS`, `PUBLISHED`; containers expire after 24 hours; 100 posts per 24 hours; `content_publishing_limit` | https://developers.facebook.com/docs/instagram-platform/content-publishing |
 | Instagram Login: `upload_type=resumable` only with Facebook Login; media must be on a public server; examples on `graph.instagram.com/v27.0` | https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/content-publishing |
 | Business Login for Instagram: Instagram App ID and Secret; `www.instagram.com/oauth/authorize`; `POST api.instagram.com/oauth/access_token`; `GET graph.instagram.com/access_token?grant_type=ig_exchange_token`; `GET graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token` (token at least 24 hours old); 60-day tokens; the `instagram_business_*` scope names | https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login |
+| Stories: `media_type=STORIES` with `image_url` or `video_url`; image JPEG up to 8 MB; video MP4 or MOV, 3 to 60 seconds, up to 100 MB; 9:16 recommended; no caption, `alt_text` or link/poll/location stickers | https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media |
 | Caption 2,200 characters, 30 hashtags, 20 @ tags; images JPEG, 8 MB, 4:5 to 1.91:1; reels MOV or MP4, 3 s to 15 min, 300 MB; `alt_text` up to 1,000 characters on images; `share_to_feed`; resumable upload for reels and carousel videos | https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media |
 | Graph API v27.0 | https://developers.facebook.com/docs/graph-api/changelog |
 
