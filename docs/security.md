@@ -19,6 +19,7 @@ Sendcast's first version is built for one person running their own instance on a
 - Session cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` when the public address uses `https`.
 - State-changing requests from the browser are accepted only from the instance's own pages.
 - Media files are served to the signed-in owner (or an API token) only.
+- Only the front page (`/` when signed out, and `/about`), the privacy policy (`/privacy`), the terms (`/terms`) and their styles and icons are open to everyone. They show what `SENDCAST_OPERATOR` and `SENDCAST_CONTACT` say and nothing from the database.
 - By default the instance listens on `127.0.0.1:8484` and cannot be reached from another machine.
 
 ## Recommended setups
@@ -27,6 +28,7 @@ Sendcast's first version is built for one person running their own instance on a
 |---|---|---|
 | On your laptop | Defaults. Open `http://127.0.0.1:8484` | Platform logins work: the redirect happens in your own browser |
 | Always-on machine, private network (recommended) | Keep the default listening address. Run `tailscale serve --bg 8484` on the machine and set `SENDCAST_PUBLIC_URL=https://<machine>.<tailnet>.ts.net` | `https` on a private address; only your own devices can reach it |
+| Public address for platform reviews | A Cloudflare Tunnel to `127.0.0.1:8484`, with Cloudflare Access in front of everything but `/about`, `/privacy`, `/terms`, `/static/`, `/favicon.ico` and `/public/media/`. See [the install guide](install.md#a-public-address-for-platform-reviews-cloudflare-tunnel) | Needed for TikTok's app review and photo posts. Without Access, the password is the only lock on a page anyone can find |
 | Behind your own reverse proxy | Proxy `https://posts.example.com` to `127.0.0.1:8484` and set `SENDCAST_PUBLIC_URL` to the `https` address | You are responsible for the proxy's `https` and for who can reach it |
 
 If you set `SENDCAST_LISTEN` to an address other than `127.0.0.1` without an `https` public address, Sendcast still starts but prints a warning naming the risk.

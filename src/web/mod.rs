@@ -116,6 +116,7 @@ pub const ACTIONS: &[(&str, Option<&str>)] = &[
     ("settings: revoke API token", None), // part of the token screen; `sendcast token revoke` locally
     ("settings: change password", None),  // the owner's password never goes through the agent interface
     ("sign in / sign out / setup", None), // sessions are for the browser only
+    ("public: front page, privacy policy, terms", None), // static public pages, no action
 ];
 
 pub fn router(app: Arc<App>) -> Router {
@@ -123,6 +124,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/", get(home))
         .route("/signin", get(signin_page).post(signin))
         .route("/signout", post(signout))
+        .route("/about", get(about_page))
+        .route("/privacy", get(privacy_page))
+        .route("/terms", get(terms_page))
         .route("/setup", get(setup_page).post(setup))
         .route("/compose", get(compose))
         .route("/compose/{id}", get(compose))
@@ -391,6 +395,121 @@ struct SignIn {
     error: Option<String>,
 }
 
+/// The date the privacy policy and terms were last changed; change it with their text.
+const LEGAL_UPDATED: &str = "18 December 2026";
+
+/// What the public pages (front page, privacy policy, terms) say about who runs the instance.
+struct Operator {
+    /// `SENDCAST_OPERATOR`, or a description of the role.
+    operator: String,
+    /// `SENDCAST_CONTACT` as a link: its address and its label.
+    contact: Option<(String, String)>,
+    /// The instance's public address.
+    site: String,
+}
+
+impl Operator {
+    fn of(app: &App) -> Operator {
+        let c = &app.config;
+        Operator {
+            operator: c.operator.clone().unwrap_or_else(|| "the owner of this Sendcast instance".into()),
+            contact: c.contact.as_deref().map(contact_link),
+            site: c.public_url.clone(),
+        }
+    }
+}
+
+/// An email address becomes a `mailto:` link; an address with a scheme is linked as it is.
+fn contact_link(contact: &str) -> (String, String) {
+    let href = if contact.contains("://") || contact.starts_with("mailto:") {
+        contact.to_string()
+    } else if contact.contains('@') {
+        format!("mailto:{contact}")
+    } else {
+        format!("https://{contact}")
+    };
+    (href, contact.trim_start_matches("mailto:").to_string())
+}
+
+#[derive(Template)]
+#[template(path = "welcome.html")]
+struct Welcome {
+    signed_in: bool,
+    chrome: Chrome,
+    operator: String,
+    contact: Option<(String, String)>,
+    site: String,
+}
+
+#[derive(Template)]
+#[template(path = "privacy.html")]
+struct Privacy {
+    signed_in: bool,
+    chrome: Chrome,
+    operator: String,
+    contact: Option<(String, String)>,
+    site: String,
+    updated: &'static str,
+}
+
+#[derive(Template)]
+#[template(path = "terms.html")]
+struct Terms {
+    signed_in: bool,
+    chrome: Chrome,
+    operator: String,
+    contact: Option<(String, String)>,
+    site: String,
+    updated: &'static str,
+}
+
+/// Whether the request carries a valid session; the public pages show the signed-in chrome then.
+fn has_session(app: &App, headers: &HeaderMap) -> bool {
+    cookie_value(headers, SESSION_COOKIE).is_some_and(|s| auth::session_valid(app, &s).unwrap_or(false))
+}
+
+async fn about_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    welcome(&app, has_session(&app, &headers))
+}
+
+async fn privacy_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let o = Operator::of(&app);
+    render(Privacy {
+        signed_in: has_session(&app, &headers),
+        chrome: Chrome::new(&app, ""),
+        operator: o.operator,
+        contact: o.contact,
+        site: o.site,
+        updated: LEGAL_UPDATED,
+    })
+}
+
+async fn terms_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let o = Operator::of(&app);
+    render(Terms {
+        signed_in: has_session(&app, &headers),
+        chrome: Chrome::new(&app, ""),
+        operator: o.operator,
+        contact: o.contact,
+        site: o.site,
+        updated: LEGAL_UPDATED,
+    })
+}
+
+/// The front page a signed-out visitor sees at `/`, and anyone at `/about`: what the instance is,
+/// with the sign-in, privacy policy and terms links that platform reviews (TikTok's) look for on
+/// the website address. `/about` stays public when a proxy guards everything else.
+fn welcome(app: &App, signed_in: bool) -> Response {
+    let o = Operator::of(app);
+    render(Welcome {
+        signed_in,
+        chrome: Chrome::new(app, ""),
+        operator: o.operator,
+        contact: o.contact,
+        site: o.site,
+    })
+}
+
 async fn signin_page(State(app): State<Arc<App>>) -> Response {
     if !auth::setup_done(&app).unwrap_or(false) {
         return guard(&app, &HeaderMap::new()).err().unwrap_or_else(|| Redirect::to("/").into_response());
@@ -620,6 +739,10 @@ fn short(s: &str, n: usize) -> String {
 
 async fn home(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = guard(&app, &headers) {
+        // Signed out after setup: the public front page instead of a bare redirect to sign in.
+        if auth::setup_done(&app).unwrap_or(false) {
+            return welcome(&app, false);
+        }
         return r;
     }
     let seen = last_seen(&headers);

@@ -98,6 +98,14 @@ main:has(> .narrow) { display: grid; align-content: center; padding-bottom: calc
 .narrow .mark img { width: 240px; height: auto; }
 .narrow h1 { margin-bottom: var(--space-sm); }
 .narrow p { margin-bottom: var(--space-md); }
+.legal { max-width: 42rem; }
+.legal .mark { margin-bottom: var(--space-xl); }
+.legal .mark img { width: 200px; height: auto; }
+.legal h1 { margin-bottom: var(--space-2xs); }
+.legal h2 { margin: var(--space-xl) 0 var(--space-sm); }
+.legal p, .legal ul, .legal ol { margin-bottom: var(--space-sm); line-height: 1.55; }
+.legal li { margin-bottom: var(--space-2xs); }
+.legal .actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-lg); }
 
 /* ---- forms: 36px controls with a 44px hit area, all eight states */
 label { display: block; margin: 0 0 var(--space-md); font-size: var(--text-sm); font-weight: 500; }

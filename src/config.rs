@@ -27,6 +27,10 @@ pub struct Config {
     pub media_retention_days: i64,
     /// Secret key given through the environment instead of the key file (base64 or hex).
     pub secret_key: Option<String>,
+    /// Who runs this instance, named on the public privacy policy and terms pages.
+    pub operator: Option<String>,
+    /// How to reach the operator (an email address or a URL), shown on those pages.
+    pub contact: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -93,6 +97,8 @@ impl Config {
             storage_limit: (storage_mb as u64) * 1024 * 1024,
             media_retention_days,
             secret_key: get("SENDCAST_SECRET_KEY"),
+            operator: get("SENDCAST_OPERATOR"),
+            contact: get("SENDCAST_CONTACT"),
         })
     }
 

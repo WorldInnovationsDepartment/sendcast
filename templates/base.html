@@ -41,6 +41,14 @@
   <span>sendcast {{ chrome.version }}</span>
   <span>up {{ chrome.uptime }}</span>
   {% if let Some(mb) = chrome.rss_mb %}<span>{{ mb }} MB</span>{% endif %}
+  <a href="/privacy">privacy</a>
+  <a href="/terms">terms</a>
+</footer>
+{% else %}
+<footer class="foot public">
+  <a href="/">sendcast</a>
+  <a href="/privacy">privacy policy</a>
+  <a href="/terms">terms of service</a>
 </footer>
 {% endif %}
 </body>

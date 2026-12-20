@@ -121,9 +121,77 @@ async fn wrong_password_and_sign_out() {
         .await
         .unwrap();
     assert_eq!(r.headers()["location"], "/signin");
-    let after = http.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap();
+    let after = http.get(format!("{base}/calendar")).header("cookie", &cookie).send().await.unwrap();
     assert_eq!(after.status(), 303, "the old session no longer opens pages");
     assert_eq!(after.headers()["location"], "/signin");
+    let front = http.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap();
+    assert_eq!(front.status(), 200, "signed out, the front page is the public one");
+    let front = front.text().await.unwrap();
+    assert!(front.contains("href=\"/signin\"") && !front.contains("action=\"/signout\""));
+}
+
+#[tokio::test]
+async fn privacy_policy_terms_and_front_page_are_public() {
+    let (app, _d) = test_app().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+
+    // Before setup: the legal pages are public, the front page still asks for setup.
+    for path in ["/privacy", "/terms"] {
+        let r = http.get(format!("{base}{path}")).send().await.unwrap();
+        assert_eq!(r.status(), 200, "{path} needs no session");
+    }
+    let cookie = signed_in(&app).await;
+
+    let front = http.get(format!("{base}/")).send().await.unwrap();
+    assert_eq!(front.status(), 200);
+    let front = front.text().await.unwrap();
+    for link in ["href=\"/privacy\"", "href=\"/terms\"", "href=\"/signin\""] {
+        assert!(front.contains(link), "the front page links {link} without a menu");
+    }
+
+    let about = http.get(format!("{base}/about")).header("cookie", &cookie).send().await.unwrap();
+    assert_eq!(about.status(), 200, "/about is the front page for everyone");
+    assert!(about.text().await.unwrap().contains("Write once, post everywhere"));
+
+    let privacy = http.get(format!("{base}/privacy")).send().await.unwrap().text().await.unwrap();
+    assert!(privacy.contains("Privacy policy") && privacy.contains("video.publish"));
+    assert!(privacy.contains("the owner of this Sendcast instance"), "no operator set: the role is named");
+    let terms = http.get(format!("{base}/terms")).send().await.unwrap().text().await.unwrap();
+    assert!(terms.contains("Terms of service") && terms.contains("tiktok.com/legal/terms-of-service"));
+    assert!(!terms.contains("action=\"/signout\""), "signed out: no app navigation");
+
+    // Signed in, the legal pages keep the app's navigation, and the footer links them.
+    let terms = http
+        .get(format!("{base}/terms"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(terms.contains("action=\"/signout\""));
+    let home =
+        http.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
+    assert!(home.contains("href=\"/privacy\"") && !home.contains("Write once, post everywhere"));
+}
+
+#[test]
+fn the_operator_and_contact_come_from_the_settings() {
+    assert_eq!(contact_link("me@example.com"), ("mailto:me@example.com".into(), "me@example.com".into()));
+    assert_eq!(contact_link("mailto:me@example.com").1, "me@example.com");
+    assert_eq!(contact_link("https://example.com/contact").0, "https://example.com/contact");
+    assert_eq!(contact_link("example.com/contact").0, "https://example.com/contact");
+
+    let vars = std::collections::HashMap::from([
+        ("SENDCAST_OPERATOR".to_string(), "Ada Example".to_string()),
+        ("SENDCAST_CONTACT".to_string(), "ada@example.com".to_string()),
+        ("SENDCAST_PUBLIC_URL".to_string(), "https://sendcast.example.com/".to_string()),
+    ]);
+    let c = crate::config::Config::from_map(&vars).unwrap();
+    assert_eq!(c.operator.as_deref(), Some("Ada Example"));
+    assert_eq!(c.contact.as_deref(), Some("ada@example.com"));
 }
 
 #[tokio::test]
@@ -675,7 +743,14 @@ async fn signed_in_screens_end_with_the_instance_footer() {
     assert!(html.contains("aria-label=\"Sendcast\""), "the header symbol is labelled");
     assert_eq!(html.contains(" MB</span>"), cfg!(target_os = "linux"));
     let signin = client().get(format!("{base}/signin")).send().await.unwrap().text().await.unwrap();
-    assert!(!signin.contains("class=\"foot\""), "only signed-in screens carry the footer");
+    assert!(
+        !signin.contains("class=\"foot\"") && !signin.contains(">up "),
+        "only signed-in screens carry the instance footer"
+    );
+    assert!(
+        signin.contains("class=\"foot public\"") && signin.contains("href=\"/privacy\""),
+        "signed out: only the legal links"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
