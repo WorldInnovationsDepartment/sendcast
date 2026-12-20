@@ -55,8 +55,15 @@ test('retry from the first screen schedules the target again', async ({ signedIn
 test('sign out ends the session', async ({ signedIn: page, instance }) => {
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(instance.url + '/signin');
-  await page.goto(instance.url + '/');
+  await page.goto(instance.url + '/calendar');
   await expect(page).toHaveURL(instance.url + '/signin');
+  // Signed out, the root is the public front page, with the way back in and the legal links.
+  await page.goto(instance.url + '/');
+  await expect(page).toHaveURL(instance.url + '/');
+  await expect(page.getByRole('heading', { name: 'Write once, post everywhere' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+  await expect(page.locator('main').getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/signin');
+  await expect(page.locator('footer').getByRole('link', { name: 'privacy policy' })).toHaveAttribute('href', '/privacy');
 });
 
 test('the settings screen turns the MCP server off and on', async ({ signedIn: page, instance }) => {
