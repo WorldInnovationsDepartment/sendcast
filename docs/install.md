@@ -90,7 +90,7 @@ Tailscale Serve gives the instance an `https` address that only your own devices
    sudo journalctl -u sendcast -n 5    # a fresh setup link with the https address
    ```
 
-5. Open the setup link on any device on the tailnet and choose your password.
+5. Open the setup link on any device on the tailnet and choose your password. Then scan the QR code with an authenticator app (Google Authenticator, 1Password, Authy and others) and type its 6-digit code: two-step sign-in is on by default, and every later sign-in asks for a code. Lost the phone? `sendcast reset-two-factor` on the machine removes it, and the next sign-in shows a new QR code.
 6. On your laptop, point the CLI and MCP clients at the same address: `SENDCAST_URL=https://<machine>.<tailnet>.ts.net`, with an API token in `~/.config/sendcast/token`. See [the CLI](cli.md#local-and-remote-mode) and [the MCP server](mcp.md).
 
 ## A public address for platform reviews: Cloudflare Tunnel
@@ -132,8 +132,8 @@ A Cloudflare Tunnel puts the instance on a subdomain of a domain whose DNS is on
    curl -fsS https://sendcast.example.com/privacy | head -5
    ```
 
-5. Guard everything but the public pages with **Cloudflare Access** (Zero Trust → Access → Applications), because Sendcast's own sign-in is a password alone (see [the security limits](security.md)):
-   1. A self-hosted application for `sendcast.example.com` (no path) with an **Allow** policy for your own email address.
+5. Guard everything but the public pages with **Cloudflare Access** (Zero Trust → Access → Applications), so strangers never reach the sign-in page at all (see [the security limits](security.md)):
+   1. A self-hosted application for `sendcast.example.com` (no path) with an **Allow** policy for your own email address. Sendcast's own two-step sign-in still applies behind it.
    2. A second self-hosted application with a **Bypass** policy for **Everyone**, whose destinations are the paths `about`, `privacy`, `terms`, `static/*`, `favicon.ico` and `public/media/*`. The most specific path wins, so these stay public.
    3. If agents use upload links (`sendcast mcp`, see [the MCP server](mcp.md)), add `api/v1/media/upload/link/*` to the bypass: each link carries its own single-use token. Point the CLI and MCP clients at your Tailscale address, or create an Access service token for them.
 

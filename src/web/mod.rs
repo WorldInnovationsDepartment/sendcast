@@ -21,7 +21,7 @@ use crate::app::App;
 use crate::core::accounts::{self, Health};
 use crate::core::posts::{self, ListFilter, State as TState};
 use crate::core::time::{to_local_display, to_local_input};
-use crate::core::{auth, groups, oauth};
+use crate::core::{auth, groups, oauth, two_factor};
 
 pub const APP_CSS: &str = include_str!("../../static/app.css");
 pub const APP_JS: &str = include_str!("../../static/app.js");
@@ -124,6 +124,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/", get(home))
         .route("/signin", get(signin_page).post(signin))
         .route("/signout", post(signout))
+        .route("/signin/two-factor", get(two_factor_page).post(two_factor_submit))
         .route("/about", get(about_page))
         .route("/privacy", get(privacy_page))
         .route("/terms", get(terms_page))
@@ -353,9 +354,25 @@ fn guard(app: &App, headers: &HeaderMap) -> Result<String, Response> {
         ));
     }
     match cookie_value(headers, SESSION_COOKIE) {
-        Some(s) if auth::session_valid(app, &s).unwrap_or(false) => Ok(s),
-        _ => Err(Redirect::to("/signin").into_response()),
+        Some(s) => match auth::session_stage(app, &s).unwrap_or(None) {
+            Some(auth::SessionStage::Full) => Ok(s),
+            // Password only, or a session from before two-step sign-in: the second step first.
+            Some(auth::SessionStage::NeedsSecondStep) => Err(Redirect::to(TWO_FACTOR).into_response()),
+            None => Err(Redirect::to("/signin").into_response()),
+        },
+        None => Err(Redirect::to("/signin").into_response()),
     }
+}
+
+const TWO_FACTOR: &str = "/signin/two-factor";
+
+/// Where a correct password leads: the second step when it is on, else `then`.
+fn after_password(app: &App, then: &str, token: &str) -> Response {
+    let to = if app.config.two_factor { TWO_FACTOR } else { then };
+    let mut r = Redirect::to(to).into_response();
+    r.headers_mut()
+        .insert(header::SET_COOKIE, session_cookie(app, token, auth::SESSION_DAYS * 86_400).parse().unwrap());
+    r
 }
 
 /// A form post must come from our own pages.
@@ -527,20 +544,86 @@ async fn signin(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<P
         return r;
     }
     match auth::sign_in(&app, &f.password) {
-        Ok(token) => {
-            let mut r = Redirect::to("/").into_response();
-            r.headers_mut().insert(
-                header::SET_COOKIE,
-                session_cookie(&app, &token, auth::SESSION_DAYS * 86_400).parse().unwrap(),
-            );
-            r
-        }
+        Ok(token) => after_password(&app, "/", &token),
         Err(e) => {
             let mut r = render(SignIn {
                 signed_in: false,
                 chrome: Chrome::new(&app, ""),
                 error: Some(e.errors[0].message.clone()),
             });
+            *r.status_mut() = StatusCode::from_u16(e.kind.http_status()).unwrap_or(StatusCode::UNAUTHORIZED);
+            r
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "two_factor.html")]
+struct TwoFactor {
+    signed_in: bool,
+    chrome: Chrome,
+    /// Set while no authenticator is set up: the QR code and key to add.
+    enroll: Option<two_factor::Enrollment>,
+    error: Option<String>,
+}
+
+/// The password-only session of this request, or where to send it instead.
+fn second_step_session(app: &App, headers: &HeaderMap) -> Result<String, Response> {
+    let s = cookie_value(headers, SESSION_COOKIE);
+    match s.as_deref().map(|s| auth::session_stage(app, s).unwrap_or(None)) {
+        Some(Some(auth::SessionStage::NeedsSecondStep)) => Ok(s.unwrap()),
+        Some(Some(auth::SessionStage::Full)) => Err(Redirect::to("/").into_response()),
+        _ => Err(Redirect::to("/signin").into_response()),
+    }
+}
+
+fn two_factor_screen(app: &App, error: Option<String>) -> Response {
+    let enroll = match two_factor::enrolled(app) {
+        Ok(true) => None,
+        Ok(false) => match two_factor::pending(app) {
+            Ok(e) => Some(e),
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        },
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let mut r = render(TwoFactor { signed_in: false, chrome: Chrome::new(app, ""), enroll, error });
+    r.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    r
+}
+
+async fn two_factor_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = second_step_session(&app, &headers) {
+        return r;
+    }
+    two_factor_screen(&app, None)
+}
+
+#[derive(Deserialize)]
+struct CodeForm {
+    code: String,
+}
+
+async fn two_factor_submit(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Form(f): Form<CodeForm>,
+) -> Response {
+    if let Err(r) = check_form_origin(&app, &headers) {
+        return r;
+    }
+    let session = match second_step_session(&app, &headers) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let done = match two_factor::enrolled(&app) {
+        Ok(true) => two_factor::verify(&app, &session, &f.code),
+        Ok(false) => two_factor::enroll(&app, &session, &f.code),
+        Err(e) => Err(e),
+    };
+    match done {
+        Ok(()) => Redirect::to("/").into_response(),
+        Err(e) => {
+            let mut r = two_factor_screen(&app, Some(e.errors[0].message.clone()));
             *r.status_mut() = StatusCode::from_u16(e.kind.http_status()).unwrap_or(StatusCode::UNAUTHORIZED);
             r
         }
@@ -617,14 +700,7 @@ async fn setup(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<Se
         return setup_refused(&app);
     }
     match auth::complete_setup(&app, &f.token, &f.password, &f.time_zone) {
-        Ok(session) => {
-            let mut r = Redirect::to("/accounts").into_response();
-            r.headers_mut().insert(
-                header::SET_COOKIE,
-                session_cookie(&app, &session, auth::SESSION_DAYS * 86_400).parse().unwrap(),
-            );
-            r
-        }
+        Ok(session) => after_password(&app, "/accounts", &session),
         Err(e) => render(Setup {
             signed_in: false,
             chrome: Chrome::new(&app, ""),
@@ -740,7 +816,8 @@ fn short(s: &str, n: usize) -> String {
 async fn home(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = guard(&app, &headers) {
         // Signed out after setup: the public front page instead of a bare redirect to sign in.
-        if auth::setup_done(&app).unwrap_or(false) {
+        let to_signin = r.headers().get(header::LOCATION).is_some_and(|l| l == "/signin");
+        if to_signin && auth::setup_done(&app).unwrap_or(false) {
             return welcome(&app, false);
         }
         return r;

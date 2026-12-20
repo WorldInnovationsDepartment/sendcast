@@ -27,6 +27,7 @@ The user install (`install.sh` without `--system`) writes this file with your ti
 | `SENDCAST_SECRET_KEY` | none | 32-byte key (64 hex characters or base64) used instead of the key file. Keeps database backups unreadable without it |
 | `SENDCAST_OPERATOR` | none | Who runs the instance (your name or company), named on the public pages `/about`, `/privacy` and `/terms`. Without it they say "the owner of this Sendcast instance" |
 | `SENDCAST_CONTACT` | none | How to reach you about privacy (an email address or a URL), linked on those pages. Platform reviews such as TikTok's expect one |
+| `SENDCAST_TWO_FACTOR` | `on` | Two-step sign-in: after the password, the web sign-in asks for a 6-digit code from an authenticator app such as Google Authenticator. `off` signs in with the password alone. API tokens, the CLI and MCP clients are not affected |
 | `SENDCAST_LOG` | `info` | Log level: `error`, `warn`, `info`, `debug` or `trace` |
 
 For the CLI talking to a running instance, see `docs/cli.md` (`SENDCAST_URL`, `SENDCAST_API_TOKEN`).

@@ -115,7 +115,7 @@ pub fn complete_setup(app: &App, token: &str, password: &str, time_zone: &str) -
         tx.execute("DELETE FROM settings WHERE key = 'setup_token'", [])?;
         Ok(())
     })?;
-    new_session(app)
+    password_session(app)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -133,14 +133,14 @@ impl Throttle {
     pub fn wait(&self) -> Option<u64> {
         self.next_allowed.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs().max(1))
     }
-    fn fail(&mut self) {
+    pub(crate) fn fail(&mut self) {
         self.failures += 1;
         if self.failures >= FREE_FAILURES {
             let secs = 1u64 << (self.failures - FREE_FAILURES).min(9); // 1 s, 2 s, 4 s ... 512 s
             self.next_allowed = Some(Instant::now() + Duration::from_secs(secs));
         }
     }
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         *self = Throttle::default();
     }
     /// The delay after the current failure count (for tests and messages).
@@ -168,7 +168,7 @@ pub fn sign_in(app: &App, password: &str) -> Result<String> {
     };
     if verify_password(password, &hash) {
         app.throttle.lock().unwrap().reset();
-        return new_session(app);
+        return password_session(app);
     }
     app.throttle.lock().unwrap().fail();
     Err(Error::new(
@@ -177,31 +177,62 @@ pub fn sign_in(app: &App, password: &str) -> Result<String> {
     ))
 }
 
+/// A full session: it has passed every step of signing in.
 pub fn new_session(app: &App) -> Result<String> {
+    insert_session(app, true, SESSION_DAYS * 86_400)
+}
+
+/// The session the password alone makes. With two-step sign-in on, it lasts a few minutes and
+/// opens only the two-step screens until `two_factor::verify` or `enroll` makes it full.
+fn password_session(app: &App) -> Result<String> {
+    if app.config.two_factor {
+        insert_session(app, false, crate::core::two_factor::PASSWORD_SESSION_SECS)
+    } else {
+        insert_session(app, false, SESSION_DAYS * 86_400)
+    }
+}
+
+fn insert_session(app: &App, second_factor: bool, secs: i64) -> Result<String> {
     let token = random_token(32);
     let now = app.now();
     app.store.write(|tx| {
         tx.execute("DELETE FROM sessions WHERE expires_at < ?1", [now])?;
         tx.execute(
-            "INSERT INTO sessions (hash, created_at, expires_at) VALUES (?1, ?2, ?3)",
-            params![sha256_hex(&token), now, now + SESSION_DAYS * 86_400],
+            "INSERT INTO sessions (hash, created_at, expires_at, second_factor) VALUES (?1, ?2, ?3, ?4)",
+            params![sha256_hex(&token), now, now + secs, second_factor],
         )?;
         Ok(())
     })?;
     Ok(token)
 }
 
-pub fn session_valid(app: &App, token: &str) -> Result<bool> {
+/// Where a session stands: `None` when it does not exist or has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStage {
+    /// Opens everything.
+    Full,
+    /// Passed the password only (or is from before two-step sign-in): opens only the two-step screens.
+    NeedsSecondStep,
+}
+
+pub fn session_stage(app: &App, token: &str) -> Result<Option<SessionStage>> {
     let now = app.now();
-    app.store.read(|c| {
+    let second: Option<bool> = app.store.read(|c| {
         Ok(c.query_row(
-            "SELECT 1 FROM sessions WHERE hash = ?1 AND expires_at > ?2",
+            "SELECT second_factor FROM sessions WHERE hash = ?1 AND expires_at > ?2",
             params![sha256_hex(token), now],
-            |_| Ok(()),
+            |r| r.get(0),
         )
-        .optional()?
-        .is_some())
-    })
+        .optional()?)
+    })?;
+    Ok(second.map(|s| {
+        if s || !app.config.two_factor { SessionStage::Full } else { SessionStage::NeedsSecondStep }
+    }))
+}
+
+/// Whether the session opens the instance: every page, and the API for the browser.
+pub fn session_valid(app: &App, token: &str) -> Result<bool> {
+    Ok(session_stage(app, token)? == Some(SessionStage::Full))
 }
 
 pub fn sign_out(app: &App, token: &str) -> Result<()> {

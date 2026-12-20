@@ -243,7 +243,7 @@ async fn settings_screen_links_the_limits_and_shows_both_addresses() {
     let doc = reqwest::get(format!("{base}/security")).await.unwrap().text().await.unwrap();
     for limit in [
         "One owner",
-        "second sign-in factor",
+        "second factor, in the browser only",
         "No built-in `https`",
         "secret key",
         "full control",
@@ -963,4 +963,240 @@ async fn account_filters_name_the_platform() {
             "{p} does not name the platform in the account filter"
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Two-step sign-in
+
+async fn sign_in_password(http: &reqwest::Client, base: &str) -> (reqwest::Response, String) {
+    let r = http
+        .post(format!("{base}/signin"))
+        .header("origin", base)
+        .form(&[("password", "correct horse battery")])
+        .send()
+        .await
+        .unwrap();
+    let c = cookie_of(&r);
+    (r, c)
+}
+
+async fn send_code(http: &reqwest::Client, base: &str, cookie: &str, code: &str) -> reqwest::Response {
+    http.post(format!("{base}/signin/two-factor"))
+        .header("origin", base)
+        .header("cookie", cookie)
+        .form(&[("code", code)])
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn setup_requires_an_authenticator_before_anything_opens() {
+    let (app, _d) = crate::testing::test_app_two_factor().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+    let link = auth::setup_link(&app).unwrap().unwrap();
+    let token = token_of(&link);
+    let r = http
+        .post(format!("{base}/setup"))
+        .header("origin", &base)
+        .form(&[
+            ("token", token.as_str()),
+            ("password", "correct horse battery"),
+            ("time_zone", "Europe/Kyiv"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.headers()["location"], "/signin/two-factor");
+    let cookie = cookie_of(&r);
+
+    // The password alone opens no screen and no API call.
+    for path in ["/", "/calendar", "/settings"] {
+        let r = http.get(format!("{base}{path}")).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(r.headers()["location"], "/signin/two-factor", "{path}");
+    }
+    let api = http
+        .post(format!("{base}/api/v1/list-accounts"))
+        .header("origin", &base)
+        .header("cookie", &cookie)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(api.status(), 401, "the API needs the second step too");
+
+    // The enrollment screen: a QR code, the key to type, and the same secret on reload.
+    let page = http.get(format!("{base}/signin/two-factor")).header("cookie", &cookie).send().await.unwrap();
+    assert_eq!(page.headers()["cache-control"], "no-store");
+    let page = page.text().await.unwrap();
+    assert!(
+        page.contains("Set up two-step sign-in")
+            && page.contains("<svg")
+            && page.contains("otpauth://totp/Sendcast:")
+    );
+    let again = http
+        .get(format!("{base}/signin/two-factor"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let key = |p: &str| p.split("class=\"key\">").nth(1).unwrap().split('<').next().unwrap().to_string();
+    assert_eq!(key(&page), key(&again), "reloading keeps the QR code already scanned");
+
+    let wrong = send_code(&http, &base, &cookie, "000000").await;
+    assert_eq!(wrong.status(), 401);
+    assert!(wrong.text().await.unwrap().contains("The code is not right"));
+    assert!(!two_factor::enrolled(&app).unwrap());
+
+    let code = two_factor::code_now(&app, true);
+    let r = send_code(&http, &base, &cookie, &code).await;
+    assert_eq!(r.status(), 303);
+    assert_eq!(r.headers()["location"], "/");
+    assert!(two_factor::enrolled(&app).unwrap());
+    let home = http.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap();
+    assert_eq!(home.status(), 200, "the same session now opens the instance");
+}
+
+#[tokio::test]
+async fn each_sign_in_asks_for_a_fresh_code() {
+    let (app, _d) = crate::testing::test_app_two_factor().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+    let link = auth::setup_link(&app).unwrap().unwrap();
+    let first = auth::complete_setup(&app, &token_of(&link), "correct horse battery", "Europe/Kyiv").unwrap();
+    two_factor::pending(&app).unwrap();
+    two_factor::enroll(&app, &first, &two_factor::code_now(&app, true)).unwrap();
+
+    let (r, cookie) = sign_in_password(&http, &base).await;
+    assert_eq!(r.headers()["location"], "/signin/two-factor");
+    let page = http
+        .get(format!("{base}/signin/two-factor"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("Enter your code") && !page.contains("<svg"), "no QR code once set up");
+
+    // The code used at enrollment cannot be used again; the next one can.
+    let used = two_factor::code_now(&app, false);
+    assert_eq!(send_code(&http, &base, &cookie, &used).await.status(), 401);
+    crate::testing::manual_clock(&app).advance(two_factor::STEP);
+    let r = send_code(&http, &base, &cookie, &two_factor::code_now(&app, false)).await;
+    assert_eq!(r.headers()["location"], "/");
+    assert_eq!(
+        http.get(format!("{base}/calendar")).header("cookie", &cookie).send().await.unwrap().status(),
+        200
+    );
+
+    // A password-only session ends after ten minutes.
+    let (_, waiting) = sign_in_password(&http, &base).await;
+    crate::testing::manual_clock(&app).advance(two_factor::PASSWORD_SESSION_SECS + 1);
+    let r = http.get(format!("{base}/signin/two-factor")).header("cookie", &waiting).send().await.unwrap();
+    assert_eq!(r.headers()["location"], "/signin");
+}
+
+#[tokio::test]
+async fn sessions_from_before_two_step_sign_in_must_set_it_up() {
+    let (app, _d) = crate::testing::test_app_two_factor().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+    let link = auth::setup_link(&app).unwrap().unwrap();
+    auth::complete_setup(&app, &token_of(&link), "correct horse battery", "Europe/Kyiv").unwrap();
+    // Two sessions as an older version left them: 30 days long, no second step.
+    let old: Vec<String> = (0..2).map(|_| auth::random_token(32)).collect();
+    let now = app.now();
+    app.store
+        .write(|tx| {
+            for t in &old {
+                tx.execute(
+                    "INSERT INTO sessions (hash, created_at, expires_at) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![auth::sha256_hex(t), now, now + 30 * 86_400],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let cookie = format!("{SESSION_COOKIE}={}", old[0]);
+    let r = http.get(format!("{base}/compose")).header("cookie", &cookie).send().await.unwrap();
+    assert_eq!(r.headers()["location"], "/signin/two-factor", "an old session is sent to set it up");
+    let page = http
+        .get(format!("{base}/signin/two-factor"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("Set up two-step sign-in"));
+
+    two_factor::pending(&app).unwrap();
+    let r = send_code(&http, &base, &cookie, &two_factor::code_now(&app, true)).await;
+    assert_eq!(r.headers()["location"], "/");
+    assert_eq!(
+        http.get(format!("{base}/compose")).header("cookie", &cookie).send().await.unwrap().status(),
+        200
+    );
+    let other = format!("{SESSION_COOKIE}={}", old[1]);
+    let r = http.get(format!("{base}/compose")).header("cookie", &other).send().await.unwrap();
+    assert_eq!(r.headers()["location"], "/signin", "setting it up ends every other session");
+}
+
+#[tokio::test]
+async fn reset_removes_the_authenticator_and_every_session() {
+    let (app, _d) = crate::testing::test_app_two_factor().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+    let link = auth::setup_link(&app).unwrap().unwrap();
+    let s = auth::complete_setup(&app, &token_of(&link), "correct horse battery", "Europe/Kyiv").unwrap();
+    two_factor::pending(&app).unwrap();
+    two_factor::enroll(&app, &s, &two_factor::code_now(&app, true)).unwrap();
+    assert!(auth::session_valid(&app, &s).unwrap());
+
+    assert!(two_factor::reset(&app).unwrap());
+    assert!(!auth::session_valid(&app, &s).unwrap());
+    let (_, cookie) = sign_in_password(&http, &base).await;
+    let page = http
+        .get(format!("{base}/signin/two-factor"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("Set up two-step sign-in"), "a new authenticator is set up at the next sign-in");
+}
+
+#[tokio::test]
+async fn wrong_codes_share_the_sign_in_throttle() {
+    let (app, _d) = crate::testing::test_app_two_factor().await;
+    let base = serve(app.clone()).await;
+    let http = client();
+    let link = auth::setup_link(&app).unwrap().unwrap();
+    auth::complete_setup(&app, &token_of(&link), "correct horse battery", "Europe/Kyiv").unwrap();
+    let (_, cookie) = sign_in_password(&http, &base).await;
+    http.get(format!("{base}/signin/two-factor")).header("cookie", &cookie).send().await.unwrap();
+    for _ in 0..auth::FREE_FAILURES {
+        assert_eq!(send_code(&http, &base, &cookie, "123456").await.status(), 401);
+    }
+    let r = send_code(&http, &base, &cookie, &two_factor::code_now(&app, true)).await;
+    assert_eq!(r.status(), 429, "after five wrong codes even the right one waits");
+}
+
+#[test]
+fn two_step_sign_in_is_on_unless_turned_off() {
+    let on = crate::config::Config::from_map(&std::collections::HashMap::new()).unwrap();
+    assert!(on.two_factor);
+    let off = std::collections::HashMap::from([("SENDCAST_TWO_FACTOR".to_string(), "off".to_string())]);
+    assert!(!crate::config::Config::from_map(&off).unwrap().two_factor);
+    let bad = std::collections::HashMap::from([("SENDCAST_TWO_FACTOR".to_string(), "maybe".to_string())]);
+    assert_eq!(crate::config::Config::from_map(&bad).unwrap_err().var, "SENDCAST_TWO_FACTOR");
 }

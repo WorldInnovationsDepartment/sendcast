@@ -98,6 +98,12 @@ main:has(> .narrow) { display: grid; align-content: center; padding-bottom: calc
 .narrow .mark img { width: 240px; height: auto; }
 .narrow h1 { margin-bottom: var(--space-sm); }
 .narrow p { margin-bottom: var(--space-md); }
+.two-factor ol { margin: 0 0 var(--space-md) 1.2em; padding: 0; }
+.two-factor .qr { margin: 0 0 var(--space-sm); }
+.two-factor .qr svg { display: block; width: 220px; height: 220px; border-radius: var(--radius); }
+.two-factor .key { word-spacing: 0.3em; user-select: all; }
+.two-factor form + form { margin-top: var(--space-sm); }
+.two-factor > .hint { margin-top: var(--space-md); }
 .legal { max-width: 42rem; }
 .legal .mark { margin-bottom: var(--space-xl); }
 .legal .mark img { width: 200px; height: auto; }

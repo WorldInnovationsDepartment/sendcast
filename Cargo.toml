@@ -28,6 +28,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_yaml_ng = "0.10.0"
 sha2 = "0.10"
+# Two-step sign-in: TOTP codes (HMAC-SHA1, as authenticator apps expect) and the QR code to scan.
+sha1 = "0.11"
+qrcodegen = "1.8"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "macros", "time", "fs", "net", "signal", "sync", "io-util", "io-std"] }
 tokio-util = "0.7.20"

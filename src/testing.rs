@@ -360,6 +360,16 @@ pub async fn test_app_with(fake_base: &str) -> (Arc<App>, tempfile::TempDir) {
     (app, dir)
 }
 
+/// Like [`test_app`], with two-step sign-in on, as it is by default outside tests.
+pub async fn test_app_two_factor() -> (Arc<App>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = Registry::with(vec![Arc::new(crate::connectors::fake::Fake::new("http://127.0.0.1:9"))]);
+    let mut config = Config::for_dir(dir.path());
+    config.two_factor = true;
+    let app = App::open_with(config, registry, Arc::new(ManualClock::at(T0))).unwrap();
+    (app, dir)
+}
+
 /// An instance with the given connectors instead of the fake one.
 pub async fn test_app_using(
     connectors: Vec<Arc<dyn crate::connectors::Connector>>,

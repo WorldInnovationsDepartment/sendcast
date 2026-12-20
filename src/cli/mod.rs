@@ -65,6 +65,10 @@ pub fn tools() -> Value {
         ("token", "Manage API tokens on this machine: sendcast token create <name> | list | revoke <id>"),
         ("setup-link", "Print a fresh one-time link to finish first-run setup on this machine"),
         (
+            "reset-two-factor",
+            "Remove the authenticator of two-step sign-in and end every session, when the phone is lost",
+        ),
+        (
             "mcp",
             "Serve every command as an MCP tool over standard input and output, for Claude, Cursor and other MCP clients",
         ),
@@ -478,7 +482,7 @@ pub fn token_command(args: &[String]) -> Result<Value, Error> {
     }
 }
 
-const USAGE: &str = "usage: sendcast serve | tools | help [command] | <command> [--flag value ...] | token create <name>|list|revoke <id> | backup <file> | setup-link | mcp | --version";
+const USAGE: &str = "usage: sendcast serve | tools | help [command] | <command> [--flag value ...] | token create <name>|list|revoke <id> | backup <file> | setup-link | reset-two-factor | mcp | --version";
 
 /// `sendcast mcp`: an MCP server on standard input and output, on the instance named by
 /// `SENDCAST_URL` or on the local data directory. It takes no arguments.
@@ -524,6 +528,18 @@ pub fn setup_link_command() -> Result<Value, Error> {
     }
 }
 
+/// `sendcast reset-two-factor`: remove the authenticator and end every session, for an owner who
+/// lost the phone. Runs on the machine only, like `setup-link`; the next sign-in sets up a new one.
+pub fn reset_two_factor_command() -> Result<Value, Error> {
+    let config = Config::from_env().map_err(|e| invalid("bad_config", Some(e.var), e.message, None))?;
+    let app = App::open_existing(config)?;
+    let had = crate::core::two_factor::reset(&app)?;
+    Ok(json!({
+        "removed": had,
+        "note": "Every session ended. Sign in with your password and scan the new QR code to set up two-step sign-in again."
+    }))
+}
+
 /// The whole command line: `serve`, `backup`, `token`, `tools`, `help`, or an operation.
 pub async fn main(args: Vec<String>) -> ExitCode {
     let first = args.first().map(String::as_str);
@@ -548,6 +564,7 @@ pub async fn main(args: Vec<String>) -> ExitCode {
         Some("backup") => backup(rest),
         Some("token") => token_command(rest),
         Some("setup-link") => setup_link_command(),
+        Some("reset-two-factor") => reset_two_factor_command(),
         Some("mcp") => {
             return match mcp_command(rest).await {
                 Ok(()) => ExitCode::SUCCESS,

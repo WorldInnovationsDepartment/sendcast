@@ -33,6 +33,7 @@
 | `sendcast token list` / `token revoke <id>` | List or revoke tokens |
 | `sendcast backup <file>` | Write a consistent copy of the database while the instance runs |
 | `sendcast setup-link` | Print a fresh one-time link to finish first-run setup, on the local data directory. The earlier link stops working. Fails if setup is done, or if there is no instance in the data directory (it creates none) |
+| `sendcast reset-two-factor` | Remove the authenticator of two-step sign-in and end every session, on the local data directory. For an owner who lost the phone: the next sign-in shows a new QR code to scan. Prints whether one was set up |
 | `sendcast mcp` | Serve every command as an MCP tool over standard input and output, for Claude, Cursor and other MCP clients; see [mcp.md](mcp.md) |
 | `sendcast --version` | Print the version |
 

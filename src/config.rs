@@ -31,6 +31,9 @@ pub struct Config {
     pub operator: Option<String>,
     /// How to reach the operator (an email address or a URL), shown on those pages.
     pub contact: Option<String>,
+    /// Whether signing in in the browser needs a code from an authenticator app after the
+    /// password (on unless `SENDCAST_TWO_FACTOR=off`).
+    pub two_factor: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -84,6 +87,18 @@ impl Config {
             message: format!("'{tz_raw}' is not an IANA time zone, for example Europe/Kyiv"),
         })?;
 
+        let two_factor = match get("SENDCAST_TWO_FACTOR").map(|v| v.to_ascii_lowercase()) {
+            None => true,
+            Some(v) if ["on", "true", "1", "yes"].contains(&v.as_str()) => true,
+            Some(v) if ["off", "false", "0", "no"].contains(&v.as_str()) => false,
+            Some(v) => {
+                return Err(ConfigError {
+                    var: "SENDCAST_TWO_FACTOR",
+                    message: format!("'{v}' must be on or off"),
+                });
+            }
+        };
+
         let grace_hours = parse_num(&get, "SENDCAST_GRACE_HOURS", 12)?;
         let storage_mb = parse_num(&get, "SENDCAST_STORAGE_LIMIT_MB", 10_240)?;
         let media_retention_days = parse_num(&get, "SENDCAST_MEDIA_RETENTION_DAYS", 30)?;
@@ -99,13 +114,17 @@ impl Config {
             secret_key: get("SENDCAST_SECRET_KEY"),
             operator: get("SENDCAST_OPERATOR"),
             contact: get("SENDCAST_CONTACT"),
+            two_factor,
         })
     }
 
     /// A configuration for tests: everything under `dir`, nothing read from the environment.
+    /// Two-step sign-in is off here, so tests sign in with the password alone; the tests of
+    /// two-step sign-in turn it on.
     pub fn for_dir(dir: impl Into<PathBuf>) -> Config {
         let mut vars = HashMap::new();
         vars.insert("SENDCAST_DATA_DIR".to_string(), dir.into().display().to_string());
+        vars.insert("SENDCAST_TWO_FACTOR".to_string(), "off".to_string());
         Config::from_map(&vars).expect("defaults are valid")
     }
 
