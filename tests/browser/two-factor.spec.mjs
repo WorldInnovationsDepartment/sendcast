@@ -30,10 +30,10 @@ test('the owner sets up an authenticator, then signs in with its codes', async (
   await expect(page).toHaveURL(instance.url + '/signin/two-factor');
 
   const key = await page.locator('code.key').textContent();
-  await page.getByLabel('Code').fill('000000');
+  await page.getByLabel('Code', { exact: true }).fill('000000');
   await page.getByRole('button', { name: 'Turn on and continue' }).click();
   await expect(page.getByRole('alert')).toHaveText('The code is not right');
-  await page.getByLabel('Code').fill(code(key));
+  await page.getByLabel('Code', { exact: true }).fill(code(key));
   await page.getByRole('button', { name: 'Turn on and continue' }).click();
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
 
@@ -44,7 +44,7 @@ test('the owner sets up an authenticator, then signs in with its codes', async (
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Enter your code' })).toBeVisible();
   await expect(page.locator('figure.qr')).toHaveCount(0);
-  await page.getByLabel('Code').fill(code(key, 1));
+  await page.getByLabel('Code', { exact: true }).fill(code(key, 1));
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
 });
