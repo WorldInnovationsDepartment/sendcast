@@ -84,6 +84,8 @@ struct VideoProgress {
 pub struct LinkedIn {
     pub(crate) www: String,
     api: String,
+    /// Whether the login also asks for the permission to comment (`SENDCAST_LINKEDIN_COMMENTS`).
+    pub(crate) comments: bool,
     /// Adds the step that fixes a refusal LinkedIn explains; the Company Page connector names its
     /// own product.
     explain: fn(ConnectorError) -> ConnectorError,
@@ -107,7 +109,59 @@ impl LinkedIn {
         api: &str,
         explain: fn(ConnectorError) -> ConnectorError,
     ) -> LinkedIn {
-        LinkedIn { www: www.trim_end_matches('/').into(), api: api.trim_end_matches('/').into(), explain }
+        LinkedIn {
+            www: www.trim_end_matches('/').into(),
+            api: api.trim_end_matches('/').into(),
+            explain,
+            comments: std::env::var(COMMENTS_VAR).is_ok_and(|v| !v.is_empty() && v != "0"),
+        }
+    }
+
+    /// The same client asking for the permission to comment or not (tests, the test instance).
+    pub fn with_comments(mut self, on: bool) -> LinkedIn {
+        self.comments = on;
+        self
+    }
+
+    /// The scopes a login asks for: `base`, and the permission to comment when it is enabled.
+    pub(crate) fn scopes(&self, base: &str, comment_scope: &str) -> String {
+        if self.comments { format!("{base} {comment_scope}") } else { base.to_string() }
+    }
+
+    /// Post `cx.text` as a comment under the post `cx.post_id`, as `actor` (a member or Page URN).
+    pub(crate) async fn comment_as(
+        &self,
+        cx: &mut CommentCx,
+        actor: &str,
+        name: &str,
+    ) -> Result<Outcome, ConnectorError> {
+        let post = cx.post_id.clone();
+        let req = self
+            .rest(
+                &cx.http,
+                reqwest::Method::POST,
+                &format!("socialActions/{}/comments", urlencode(&post)),
+                &cx.bearer()?,
+            )
+            .json(&json!({"actor": actor, "object": post, "message": {"text": cx.text}}));
+        cx.sending()?;
+        let answer = super::errors::send_creating(name, req).await?;
+        if !answer.ok() {
+            return Err(comment_refusal((self.explain)(answer.error(name)), name));
+        }
+        let body = answer.json(name)?;
+        let header_id = answer.headers.get("x-restli-id").and_then(|v| v.to_str().ok()).map(String::from);
+        let comment_urn = body["commentUrn"].as_str().map(String::from);
+        let id = comment_urn
+            .clone()
+            .or_else(|| body["id"].as_str().map(String::from))
+            .or(header_id)
+            .ok_or_else(|| missing("comment id"))?;
+        let url = match &comment_urn {
+            Some(c) => format!("{}?commentUrn={}", post_url(&post), urlencode(c)),
+            None => post_url(&post),
+        };
+        Ok(Outcome::Published { id, url: Some(url) })
     }
 
     pub(crate) fn rest(
@@ -350,6 +404,44 @@ fn person_urn(id: &str) -> String {
     if id.starts_with("urn:") { id.to_string() } else { format!("urn:li:person:{id}") }
 }
 
+/// Turns LinkedIn's comments on (`1`) for both LinkedIn connectors: logins then ask for the
+/// permission to comment, which comes with the Community Management API product.
+pub const COMMENTS_VAR: &str = "SENDCAST_LINKEDIN_COMMENTS";
+/// The permission to comment as a member.
+pub const MEMBER_COMMENT_SCOPE: &str = "w_member_social_feed";
+/// LinkedIn's limit for a comment's text.
+pub const COMMENT_MAX: usize = 1250;
+
+/// Whether a login was granted `scope`: logins record what LinkedIn granted in `settings.granted`.
+pub(crate) fn granted(account: &AccountView, scope: &str) -> bool {
+    account.settings["granted"].as_str().is_some_and(|g| g.split([' ', ',']).any(|s| s == scope))
+}
+
+/// The problem of a comment on an account whose login may not comment.
+pub(crate) fn comment_permission_problem(scope: &str, guide: &str) -> Problem {
+    Problem::new(
+        "linkedin_comment_permission",
+        format!("This LinkedIn login may not comment: LinkedIn did not grant {scope}"),
+    )
+    .at("comment")
+    .hint(format!(
+        "Add the \"Community Management API\" product to your LinkedIn app, set {COMMENTS_VAR}=1, restart Sendcast and connect the account again ({guide})."
+    ))
+}
+
+/// Explain a refused comment: a refusal for a missing permission names the product to add.
+fn comment_refusal(mut e: ConnectorError, name: &str) -> ConnectorError {
+    let m = e.message.to_lowercase();
+    if e.class == ErrorClass::Invalid
+        && (m.contains("403") || m.contains("permission") || m.contains("access_denied"))
+    {
+        e.hint = Some(format!(
+            "{name} refused the comment. Commenting needs the Community Management API product and {COMMENTS_VAR}=1; connect the account again after adding it."
+        ));
+    }
+    e
+}
+
 pub fn post_url(urn: &str) -> String {
     format!("https://www.linkedin.com/feed/update/{urn}/")
 }
@@ -500,7 +592,7 @@ impl Connector for LinkedIn {
                 ("client_id", app.client_id.as_str()),
                 ("redirect_uri", redirect_uri),
                 ("state", state),
-                ("scope", SCOPES),
+                ("scope", self.scopes(SCOPES, MEMBER_COMMENT_SCOPE).as_str()),
             ],
         )
         .map_err(|e| ConnectorError::unknown(e.to_string()))?;
@@ -536,7 +628,8 @@ impl Connector for LinkedIn {
         )
         .await
         .map_err(self.explain)?;
-        let granted = token["scope"].as_str().unwrap_or(SCOPES);
+        let requested = self.scopes(SCOPES, MEMBER_COMMENT_SCOPE);
+        let granted = token["scope"].as_str().unwrap_or(&requested).to_string();
         if !granted.split([' ', ',']).any(|s| s == "w_member_social") {
             return Err(ConnectorError::invalid(
                 "LinkedIn did not grant permission to post (w_member_social)",
@@ -553,8 +646,8 @@ impl Connector for LinkedIn {
             picture: me["picture"].as_str().map(String::from),
             has_refresh: token["refresh_token"].is_string(),
             expires_in: token["expires_in"].as_i64(),
+            settings: json!({ "granted": granted }),
             secret: token,
-            settings: json!({}),
         }])
     }
 
@@ -616,6 +709,27 @@ impl Connector for LinkedIn {
             }
         }
         problems
+    }
+
+    fn comments(&self) -> Option<CommentRules> {
+        Some(CommentRules { max: COMMENT_MAX, counting: Counting::Chars })
+    }
+
+    fn check_comment(
+        &self,
+        account: &AccountView,
+        _: &TargetContent,
+        _: &str,
+    ) -> (Vec<Problem>, Vec<Problem>) {
+        if granted(account, MEMBER_COMMENT_SCOPE) {
+            return (vec![], vec![]);
+        }
+        (vec![comment_permission_problem(MEMBER_COMMENT_SCOPE, "docs/connectors/linkedin.md")], vec![])
+    }
+
+    async fn comment(&self, cx: &mut CommentCx) -> Result<Outcome, ConnectorError> {
+        let actor = person_urn(&cx.account.external_id);
+        self.comment_as(cx, &actor, NAME).await
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

@@ -24,6 +24,9 @@ pub struct ConnectorError {
     pub hint: Option<String>,
     /// Seconds the platform asked us to wait.
     pub retry_after: Option<u64>,
+    /// The request that makes something public left and its answer was lost: it may be public.
+    #[serde(default)]
+    pub maybe_sent: bool,
 }
 
 /// The hint of an analytics request the platform refused for a missing permission.
@@ -38,7 +41,7 @@ impl ConnectorError {
         self.hint.as_deref() == Some(RECONNECT_FOR_ANALYTICS)
     }
     pub fn new(class: ErrorClass, message: impl Into<String>) -> Self {
-        ConnectorError { class, message: message.into(), hint: None, retry_after: None }
+        ConnectorError { class, message: message.into(), hint: None, retry_after: None, maybe_sent: false }
     }
     pub fn temporary(m: impl Into<String>) -> Self {
         Self::new(ErrorClass::Temporary, m)
@@ -68,7 +71,7 @@ impl ConnectorError {
             400..=499 => ErrorClass::Invalid,
             _ => ErrorClass::Unknown,
         };
-        ConnectorError { class, message, hint: None, retry_after }
+        ConnectorError { class, message, hint: None, retry_after, maybe_sent: false }
     }
 
     /// Network failures (no answer at all) are temporary.
@@ -90,6 +93,57 @@ impl std::fmt::Display for ConnectorError {
 }
 
 impl std::error::Error for ConnectorError {}
+
+/// A platform's answer to a request that makes something public, read in full.
+pub struct Answer {
+    pub status: u16,
+    pub headers: reqwest::header::HeaderMap,
+    pub text: String,
+}
+
+impl Answer {
+    pub fn ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+    pub fn retry_after(&self) -> Option<u64> {
+        self.headers.get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok())
+    }
+    pub fn json(&self, platform: &str) -> Result<serde_json::Value, ConnectorError> {
+        if self.text.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&self.text)
+            .map_err(|_| ConnectorError::unknown(format!("{platform} sent an answer that is not JSON")))
+    }
+    /// The classified error of an answer that is not a success.
+    pub fn error(&self, platform: &str) -> ConnectorError {
+        ConnectorError::from_status(platform, self.status, &self.text, self.retry_after())
+    }
+}
+
+/// Send a request that makes something public (a comment). Only a failure before the request
+/// left is an ordinary network error; once it left, a lost answer is `maybe_sent`, so the caller
+/// never sends it again blindly. Any answer, success or not, is returned whole.
+pub async fn send_creating(platform: &str, req: reqwest::RequestBuilder) -> Result<Answer, ConnectorError> {
+    let lost = |e: reqwest::Error, before: bool| {
+        let mut err = ConnectorError::from_reqwest(platform, &e.without_url());
+        if !before {
+            err.class = ErrorClass::Unknown;
+            err.maybe_sent = true;
+            err.hint =
+                Some(format!("The answer was lost; {platform} may have posted it. Check before retrying."));
+        }
+        err
+    };
+    let resp = req.send().await.map_err(|e| {
+        let before = e.is_connect() || e.is_builder();
+        lost(e, before)
+    })?;
+    let status = resp.status().as_u16();
+    let headers = resp.headers().clone();
+    let text = resp.text().await.map_err(|e| lost(e, false))?;
+    Ok(Answer { status, headers, text })
+}
 
 /// Send a request and turn every non-success answer into a classified error. Returns the JSON body.
 pub async fn send_json(

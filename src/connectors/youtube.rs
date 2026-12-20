@@ -377,6 +377,25 @@ pub fn tags_length(tags: &[String]) -> usize {
     chars + tags.len().saturating_sub(1)
 }
 
+/// YouTube's limit for a comment's text.
+pub const COMMENT_MAX: usize = 10_000;
+
+/// Explain a refused comment.
+fn comment_refusal(mut e: ConnectorError) -> ConnectorError {
+    let m = &e.message;
+    if m.contains("commentsDisabled") {
+        e.class = ErrorClass::Invalid;
+        e.hint = Some(
+            "Comments are off for this video: turn them on in YouTube Studio, then retry the comment.".into(),
+        );
+    } else if m.contains("ineligibleAccount") {
+        e.hint = Some("YouTube does not let this account comment yet: open YouTube with it, check that its channel can comment, then retry.".into());
+    } else if m.contains("processingFailure") || m.contains("videoNotFound") {
+        e.hint = Some("YouTube could not find the video yet; retry the comment in a few minutes.".into());
+    }
+    explain(e)
+}
+
 /// Add what the person can do about a refusal YouTube explains.
 fn explain(mut e: ConnectorError) -> ConnectorError {
     let m = e.message.clone();
@@ -706,6 +725,81 @@ impl Connector for YouTube {
             );
         }
         problems
+    }
+
+    fn comments(&self) -> Option<CommentRules> {
+        Some(CommentRules { max: COMMENT_MAX, counting: Counting::Chars })
+    }
+
+    fn check_comment(
+        &self,
+        _: &AccountView,
+        content: &TargetContent,
+        _: &str,
+    ) -> (Vec<Problem>, Vec<Problem>) {
+        let mut problems = vec![];
+        if content.options["made_for_kids"].as_bool() == Some(true) {
+            problems.push(
+                Problem::new(
+                    "youtube_comment_made_for_kids",
+                    "YouTube turns comments off on videos made for kids",
+                )
+                .at("comment")
+                .hint("Remove the comment, or untick \"made for kids\" if the video is not."),
+            );
+        }
+        if content.options["privacy"].as_str() == Some("private") {
+            problems.push(
+                Problem::new("youtube_comment_private", "YouTube takes no comments on a private video")
+                    .at("comment")
+                    .hint("Make the video public or unlisted, or remove the comment."),
+            );
+        }
+        (problems, vec![])
+    }
+
+    /// Wait until YouTube has processed the video, then add a top-level comment.
+    async fn comment(&self, cx: &mut CommentCx) -> Result<Outcome, ConnectorError> {
+        let r = google::send(
+            NAME,
+            cx.http
+                .get(self.data("videos"))
+                .header("authorization", cx.bearer()?)
+                .query(&[("part", "processingDetails"), ("id", cx.post_id.as_str())]),
+        )
+        .await
+        .map_err(explain)?;
+        let item = &r["items"][0];
+        let status = item["processingDetails"]["processingStatus"].as_str();
+        if item.is_null() || status == Some("processing") {
+            return Ok(Outcome::Processing { poll_after_secs: 60 });
+        }
+        let body = json!({"snippet": {
+            "videoId": cx.post_id,
+            "topLevelComment": {"snippet": {"textOriginal": cx.text}},
+        }});
+        let req = cx
+            .http
+            .post(self.data("commentThreads"))
+            .query(&[("part", "snippet")])
+            .header("authorization", cx.bearer()?)
+            .json(&body);
+        cx.sending()?;
+        let answer = super::errors::send_creating(NAME, req).await?;
+        if !answer.ok() {
+            return Err(comment_refusal(google::classify(
+                NAME,
+                answer.status,
+                &answer.text,
+                answer.retry_after(),
+            )));
+        }
+        let thread = answer.json(NAME)?;
+        let id = thread["id"]
+            .as_str()
+            .ok_or_else(|| ConnectorError::unknown("YouTube's answer had no comment id"))?;
+        let url = format!("https://www.youtube.com/watch?v={}&lc={id}", cx.post_id);
+        Ok(Outcome::Published { id: id.into(), url: Some(url) })
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

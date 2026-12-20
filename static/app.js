@@ -94,9 +94,9 @@ document.addEventListener('click', async (e) => {
   const op = b.dataset.op;
   b.disabled = true;
   try {
-    if (op === 'retry-target') {
-      await api('retry-target', { target_id: b.dataset.targetId });
-      flash('Retrying');
+    if (op === 'retry-target' || op === 'retry-comment') {
+      await api(op, { target_id: b.dataset.targetId });
+      flash(op === 'retry-comment' ? 'Retrying the comment' : 'Retrying');
       setTimeout(() => location.reload(), 600);
     } else if (op === 'check-account') {
       const r = await api('check-account', { account_id: b.dataset.accountId });

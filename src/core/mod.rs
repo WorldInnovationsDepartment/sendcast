@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod auth;
+pub mod comments;
 pub mod groups;
 pub mod oauth;
 pub mod posts;

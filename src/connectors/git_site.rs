@@ -1090,6 +1090,11 @@ impl Connector for GitSite {
             .collect()
     }
 
+    /// The site's host builds the page after the commit lands, so the address answers later.
+    fn published_address_lags(&self) -> bool {
+        true
+    }
+
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {
         let site = Site::from_secret(&cx.secret)?;
         let layout = Layout::from_settings(&cx.account.settings);

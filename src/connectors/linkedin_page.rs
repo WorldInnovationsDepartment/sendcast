@@ -20,6 +20,8 @@ const SCOPES: &str = "rw_organization_admin w_organization_social";
 const MB: u64 = 1024 * 1024;
 const GUIDE: &str = "docs/connectors/linkedin-page.md";
 /// Roles that may post as a Page.
+/// The permission to comment as a Page.
+const COMMENT_SCOPE: &str = "w_organization_social_feed";
 const POSTING_ROLES: &[&str] = &["ADMINISTRATOR", "CONTENT_ADMINISTRATOR"];
 
 /// Options of a LinkedIn Company Page target. Page posts are always public.
@@ -48,6 +50,12 @@ impl LinkedInPage {
     /// A connector talking to stand-ins instead of LinkedIn (tests).
     pub fn new(www: &str, api: &str) -> LinkedInPage {
         LinkedInPage { li: LinkedIn::explained_by(www, api, explain) }
+    }
+
+    /// The same connector asking for the permission to comment or not (tests, the test instance).
+    pub fn with_comments(mut self, on: bool) -> LinkedInPage {
+        self.li = self.li.with_comments(on);
+        self
     }
 
     fn rest(&self, http: &reqwest::Client, path: &str, access: &str) -> reqwest::RequestBuilder {
@@ -199,7 +207,7 @@ impl Connector for LinkedInPage {
                 ("client_id", app.client_id.as_str()),
                 ("redirect_uri", redirect_uri),
                 ("state", state),
-                ("scope", SCOPES),
+                ("scope", self.li.scopes(SCOPES, COMMENT_SCOPE).as_str()),
             ],
         )
         .map_err(|e| ConnectorError::unknown(e.to_string()))?;
@@ -231,7 +239,8 @@ impl Connector for LinkedInPage {
         )
         .await
         .map_err(explain)?;
-        let granted = token["scope"].as_str().unwrap_or(SCOPES);
+        let requested = self.li.scopes(SCOPES, COMMENT_SCOPE);
+        let granted = token["scope"].as_str().unwrap_or(&requested).to_string();
         if !granted.split([' ', ',']).any(|s| s == "w_organization_social") {
             return Err(ConnectorError::invalid(
                 "LinkedIn did not grant permission to post as a Page (w_organization_social)",
@@ -256,7 +265,7 @@ impl Connector for LinkedInPage {
                 has_refresh: token["refresh_token"].is_string(),
                 expires_in: token["expires_in"].as_i64(),
                 secret: token.clone(),
-                settings: json!({}),
+                settings: json!({ "granted": granted }),
             })
             .collect())
     }
@@ -286,6 +295,27 @@ impl Connector for LinkedInPage {
 
     async fn validate(&self, cx: &ValidateCx<'_>, content: &TargetContent) -> Vec<Problem> {
         self.li.validate(cx, content).await
+    }
+
+    fn comments(&self) -> Option<CommentRules> {
+        Some(CommentRules { max: super::linkedin::COMMENT_MAX, counting: Counting::Chars })
+    }
+
+    fn check_comment(
+        &self,
+        account: &AccountView,
+        _: &TargetContent,
+        _: &str,
+    ) -> (Vec<Problem>, Vec<Problem>) {
+        if super::linkedin::granted(account, COMMENT_SCOPE) {
+            return (vec![], vec![]);
+        }
+        (vec![super::linkedin::comment_permission_problem(COMMENT_SCOPE, GUIDE)], vec![])
+    }
+
+    async fn comment(&self, cx: &mut CommentCx) -> Result<Outcome, ConnectorError> {
+        let actor = organization_urn(&cx.account.external_id);
+        self.li.comment_as(cx, &actor, NAME).await
     }
 
     async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {

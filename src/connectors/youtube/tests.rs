@@ -373,7 +373,12 @@ async fn a_public_video_warns_about_the_audit_and_can_still_be_scheduled() {
     let input = crate::core::posts::PostInput {
         text: "Out now".into(),
         media: vec![mp4],
-        targets: vec![crate::core::posts::TargetInput { account: acc, parts: None, options: Some(options) }],
+        targets: vec![crate::core::posts::TargetInput {
+            account: acc,
+            parts: None,
+            options: Some(options),
+            comment: None,
+        }],
         ..Default::default()
     };
     let saved =

@@ -313,6 +313,7 @@ async fn a_scheduled_three_part_thread_stopped_midway_is_partial() {
                     .collect(),
             ),
             options: None,
+            comment: None,
         }],
         ..Default::default()
     };

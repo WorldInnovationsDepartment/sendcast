@@ -11,7 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const media = Object.fromEntries((boot.media || []).map((m) => [m.id, m]));
 
   // State. `own[acc]` is an array of parts when the account has its own content.
-  const state = { postId: null, selected: [], text: '', media: [], own: {}, options: {} };
+  const state = { postId: null, selected: [], text: '', media: [], own: {}, options: {}, comments: {} };
   const post = boot.post;
   if (post) {
     state.postId = post.id;
@@ -23,6 +23,7 @@ document.addEventListener('DOMContentLoaded', () => {
       state.selected.push(t.account_id);
       if (t.parts) state.own[t.account_id] = t.parts.map((p) => ({ text: p.text, media: p.media.map((m) => ({ id: m.id, alt: m.alt })) }));
       if (t.options && Object.keys(t.options).length) state.options[t.account_id] = t.options;
+      if (t.comment) state.comments[t.account_id] = t.comment.text;
     }
     document.getElementById('compose-title').textContent = 'Edit post';
   }
@@ -260,6 +261,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const opts = optionFields(acc, c.options_schema);
     if (opts.length) box.append(el('details', { open: Object.keys(state.options[acc] || {}).length ? true : null }, el('summary', {}, 'Options'), ...opts));
+    if (c.comments) box.append(commentBox(acc, c.comments));
     const t = existing[acc];
     if (t && t.state !== 'cancelled') {
       box.append(el('p', { class: 'state small muted' }, 'State:', el('span', { class: 'badge ' + t.state }, t.state.replace(/_/g, ' ')),
@@ -275,6 +277,74 @@ document.addEventListener('DOMContentLoaded', () => {
     return box;
   }
 
+  // ---- comments under the published post
+  const commentLocked = (acc) => { const t = existing[acc]; return !!(t && t.comment && ['posted', 'posting'].includes(t.comment.state)); };
+
+  function commentBox(acc, rules) {
+    const a = accounts[acc];
+    const text = state.comments[acc];
+    const locked = commentLocked(acc);
+    const ta = el('textarea', { rows: 2, 'data-comment-text': acc, disabled: locked || null, placeholder: 'Posted under the post once it is published',
+      'aria-label': `Comment under the post for ${a.name}`, oninput: (e) => { state.comments[acc] = e.target.value; validateSoon(); } });
+    ta.value = text || '';
+    const links = el('div', { class: 'row', 'data-comment-links': acc });
+    if (!locked) {
+      for (const other of state.selected.filter((o) => o !== acc)) {
+        const o = accounts[other];
+        links.append(el('button', { type: 'button', class: 'secondary small', 'data-link-to': other,
+          title: 'Becomes the address of this post on ' + o.name + ' once it is published',
+          onclick: () => insertLink(acc, other) }, 'Insert link to ' + o.name));
+      }
+    }
+    const t = existing[acc];
+    const cm = t && t.comment;
+    const status = cm ? el('p', { class: 'state small muted', 'data-comment-state': cm.state }, 'Comment:',
+      el('span', { class: 'badge ' + cm.state }, cm.state.replace(/_/g, ' ')),
+      cm.reason ? el('span', {}, cm.reason) : null,
+      cm.url ? el('a', { href: cm.url, rel: 'noopener', target: '_blank' }, 'posted comment') : null,
+      ['failed', 'needs_attention'].includes(cm.state) ? el('button', { type: 'button', class: 'secondary', 'data-retry-comment': t.id, onclick: async () => {
+        try { await api('retry-comment', { target_id: t.id }); flash('Comment retrying'); setTimeout(() => location.reload(), 600); } catch (err) { flash(problems(err)[0].message, true); }
+      } }, 'Retry comment') : null) : null;
+    // The field is built when the section is first opened, so a card without a comment stays as it was.
+    const box = el('details', { class: 'comment', 'data-comment': acc, open: text || cm ? true : null },
+      el('summary', {}, 'Comment under the post', el('span', { class: 'muted small' }, ` (up to ${rules.max})`)));
+    const fill = () => {
+      if (box.querySelector('[data-comment-text]')) return;
+      box.append(ta, el('div', { class: 'counter', 'data-comment-counter': acc }), links,
+        el('div', { class: 'warnings small', 'data-comment-warnings': acc }), el('div', { class: 'errors', 'data-comment-errors': acc }), status || '');
+      applyReport(lastReport);
+    };
+    if (box.open) fill();
+    else box.addEventListener('toggle', () => { if (box.open) fill(); }, { once: true });
+    return box;
+  }
+
+  function insertLink(acc, other) {
+    const snippet = '{link:' + other + '}';
+    const ta = targetsBox.querySelector(`textarea[data-comment-text="${CSS.escape(acc)}"]`);
+    const cur = state.comments[acc] || '';
+    const at = ta && document.activeElement === ta ? ta.selectionStart : cur.length;
+    const before = cur.slice(0, at);
+    const sep = before && !/\s$/.test(before) ? ' ' : '';
+    state.comments[acc] = before + sep + snippet + cur.slice(at);
+    if (ta) { ta.value = state.comments[acc]; ta.focus(); }
+    validateSoon();
+  }
+
+  // The comment as it will read: each link shown as the account it points to.
+  function commentPreview(text) {
+    const parts = [];
+    let last = 0;
+    for (const m of text.matchAll(/\{link:([A-Za-z0-9_-]+)\}/g)) {
+      parts.push(text.slice(last, m.index));
+      const a = accounts[m[1]] || Object.values(accounts).find((x) => x.connector === m[1] && state.selected.includes(x.id));
+      parts.push(el('span', { class: 'badge link' }, '→ ' + (a ? a.name : m[1]) + ' link'));
+      last = m.index + m[0].length;
+    }
+    parts.push(text.slice(last));
+    return parts;
+  }
+
   function renderPreviews() {
     for (const acc of state.selected) {
       const box = targetsBox.querySelector(`[data-preview="${CSS.escape(acc)}"]`);
@@ -283,6 +353,10 @@ document.addEventListener('DOMContentLoaded', () => {
       box.replaceChildren(el('div', { class: 'muted small' }, 'Preview'), ...parts.map((p) => el('div', { class: 'post' },
         p.text || el('span', { class: 'muted' }, '(no text)'),
         p.media.length ? el('div', { class: 'muted small' }, p.media.length + ' attached') : null)));
+      const ct = (state.comments[acc] || '').trim();
+      if (ct && connectors[accounts[acc].connector] && connectors[accounts[acc].connector].comments) {
+        box.append(el('div', { class: 'post reply', 'data-comment-preview': acc }, el('span', { class: 'muted small' }, '↳ '), ...commentPreview(ct)));
+      }
     }
   }
 
@@ -302,7 +376,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (state.own[acc]) t.parts = state.own[acc].map((p) => ({ text: p.text, media: p.media.map(clean) }));
       const o = state.options[acc];
       if (o && Object.keys(o).length) t.options = o;
-      if (t.parts || t.options) body.targets.push(t);
+      const ct = state.comments[acc];
+      if (ct && (ct.trim() || !commentLocked(acc)) && connectors[accounts[acc].connector].comments) t.comment = { text: ct };
+      if (t.parts || t.options || t.comment) body.targets.push(t);
     }
     if (state.postId) body.post_id = state.postId;
     return body;
@@ -324,8 +400,19 @@ document.addEventListener('DOMContentLoaded', () => {
         c.textContent = count ? `${count.length} / ${count.limit}` : '';
         c.classList.toggle('over', !!(count && count.length > count.limit));
       });
-      showErrors(box.querySelector('[data-errors]'), { errors: t ? t.problems : [] });
-      showErrors(box.querySelector('[data-warnings]'), { errors: (t && t.warnings) || [] });
+      const isComment = (p) => (p.path || '').startsWith(`targets[${acc}].comment`);
+      const probs = t ? t.problems : [];
+      const warns = (t && t.warnings) || [];
+      showErrors(box.querySelector('[data-errors]'), { errors: probs.filter((p) => !isComment(p)) });
+      showErrors(box.querySelector('[data-warnings]'), { errors: warns.filter((p) => !isComment(p)) });
+      const cc = box.querySelector('[data-comment-counter]');
+      if (cc) {
+        const count = t && t.comment_count;
+        cc.textContent = count ? `${count.length} / ${count.limit}` : '';
+        cc.classList.toggle('over', !!(count && count.length > count.limit));
+        showErrors(box.querySelector('[data-comment-errors]'), { errors: probs.filter(isComment) });
+        showErrors(box.querySelector('[data-comment-warnings]'), { errors: warns.filter(isComment) });
+      }
       insertButtons(acc, box.querySelector('[data-inserts]'), (t && t.inserts) || []);
     }
     // Problems not tied to one target (time, accounts) go above the buttons.

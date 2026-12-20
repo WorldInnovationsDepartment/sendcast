@@ -276,6 +276,17 @@ async fn send(req: reqwest::RequestBuilder) -> Result<Value, ConnectorError> {
         .map_err(|_| ConnectorError::unknown(format!("{NAME} sent an answer that is not JSON")))
 }
 
+/// The classified error of a refused answer to a request that makes something public.
+fn refusal(a: &super::errors::Answer) -> ConnectorError {
+    let header =
+        |k: &str| a.headers.get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<i64>().ok());
+    let retry_after = header("retry-after").map(|s| s.max(0) as u64).or_else(|| {
+        header("x-rate-limit-reset")
+            .map(|reset| (reset - chrono::Utc::now().timestamp()).clamp(1, 900) as u64)
+    });
+    explain(ConnectorError::from_status(NAME, a.status, &a.text, retry_after), a.status)
+}
+
 /// Name the app's access level or credits as the cause when X refuses for that reason.
 fn explain(mut e: ConnectorError, status: u16) -> ConnectorError {
     let m = e.message.to_lowercase();
@@ -512,6 +523,44 @@ impl Connector for X {
         let v = &account.settings["long_posts"];
         let long = v.as_bool().unwrap_or(v.as_str() == Some("true"));
         Count { length: count::weighted_length(text), limit: if long { count::LONG_MAX } else { count::MAX } }
+    }
+
+    fn comments(&self) -> Option<CommentRules> {
+        Some(CommentRules { max: count::MAX, counting: Counting::XWeighted })
+    }
+
+    /// A reply follows the account's limit, like the post (long posts with Premium).
+    fn count_comment(&self, text: &str, account: &AccountView) -> Count {
+        self.count(text, account)
+    }
+
+    fn check_comment(&self, _: &AccountView, _: &TargetContent, text: &str) -> (Vec<Problem>, Vec<Problem>) {
+        if !count::has_link(text) {
+            return (vec![], vec![]);
+        }
+        let w = Problem::new(
+            "x_link_price",
+            "X charges more for a reply with a link ($0.20 instead of $0.015 per post at the prices checked on 2026-12-05)",
+        )
+        .at("comment.text")
+        .hint(format!("This does not stop the reply. Current prices: {GUIDE}"));
+        (vec![], vec![w])
+    }
+
+    /// Reply to the post: to its last part, so a thread's reply comes after the whole thread.
+    async fn comment(&self, cx: &mut CommentCx) -> Result<Outcome, ConnectorError> {
+        let progress: Progress = serde_json::from_value(cx.post_progress.clone()).unwrap_or_default();
+        let to = progress.parts.last().map(|p| p.id.clone()).unwrap_or_else(|| cx.post_id.clone());
+        let body = json!({"text": cx.text, "reply": {"in_reply_to_tweet_id": to}});
+        let req = cx.http.post(self.url("tweets")).header("authorization", cx.bearer()?).json(&body);
+        cx.sending()?;
+        let answer = super::errors::send_creating(NAME, req).await?;
+        if !answer.ok() {
+            return Err(refusal(&answer));
+        }
+        let r = answer.json(NAME)?;
+        let id = r["data"]["id"].as_str().ok_or_else(|| missing("the reply's id"))?.to_string();
+        Ok(Outcome::Published { url: Some(post_url(cx.account.handle.as_deref(), &id)), id })
     }
 
     fn warnings(&self, _account: &AccountView, content: &TargetContent) -> Vec<Problem> {

@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::core::accounts;
 use crate::core::groups;
 use crate::core::time::to_rfc3339;
-use crate::core::validation::{Candidate, MediaRef, PartInput, TargetReport, validate_targets};
+use crate::core::validation::{Candidate, MediaRef, PartInput, TargetReport, validate_with_comments};
 use crate::error::{Error, Problem, Result};
 
 /// The nine target states.
@@ -80,6 +80,10 @@ pub struct TargetInput {
     /// Connector options (see `list-connectors` for each connector's options).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<Value>,
+    /// A comment the account posts under this post once it is published (X, LinkedIn, YouTube; see
+    /// `comments` in `list-connectors`). Its text may link to another account of the post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<crate::core::comments::CommentInput>,
 }
 
 /// The content and targets of a post.
@@ -142,6 +146,9 @@ pub struct Target {
     /// Connector progress (published thread parts, upload state).
     pub progress: Value,
     pub history: Vec<Attempt>,
+    /// The comment under the post, with its own state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<crate::core::comments::CommentView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -289,7 +296,9 @@ fn targets_of(app: &App, post_id: &str) -> Result<Vec<Target>> {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })?;
+        let comment = crate::core::comments::view(app, &id)?;
         out.push(Target {
+            comment,
             id,
             account_id,
             account_name,
@@ -502,6 +511,15 @@ pub fn resolve_candidates(app: &App, input: &PostInput) -> Result<Vec<Candidate>
         .collect())
 }
 
+/// Each account's comment text, by account id.
+pub fn comments_of(input: &PostInput) -> BTreeMap<String, String> {
+    input
+        .targets
+        .iter()
+        .filter_map(|t| t.comment.as_ref().map(|c| (t.account.clone(), c.text.clone())))
+        .collect()
+}
+
 pub fn shared_of(input: &PostInput) -> PartInput {
     PartInput { text: input.text.clone(), media: input.media.clone() }
 }
@@ -509,7 +527,8 @@ pub fn shared_of(input: &PostInput) -> PartInput {
 /// Validate without saving anything.
 pub async fn validate(app: &App, input: &PostInput, at: Option<i64>) -> Result<Vec<TargetReport>> {
     let candidates = resolve_candidates(app, input)?;
-    Ok(validate_targets(app, &shared_of(input), &candidates, at).await)
+    Ok(validate_with_comments(app, &shared_of(input), &candidates, &candidates, &comments_of(input), at)
+        .await)
 }
 
 struct Existing {
@@ -518,12 +537,16 @@ struct Existing {
     state: State,
     content: Option<String>,
     options: String,
+    comment: Option<String>,
+    comment_state: Option<String>,
 }
 
 fn existing_targets(app: &App, post_id: &str) -> Result<Vec<Existing>> {
     app.store.read(|c| {
-        let mut st =
-            c.prepare("SELECT id, account_id, state, content, options FROM targets WHERE post_id = ?1")?;
+        let mut st = c.prepare(
+            "SELECT t.id, t.account_id, t.state, t.content, t.options, c.text, c.state FROM targets t
+                       LEFT JOIN comments c ON c.target_id = t.id WHERE t.post_id = ?1",
+        )?;
         let rows = st
             .query_map([post_id], |r| {
                 Ok(Existing {
@@ -532,6 +555,8 @@ fn existing_targets(app: &App, post_id: &str) -> Result<Vec<Existing>> {
                     state: State::parse(&r.get::<_, String>(2)?),
                     content: r.get(3)?,
                     options: r.get(4)?,
+                    comment: r.get(5)?,
+                    comment_state: r.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -556,6 +581,7 @@ fn locked_error(app: &App, t: &Existing) -> Error {
 pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mode) -> Result<Saved> {
     let mut candidates = resolve_candidates(app, input)?;
     let shared = shared_of(input);
+    let comments = comments_of(input);
     let now = app.now();
     let publish_at = match mode {
         Mode::Draft(at) => at,
@@ -597,14 +623,52 @@ pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mod
         if changed || matches!(mode, Mode::Now) && matches!(e.state, State::Publishing | State::Processing) {
             return Err(locked_error(app, e));
         }
+        // A comment follows its own state: it can change until it is being posted.
+        let posted = matches!(e.comment_state.as_deref(), Some("posted" | "posting"));
+        if posted && comments.get(&c.account_id) != e.comment.as_ref() {
+            let name = accounts::name_of(app, &e.account_id).ok().flatten().map(|n| n.0).unwrap_or_default();
+            return Err(Error::conflict(
+                Problem::new(
+                    "comment_not_editable",
+                    format!(
+                        "The comment of {name} is {} and cannot be changed",
+                        e.comment_state.as_deref().unwrap_or("")
+                    ),
+                )
+                .at(format!("targets[{}].comment", e.account_id))
+                .hint("A posted comment stays as it is on the platform; edit or delete it there."),
+            ));
+        }
     }
+    // Comments of targets that cannot change any more, still to be posted: checked on their own.
+    let locked_comments: Vec<Candidate> = candidates
+        .iter()
+        .filter(|c| {
+            existing.iter().find(|e| e.account_id == c.account_id).is_some_and(|e| {
+                !e.state.editable() && !matches!(e.comment_state.as_deref(), Some("posted" | "posting"))
+            }) && comments.contains_key(&c.account_id)
+        })
+        .cloned()
+        .collect();
 
     let editable: Vec<Candidate> = candidates
         .iter()
         .filter(|c| existing.iter().find(|e| e.account_id == c.account_id).is_none_or(|e| e.state.editable()))
         .cloned()
         .collect();
-    let reports = validate_targets(app, &shared, &editable, publish_at).await;
+    // Links in comments may name any target of the post, editable or not.
+    let mut reports =
+        validate_with_comments(app, &shared, &editable, &candidates, &comments, publish_at).await;
+    for mut r in
+        validate_with_comments(app, &shared, &locked_comments, &candidates, &comments, publish_at).await
+    {
+        let prefix = format!("targets[{}].comment", r.account_id);
+        let mine = |p: &Problem| p.path.as_deref().is_some_and(|x| x.starts_with(&prefix));
+        r.problems.retain(mine);
+        r.warnings.retain(mine);
+        r.counts.clear();
+        reports.push(r);
+    }
     let problems: Vec<Problem> = reports.iter().flat_map(|r| r.problems.clone()).collect();
     if !matches!(mode, Mode::Draft(_)) && !problems.is_empty() {
         return Err(Error::invalid(problems));
@@ -654,6 +718,7 @@ pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mod
             let options = report.map(|r| r.options.clone()).unwrap_or_else(|| c.options.clone());
             let connector = report.map(|r| r.connector.clone()).unwrap_or_default();
             let content = c.own.as_ref().map(|p| json!({ "parts": p }).to_string());
+            let tid = c.target_id.clone().unwrap_or_else(|| crate::new_id("tgt"));
             match &c.target_id {
                 Some(tid) => {
                     tx.execute(
@@ -669,7 +734,7 @@ pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mod
                         "INSERT INTO targets (id, post_id, account_id, connector, state, content, options, due_at, updated_at)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
-                            crate::new_id("tgt"),
+                            tid,
                             post_id,
                             c.account_id,
                             connector,
@@ -681,6 +746,15 @@ pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mod
                         ],
                     )?;
                 }
+            }
+            crate::core::comments::store(tx, &tid, comments.get(&c.account_id).map(String::as_str), now)?;
+        }
+        // A comment added, changed or removed on a target that is already published or publishing.
+        for e in existing.iter().filter(|e| !e.state.editable()) {
+            let Some(c) = candidates.iter().find(|c| c.account_id == e.account_id) else { continue };
+            let text = comments.get(&c.account_id);
+            if text != e.comment.as_ref() {
+                crate::core::comments::store(tx, &e.id, text.map(String::as_str), now)?;
             }
         }
         tx.execute("DELETE FROM post_media WHERE post_id = ?1", [&post_id])?;
@@ -772,6 +846,8 @@ pub fn cancel_target(app: &App, target_id: &str) -> Result<Post> {
         )?;
         Ok(())
     })?;
+    // Comments that link to it are cancelled by the scheduler.
+    app.poke();
     get(app, &post_id)
 }
 
@@ -898,6 +974,7 @@ mod tests {
             account: b.clone(),
             parts: Some(vec![PartInput { text: "B".into(), media: vec![] }]),
             options: None,
+            comment: None,
         });
         let s = save(&app, None, &inp, Mode::Schedule(app.now() + 60)).await.unwrap();
         let ta = s.post.targets.iter().find(|t| t.account_id == a).unwrap();

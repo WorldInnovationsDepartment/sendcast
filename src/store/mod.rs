@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0003_upload_links.sql"),
     include_str!("migrations/0004_analytics.sql"),
     include_str!("migrations/0005_two_factor.sql"),
+    include_str!("migrations/0006_comments.sql"),
 ];
 
 /// Page cache per connection, in KiB (negative values are KiB for SQLite).
@@ -182,6 +183,41 @@ mod tests {
         let second: i64 =
             store.read(|c| Ok(c.query_row("SELECT second_factor FROM sessions", [], |r| r.get(0))?)).unwrap();
         assert_eq!(second, 0);
+    }
+
+    #[test]
+    fn comments_migration_adds_an_empty_table_and_keeps_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sendcast.db");
+        {
+            let mut conn = open_conn(&path, false).unwrap();
+            let tx = conn.transaction().unwrap();
+            for sql in &MIGRATIONS[..5] {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.pragma_update(None, "user_version", 5).unwrap();
+            tx.execute_batch(
+                "INSERT INTO accounts (id, connector, external_id, name, secret, created_at, updated_at)
+                     VALUES ('acc_1', 'x', 'u1', 'Me', x'00', 1, 1);
+                 INSERT INTO posts (id, content, created_at, updated_at) VALUES ('post_1', '{}', 1, 1);
+                 INSERT INTO targets (id, post_id, account_id, connector, state, result_id, updated_at)
+                     VALUES ('tgt_1', 'post_1', 'acc_1', 'x', 'published', '123', 1);",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.version().unwrap(), 6);
+        let (targets, comments): (i64, i64) = store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT COUNT(*) FROM targets), (SELECT COUNT(*) FROM comments)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!((targets, comments), (1, 0));
     }
 
     #[test]

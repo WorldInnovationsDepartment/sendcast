@@ -177,7 +177,8 @@ button.small, .button.small { min-height: 32px; padding: 0 var(--space-sm); font
 .badge { display: inline-flex; align-items: center; min-height: 22px; padding: 0 var(--space-2xs); border: var(--rule-hair) solid transparent; border-radius: var(--radius); font-size: var(--text-xs); line-height: 1; white-space: nowrap; color: var(--muted); }
 .badge.ok, .badge.published, .badge.connected { color: var(--ink); }
 .badge.failed, .badge.needs_attention, .badge.reconnect_required { color: var(--bad); border-color: var(--bad); }
-.badge.partial, .badge.publishing, .badge.processing, .badge.reconnect_soon, .badge.caution { color: var(--ink); border-color: var(--edge); border-style: dashed; }
+.badge.partial, .badge.publishing, .badge.processing, .badge.reconnect_soon, .badge.caution, .badge.posting, .badge.waiting { color: var(--ink); border-color: var(--edge); border-style: dashed; }
+.badge.posted { color: var(--ink); }
 
 /* ---- lists and ledgers */
 .para { margin: 0 0 var(--space-sm); max-width: 65ch; }
@@ -336,6 +337,15 @@ progress { width: 100%; accent-color: var(--ink); }
 .targets > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); padding: var(--space-2xs) 0; }
 .targets .acct { min-width: 0; overflow-wrap: anywhere; }
 .targets .reason { flex-basis: 100%; }
+.targets .comment-row { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); padding-left: var(--space-md); }
+.targets .comment-row::before { content: "\21B3"; color: var(--muted); }
+
+/* ---- comments under the published post (composer) */
+details.comment { margin-top: var(--space-xs); }
+details.comment textarea { width: 100%; }
+details.comment .row { flex-wrap: wrap; gap: var(--space-2xs); }
+.preview .post.reply { margin-left: var(--space-md); border-left: var(--rule-hair) solid var(--edge); padding-left: var(--space-xs); }
+.badge.link { color: var(--ink); border-color: var(--edge); }
 .sheets { display: none; }
 
 /* ---- phone */

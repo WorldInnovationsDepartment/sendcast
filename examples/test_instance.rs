@@ -16,6 +16,11 @@
 //! `--analytics` gives the first two `--accounts` tracked posts with numbers (one of them published
 //! by Sendcast, printed as `analytics_post`); `--linkedin` connects a LinkedIn account (`linkedin`)
 //! for the export import.
+//! `--comments` (with `--x` and `--site`) is for comments under published posts: X, LinkedIn,
+//! LinkedIn Page and YouTube publish and comment against stand-ins, the site is served by a
+//! stand-in host so its pages answer, and LinkedIn (`linkedin`), LinkedIn Page (`linkedin_page`)
+//! and YouTube (`youtube`) accounts are connected with the permission to comment. Each of those
+//! stand-ins answers `GET /_received`; their addresses are printed under `standins`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -61,12 +66,27 @@ async fn main() {
     let config = Config::from_map(&vars).unwrap();
     let github = sendcast::testing::github_site().await;
     let x_platform = sendcast::testing::Standin::start().await;
+    let comments = if args.iter().any(|a| a == "--comments") {
+        Some(CommentStandins::start(&x_platform).await)
+    } else {
+        None
+    };
     let mut connectors: Vec<Arc<dyn sendcast::connectors::Connector>> = vec![
         Arc::new(Fake::new(&platform.base)),
         Arc::new(sendcast::connectors::git_site::GitSite::new(&github.base)),
         Arc::new(sendcast::connectors::x::X::new(&x_platform.base, &x_platform.base)),
-        Arc::new(sendcast::connectors::linkedin::LinkedIn::default()),
     ];
+    match &comments {
+        Some(c) => {
+            use sendcast::connectors::{linkedin::LinkedIn, linkedin_page::LinkedInPage, youtube::YouTube};
+            let li = &c.linkedin.base;
+            connectors.push(Arc::new(LinkedIn::new(li, li).with_comments(true)));
+            connectors.push(Arc::new(LinkedInPage::new(li, li).with_comments(true)));
+            connectors
+                .push(Arc::new(YouTube::new(&c.youtube.base, sendcast::connectors::google::PIECE_UNIT)));
+        }
+        None => connectors.push(Arc::new(sendcast::connectors::linkedin::LinkedIn::default())),
+    }
     let catalogue = if args.iter().any(|a| a == "--catalogue") {
         let c = Catalogue::start().await;
         serve_received(&platform);
@@ -102,11 +122,19 @@ async fn main() {
         let new = sendcast::connectors::git_site::GitSite::new(&github.base)
             .connect_credentials(
                 &app.http,
-                &json!({"repository": "octo/site", "token": "ghp_test", "site_address": "https://site.example"}),
+                &json!({"repository": "octo/site", "token": "ghp_test", "site_address": comments.as_ref().map_or("https://site.example".to_string(), |c| c.site.base.clone())}),
             )
             .await
             .unwrap();
         let saved = sendcast::core::accounts::save_new(&app, "git_site", new).unwrap();
+        if comments.is_some() {
+            // Served from a local stand-in host; shown under the name a real site would have.
+            app.store
+                .write(|tx| {
+                    Ok(tx.execute("UPDATE accounts SET name = 'danylo.dev' WHERE id = ?1", [&saved[0].id])?)
+                })
+                .unwrap();
+        }
         ids.insert("site".to_string(), saved[0].id.clone());
     }
     if args.iter().any(|a| a == "--x") {
@@ -130,6 +158,15 @@ async fn main() {
             "mastodon": c.mastodon.base,
             "pinterest": c.pinterest.base,
             "facebook": c.facebook.base,
+        });
+    }
+    if let Some(c) = &comments {
+        ids.extend(c.connect(&app));
+        out["standins"] = json!({
+            "x": x_platform.base,
+            "linkedin": c.linkedin.base,
+            "youtube": c.youtube.base,
+            "site": c.site.base,
         });
     }
     if let Some(spec) = arg("--group") {
@@ -404,6 +441,124 @@ impl Catalogue {
         };
         ids.insert("facebook".to_string(), save_new(app, "facebook_page", vec![page]).unwrap()[0].id.clone());
         ids
+    }
+}
+
+/// Stand-ins for comments under published posts: X's posts and replies (on the X stand-in the
+/// instance already has), LinkedIn's posts and comments (members and Pages), YouTube's upload,
+/// processing and comment threads, and the host serving the site's built pages.
+struct CommentStandins {
+    linkedin: Standin,
+    youtube: Standin,
+    site: Standin,
+}
+
+impl CommentStandins {
+    async fn start(x: &Standin) -> CommentStandins {
+        let n = counter();
+        x.on("POST", "/2/tweets", move |_| {
+            Reply::json(201, json!({"data": {"id": format!("190{}", next(&n)), "text": "..."}}))
+        });
+        serve_received(x);
+
+        let linkedin = Standin::start().await;
+        let n = counter();
+        linkedin.on("POST", "/rest/posts", move |_| {
+            Reply::json(201, Value::Null).header("x-restli-id", &format!("urn:li:share:700{}", next(&n)))
+        });
+        let n = counter();
+        linkedin.on("POST", "/rest/socialActions/{}/comments", move |r| {
+            let object = r.json()["object"].as_str().unwrap_or_default().to_string();
+            let i = next(&n);
+            Reply::json(
+                201,
+                json!({"id": format!("66{i}"), "commentUrn": format!("urn:li:comment:({object},66{i})")}),
+            )
+            .header("x-restli-id", &format!("66{i}"))
+        });
+        serve_received(&linkedin);
+
+        let youtube = Standin::start().await;
+        youtube.on("POST", "/upload/youtube/v3/videos", |r| {
+            let host = r.headers["host"].clone();
+            Reply::json(200, Value::Null)
+                .header("location", &format!("http://{host}/upload/session/s1?upload_id=xyz"))
+        });
+        youtube.on("PUT", "/upload/session/s1", |_| {
+            Reply::json(201, json!({"id": "vid1", "status": {"uploadStatus": "uploaded"}}))
+        });
+        youtube.on("GET", "/youtube/v3/videos", |_| {
+            Reply::ok(
+                json!({"items": [{"id": "vid1", "processingDetails": {"processingStatus": "succeeded"}}]}),
+            )
+        });
+        let n = counter();
+        youtube.on("POST", "/youtube/v3/commentThreads", move |_| {
+            Reply::ok(json!({"id": format!("Ugx{}", next(&n))}))
+        });
+        serve_received(&youtube);
+
+        // The site's host: every built page answers.
+        let site = Standin::start().await;
+        site.on("GET", "/blog/*", |_| Reply::ok(json!({"page": "article"})));
+        serve_received(&site);
+        CommentStandins { linkedin, youtube, site }
+    }
+
+    /// LinkedIn, LinkedIn Page and YouTube accounts whose logins may comment.
+    fn connect(&self, app: &App) -> HashMap<String, String> {
+        use sendcast::connectors::NewAccount;
+        let account = |external_id: &str, name: &str, secret: Value, settings: Value| NewAccount {
+            external_id: external_id.into(),
+            name: name.into(),
+            handle: None,
+            picture: None,
+            secret,
+            expires_in: None,
+            has_refresh: false,
+            settings,
+        };
+        let save = |connector: &str, a: NewAccount| {
+            sendcast::core::accounts::save_new(app, connector, vec![a]).unwrap()[0].id.clone()
+        };
+        HashMap::from([
+            (
+                "linkedin".to_string(),
+                save(
+                    "linkedin",
+                    account(
+                        "li-person",
+                        "Danylo on LinkedIn",
+                        json!({"access_token": "li-at"}),
+                        json!({"granted": "openid profile w_member_social w_member_social_feed"}),
+                    ),
+                ),
+            ),
+            (
+                "linkedin_page".to_string(),
+                save(
+                    "linkedin_page",
+                    account(
+                        "12345",
+                        "Sendcast Page",
+                        json!({"access_token": "li-at"}),
+                        json!({"granted": "rw_organization_admin w_organization_social w_organization_social_feed"}),
+                    ),
+                ),
+            ),
+            (
+                "youtube".to_string(),
+                save(
+                    "youtube",
+                    account(
+                        "UC1",
+                        "Danylo on YouTube",
+                        json!({"access_token": "ya29.a", "refresh_token": "1//rt"}),
+                        json!({}),
+                    ),
+                ),
+            ),
+        ])
     }
 }
 
