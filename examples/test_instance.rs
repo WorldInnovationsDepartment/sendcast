@@ -52,6 +52,11 @@ async fn main() {
         ("SENDCAST_LISTEN".to_string(), addr.to_string()),
         ("SENDCAST_PUBLIC_URL".to_string(), url.clone()),
         ("SENDCAST_TIME_ZONE".to_string(), "Europe/Kyiv".to_string()),
+        // Off unless `--two-factor`, so the other browser tests sign in with the password alone.
+        (
+            "SENDCAST_TWO_FACTOR".to_string(),
+            if args.iter().any(|a| a == "--two-factor") { "on" } else { "off" }.to_string(),
+        ),
     ]);
     let config = Config::from_map(&vars).unwrap();
     let github = sendcast::testing::github_site().await;

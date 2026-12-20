@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Write once, post everywhere{% endblock %}
+{% block page %}welcome{% endblock %}
+{% block content %}
+<article class="legal">
+  {% include "mark.html" %}
+  <h1>Write once, post everywhere</h1>
+  <p>Sendcast is a social media scheduler for one person. You write a post once, choose the accounts it goes to and a time, and Sendcast publishes it to each of them: TikTok, YouTube, Instagram, LinkedIn, X, Threads, Mastodon, Bluesky and more. It then shows how each post did.</p>
+  <p>This site, {{ site }}, is a Sendcast instance run by {{ operator }}. It is open source software (AGPL-3.0) that runs on the operator's own computer, not a shared cloud service: <a href="https://github.com/WorldInnovationsDepartment/sendcast">the source code</a> is public.</p>
+
+  <h2>What it does with your accounts</h2>
+  <ol>
+    <li>You connect an account with the platform's own sign-in page. Sendcast keeps the access the platform grants, encrypted, on this instance.</li>
+    <li>When a post's time comes, Sendcast uploads its text and media to the accounts you chose, with the settings you chose. On TikTok you pick who can see the post and whether comments, duets and stitches are allowed, every time; nothing is posted without your choice.</li>
+    <li>It reads your account name and picture to show which account is which, and, where you turn it on, the numbers of your own posts (views, likes, comments).</li>
+    <li>It never sells, shares or uses your data for advertising. You can disconnect an account at any time.</li>
+  </ol>
+
+  <h2>Contact</h2>
+  <p>Questions, or a request to delete your data: {% include "contact.html" %}.</p>
+
+  <p class="actions">
+    <a class="button" href="/signin">Sign in</a>
+    <a class="button secondary" href="/privacy">Privacy policy</a>
+    <a class="button secondary" href="/terms">Terms of service</a>
+  </p>
+</article>
+{% endblock %}

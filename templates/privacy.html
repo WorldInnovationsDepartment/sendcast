@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Privacy policy{% endblock %}
+{% block page %}privacy{% endblock %}
+{% block content %}
+<article class="legal">
+  <h1>Privacy policy</h1>
+  <p class="hint">Last updated {{ updated }}</p>
+
+  <p>This policy covers the Sendcast instance at {{ site }} ("the service"), run by {{ operator }} ("the operator", "we"). Sendcast is a social media scheduler: it publishes posts that its user writes to the social media accounts that user connects, including TikTok. This policy says what data the service handles, why, where it is kept and how to have it deleted.</p>
+
+  <h2>Who uses the service</h2>
+  <p>The service has one owner, who signs in with a password. Only the owner, and people the owner lets connect their own accounts, use it. It is not a public sign-up service and is not meant for children under 13 (or the minimum age for the platform in your country).</p>
+
+  <h2>Data we handle</h2>
+  <ol>
+    <li><strong>Account connections.</strong> When you connect a social media account, the platform gives the service an access token and, where it offers one, a refresh token. They are stored encrypted (XChaCha20-Poly1305) on the operator's computer and used only to act for you as described below.</li>
+    <li><strong>Profile information.</strong> Your display name, username, profile picture address and account id, so the service can show which account a post goes to and link to the published post. From TikTok this comes from the <code>user.info.basic</code> and <code>user.info.profile</code> scopes.</li>
+    <li><strong>Posts and media.</strong> The text, photos and videos you write or upload, the accounts and times you choose, and the result of each publication (the post's id and address, or the platform's error).</li>
+    <li><strong>Post numbers.</strong> Where you turn analytics on for an account, the counts the platform reports for your own posts, such as views, likes, comments and shares.</li>
+    <li><strong>Technical data.</strong> A session cookie that keeps the owner signed in, and an operating log of what the service did (for example "published post 12 to TikTok"). There are no advertising or tracking cookies and no third-party analytics.</li>
+  </ol>
+
+  <h2>How we use it</h2>
+  <ol>
+    <li>To publish the posts you schedule, to the accounts you choose, with the settings you choose. For TikTok, the service uses the <code>video.publish</code> scope to upload your video or photos with your caption and the privacy level and interaction settings you selected for that post.</li>
+    <li>To show you your accounts, your scheduled and published posts and their numbers.</li>
+    <li>To keep the service working: renew access before it expires, retry when a platform is briefly unavailable, and never publish the same post twice.</li>
+  </ol>
+  <p>We do not sell your data, use it for advertising, use it to train AI models, or combine it with data from other sources.</p>
+
+  <h2>Who receives it</h2>
+  <p>Your data stays on the operator's computer. It is sent only to the platform you publish to, and only what that publication needs: for a TikTok post, your caption, media and settings go to TikTok. TikTok then handles them under <a href="https://www.tiktok.com/legal/privacy-policy">TikTok's privacy policy</a>. For TikTok photo posts, TikTok downloads the photos from this site through links that expire after two days. Traffic to this site may pass through the operator's network provider (such as a content delivery network) only to deliver it. We disclose data to authorities only when the law requires it.</p>
+
+  <h2>How long we keep it</h2>
+  <ol>
+    <li>Uploaded media is deleted automatically some days after its last use (30 by default).</li>
+    <li>When you disconnect an account, its tokens are erased at once and its scheduled posts are cancelled. The record of posts already published stays until you ask us to delete it.</li>
+    <li>You can also revoke the service's access from the platform itself: on TikTok, under Settings and privacy, Security, Manage app permissions.</li>
+  </ol>
+
+  <h2>Your rights</h2>
+  <p>You can ask to see, correct, export or delete the data the service holds about you, and you can withdraw your consent at any time by disconnecting your account. Write to {% include "contact.html" %}; we answer within 30 days. If you are in the European Economic Area or the United Kingdom you may also complain to your data protection authority.</p>
+
+  <h2>Security</h2>
+  <p>The service runs on the operator's own hardware, is reached over HTTPS, keeps tokens encrypted at rest and lets in only the owner's password-protected session or API tokens the owner created. No system is perfectly secure; if a breach affects your data we will tell you without undue delay.</p>
+
+  <h2>Changes</h2>
+  <p>When this policy changes, the new version appears on this page with a new date.</p>
+
+  <h2>Contact</h2>
+  <p>{{ operator }}: {% include "contact.html" %}.</p>
+</article>
+{% endblock %}

@@ -1436,6 +1436,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1890,6 +1896,7 @@ dependencies = [
  "hex",
  "k256",
  "pulldown-cmark",
+ "qrcodegen",
  "quick-xml",
  "rand 0.8.8",
  "reqwest",
@@ -1901,6 +1908,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "serde_yaml_ng",
+ "sha1",
  "sha2 0.10.9",
  "tempfile",
  "thiserror",

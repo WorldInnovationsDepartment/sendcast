@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Terms of service{% endblock %}
+{% block page %}terms{% endblock %}
+{% block content %}
+<article class="legal">
+  <h1>Terms of service</h1>
+  <p class="hint">Last updated {{ updated }}</p>
+
+  <p>These terms apply to the Sendcast instance at {{ site }} ("the service"), run by {{ operator }} ("the operator", "we"). By connecting an account or using the service you accept them. If you do not accept them, do not use the service.</p>
+
+  <h2>What the service does</h2>
+  <p>Sendcast schedules and publishes posts you write to social media accounts you connect, such as TikTok, YouTube, Instagram and LinkedIn, and shows how those posts did. It acts only on your instruction: it publishes what you scheduled, where and when you chose.</p>
+
+  <h2>Your account and your content</h2>
+  <ol>
+    <li>You may connect only accounts you own or are allowed to manage.</li>
+    <li>You keep all rights to your content. You give the service only the permission it needs to store your content and send it to the platforms you choose.</li>
+    <li>You are responsible for what you publish. Do not use the service to post content that is unlawful, infringes others' rights, is spam, or breaks the rules of the platform it goes to.</li>
+    <li>Keep your password and API tokens secret; actions taken with them count as yours.</li>
+  </ol>
+
+  <h2>Third-party platforms</h2>
+  <p>Each platform you publish to has its own terms, and they apply to your use of it through the service. For TikTok these are <a href="https://www.tiktok.com/legal/terms-of-service">TikTok's Terms of Service</a> and <a href="https://www.tiktok.com/community-guidelines">Community Guidelines</a>. Platforms decide on their own whether and how your posts appear, and may limit, change or end their programming interfaces. The service is not made, endorsed or sponsored by TikTok or any other platform.</p>
+
+  <h2>Acceptable use</h2>
+  <p>Do not try to break into the service, overload it, reach data that is not yours, or use it to get around a platform's limits, such as posting limits or content rules.</p>
+
+  <h2>Availability</h2>
+  <p>The service runs on the operator's own hardware and is offered as it is, without any guarantee that it is always available or free of errors. A scheduled post can be late or fail, for example when a platform refuses it or the instance is offline; the service shows you when that happens.</p>
+
+  <h2>Liability</h2>
+  <p>To the extent the law allows, the operator is not liable for indirect or consequential losses, lost profits or lost data arising from use of the service. Nothing in these terms limits liability that cannot be limited by law.</p>
+
+  <h2>Ending use</h2>
+  <p>You can stop at any time by disconnecting your accounts and asking us to delete your data, as described in the <a href="/privacy">privacy policy</a>. We may suspend access that breaks these terms.</p>
+
+  <h2>Software licence</h2>
+  <p>Sendcast is free software under the <a href="https://github.com/WorldInnovationsDepartment/sendcast/blob/main/LICENSE">GNU Affero General Public License, version 3</a>. That licence, not these terms, governs copying and changing the software itself.</p>
+
+  <h2>Changes</h2>
+  <p>We may update these terms; the new version appears on this page with a new date. Using the service after a change means you accept it.</p>
+
+  <h2>Contact</h2>
+  <p>{{ operator }}: {% include "contact.html" %}.</p>
+</article>
+{% endblock %}

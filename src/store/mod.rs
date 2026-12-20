@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0002_pending_logins.sql"),
     include_str!("migrations/0003_upload_links.sql"),
     include_str!("migrations/0004_analytics.sql"),
+    include_str!("migrations/0005_two_factor.sql"),
 ];
 
 /// Page cache per connection, in KiB (negative values are KiB for SQLite).
@@ -161,6 +162,29 @@ mod tests {
     }
 
     #[test]
+    fn sessions_from_before_two_step_sign_in_need_the_second_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sendcast.db");
+        {
+            let mut conn = open_conn(&path, false).unwrap();
+            let tx = conn.transaction().unwrap();
+            for sql in &MIGRATIONS[..4] {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.pragma_update(None, "user_version", 4).unwrap();
+            tx.execute_batch(
+                "INSERT INTO sessions (hash, created_at, expires_at) VALUES ('h', 1, 99999999999);",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let second: i64 =
+            store.read(|c| Ok(c.query_row("SELECT second_factor FROM sessions", [], |r| r.get(0))?)).unwrap();
+        assert_eq!(second, 0);
+    }
+
+    #[test]
     fn analytics_migration_keeps_existing_posts_and_accounts() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sendcast.db");
@@ -183,7 +207,7 @@ mod tests {
             tx.commit().unwrap();
         }
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.version().unwrap(), 4);
+        assert_eq!(store.version().unwrap(), MIGRATIONS.len() as i64);
         let (acc, post, result): (String, String, String) = store
             .read(|c| {
                 Ok(c.query_row(

@@ -68,7 +68,7 @@ curl -fsSL https://raw.githubusercontent.com/WorldInnovationsDepartment/sendcast
 
 It prints its plan, installs Sendcast for your user, starts it at boot, and prints a one-time setup link.
 
-1. **Open the link and choose a password.** Sendcast listens on `127.0.0.1:8484` only. From your laptop, tunnel to it with `ssh -L 8484:127.0.0.1:8484 <machine>`, or put it on your private network with [Tailscale Serve](docs/install.md#reach-it-from-your-phone-and-laptop-tailscale-serve). Lost the link? Run `sendcast setup-link`.
+1. **Open the link, choose a password and scan the QR code** with an authenticator app (two-step sign-in is on by default). Sendcast listens on `127.0.0.1:8484` only. From your laptop, tunnel to it with `ssh -L 8484:127.0.0.1:8484 <machine>`, or put it on your private network with [Tailscale Serve](docs/install.md#reach-it-from-your-phone-and-laptop-tailscale-serve). Lost the link? Run `sendcast setup-link`.
 2. **Accounts → Connect.** Follow the steps for each platform; [the guides](docs/connectors/README.md) list what you need first.
 3. **Write.** Pick accounts or a group, write, attach media, choose a time, schedule.
 

@@ -90,8 +90,58 @@ Tailscale Serve gives the instance an `https` address that only your own devices
    sudo journalctl -u sendcast -n 5    # a fresh setup link with the https address
    ```
 
-5. Open the setup link on any device on the tailnet and choose your password.
+5. Open the setup link on any device on the tailnet and choose your password. Then scan the QR code with an authenticator app (Google Authenticator, 1Password, Authy and others) and type its 6-digit code: two-step sign-in is on by default, and every later sign-in asks for a code. Lost the phone? `sendcast reset-two-factor` on the machine removes it, and the next sign-in shows a new QR code.
 6. On your laptop, point the CLI and MCP clients at the same address: `SENDCAST_URL=https://<machine>.<tailnet>.ts.net`, with an API token in `~/.config/sendcast/token`. See [the CLI](cli.md#local-and-remote-mode) and [the MCP server](mcp.md).
+
+## A public address for platform reviews: Cloudflare Tunnel
+
+TikTok, and other platforms with an app review, need more than a private address: a public website with a privacy policy and terms of service, all on a domain you verified, and an `https` address their servers can download photos from. Sendcast serves the pages itself, open to everyone:
+
+| Page | What it is |
+|---|---|
+| `/about` | The front page: what Sendcast is, what it does with connected accounts, and links to sign in, the privacy policy and the terms. `/` shows the same page to anyone not signed in |
+| `/privacy` | The privacy policy |
+| `/terms` | The terms of service |
+
+Name yourself and a contact address on them, in the settings file:
+
+```sh
+cat >> ~/.config/sendcast/env <<'ENV'
+SENDCAST_OPERATOR=Your Name
+SENDCAST_CONTACT=you@example.com
+ENV
+```
+
+A Cloudflare Tunnel puts the instance on a subdomain of a domain whose DNS is on Cloudflare, with no open port on your router. The machine connects out to Cloudflare; Sendcast keeps listening on `127.0.0.1`.
+
+1. In the Cloudflare dashboard open **Zero Trust → Networks → Tunnels → Create a tunnel**, choose **Cloudflared**, and name it (for example `sendcast-pi`).
+2. Install the connector with the command the dashboard shows. On a 64-bit Raspberry Pi OS:
+
+   ```sh
+   curl -fsSLo cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64.deb
+   sudo dpkg -i cloudflared.deb
+   sudo cloudflared service install <token from the dashboard>
+   ```
+
+3. Add a **public hostname**: subdomain `sendcast`, your domain, service type `HTTP`, URL `127.0.0.1:8484`. Cloudflare creates the DNS record itself: a proxied `CNAME` from `sendcast` to `<tunnel id>.cfargotunnel.com`. Do not add an `A` record for it.
+4. Set the public address and restart:
+
+   ```sh
+   echo 'SENDCAST_PUBLIC_URL=https://sendcast.example.com' >> ~/.config/sendcast/env
+   systemctl --user restart sendcast
+   curl -fsS https://sendcast.example.com/privacy | head -5
+   ```
+
+5. Guard everything but the public pages with **Cloudflare Access** (Zero Trust → Access → Applications), so strangers never reach the sign-in page at all (see [the security limits](security.md)):
+   1. A self-hosted application for `sendcast.example.com` (no path) with an **Allow** policy for your own email address. Sendcast's own two-step sign-in still applies behind it.
+   2. A second self-hosted application with a **Bypass** policy for **Everyone**, whose destinations are the paths `about`, `privacy`, `terms`, `static/*`, `favicon.ico` and `public/media/*`. The most specific path wins, so these stay public.
+   3. If agents use upload links (`sendcast mcp`, see [the MCP server](mcp.md)), add `api/v1/media/upload/link/*` to the bypass: each link carries its own single-use token. Point the CLI and MCP clients at your Tailscale address, or create an Access service token for them.
+
+   With Access, `/` asks for your Cloudflare sign-in, so give platforms `/about` as the website address.
+
+6. Keep **Bot Fight Mode** off for the domain (Security → Bots), or skip it for `/public/media/`: platforms download photos from there with automated requests, and a challenge page makes those downloads fail.
+
+`sudo cloudflared service uninstall` removes the connector; delete the tunnel and its DNS record in the dashboard.
 
 ## Container
 
