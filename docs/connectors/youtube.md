@@ -53,6 +53,10 @@ Every public or unlisted target carries a warning (it does not stop scheduling):
 
 **Errors.** Every error carries YouTube's own message and reason. `401` and missing permissions are credentials errors (Sendcast renews access once, then shows "reconnect"). `rateLimitExceeded` and `5xx` answers are temporary; an interrupted piece is temporary too, because the session can always be asked where to continue. `quotaExceeded` and `uploadLimitExceeded` fail the target with a note that the quota renews at midnight Pacific time. `uploadStatus: rejected` fails it with YouTube's rejection reason. Renewal is described in [google.md](google.md).
 
+## Comments
+
+A video or Short can carry a comment (`targets[].comment.text`, up to 10,000 characters), posted as a top-level comment once the video is published (`commentThreads.insert`, with the `youtube.force-ssl` permission Sendcast already asks for). Sendcast waits while YouTube is still processing the video. YouTube takes no comments on videos made for kids or on private videos, so such a comment is refused at validation. If comments are turned off for the video, the comment fails with the setting to change in YouTube Studio. The comment's address is the video's address with `&lc=<comment id>`.
+
 ## Analytics
 
 Sendcast collects your channel's numbers automatically when the login granted read-only YouTube Analytics (`yt-analytics.readonly`). A channel connected before Sendcast asked for it, or with that box unticked on Google's screen, keeps publishing; its page says "reconnect to collect analytics". Connect it again and leave every box ticked. The Google project also needs the **YouTube Analytics API** enabled.

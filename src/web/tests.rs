@@ -1200,3 +1200,53 @@ fn two_step_sign_in_is_on_unless_turned_off() {
     let bad = std::collections::HashMap::from([("SENDCAST_TWO_FACTOR".to_string(), "maybe".to_string())]);
     assert_eq!(crate::config::Config::from_map(&bad).unwrap_err().var, "SENDCAST_TWO_FACTOR");
 }
+
+#[tokio::test]
+async fn the_list_shows_a_comment_with_its_state_and_a_retry_button() {
+    let (app, _d) = test_app().await;
+    let base = serve(app.clone()).await;
+    let session = signed_in(&app).await;
+    let post = published_post(&app, 60).await;
+    let target: String = app
+        .store
+        .read(|c| Ok(c.query_row("SELECT id FROM targets WHERE post_id = ?1", [&post], |r| r.get(0))?))
+        .unwrap();
+    app.store
+        .write(|tx| {
+            crate::core::comments::store(tx, &target, Some("Full story: {link:fake}"), app.now())?;
+            tx.execute(
+                "UPDATE comments SET state = 'failed', reason = 'Fake answered 400: comments are closed' WHERE target_id = ?1",
+                [&target],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let html = client()
+        .get(format!("{base}/calendar?view=list"))
+        .header("cookie", &session)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains("data-comment-state=\"failed\""), "{html}");
+    assert!(html.contains("comment failed"));
+    assert!(html.contains(&format!("data-op=\"retry-comment\" data-target-id=\"{target}\"")));
+    assert!(html.contains("comments are closed"));
+
+    // The composer is told which connectors take comments.
+    let compose = client()
+        .get(format!("{base}/compose/{post}"))
+        .header("cookie", &session)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        compose.contains("\"comments\":{\"counting\":\"chars\",\"max\":200}"),
+        "the fake connector's rules"
+    );
+}

@@ -440,6 +440,23 @@ impl Connector for Fake {
         p.media.is_empty() && p.parts.is_empty()
     }
 
+    fn comments(&self) -> Option<CommentRules> {
+        Some(CommentRules { max: 200, counting: Counting::Chars })
+    }
+
+    async fn comment(&self, cx: &mut CommentCx) -> Result<Outcome, ConnectorError> {
+        let auth = cx.bearer()?;
+        let url = format!("{}/posts/{}/comments", self.base, cx.post_id);
+        cx.sending()?;
+        let r =
+            send_json(NAME, cx.http.post(url).header("authorization", &auth).json(&json!({"text": cx.text})))
+                .await?;
+        Ok(Outcome::Published {
+            id: r["id"].as_str().unwrap_or_default().into(),
+            url: r["url"].as_str().map(String::from),
+        })
+    }
+
     fn published_partly(&self, progress: &Value) -> bool {
         let p: Progress = serde_json::from_value(progress.clone()).unwrap_or_default();
         !p.parts.is_empty()

@@ -70,6 +70,10 @@ Sendcast never splits text into parts on its own. A thread is the parts you writ
 
 **Rate limits.** X's `x-rate-limit-reset` header tells Sendcast when to retry a `429`.
 
+## Comments
+
+A target can carry a comment (`targets[].comment.text`); Sendcast posts it as a reply once the post is published. A thread's reply goes under its last part, so it reads after the whole thread. The reply follows the same limit as a post (280, or 25,000 with long posts) and the same counting; a `{link:…}` to another account counts as 23 characters, as X counts every link. A reply with a link costs more on X, like a post with one: Sendcast warns about it at `comment.text`. If X's answer is lost after the reply was sent, the comment needs attention instead of being sent again (X refuses the same text twice).
+
 ## Access and prices
 
 X sells API access per request, and X sets the prices. At the time of checking, X's pricing page listed:

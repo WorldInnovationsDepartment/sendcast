@@ -283,6 +283,13 @@ pub async fn fake_platform() -> Standin {
             json!({"id": format!("p{}", *n), "url": format!("https://fake.example/p{}", *n), "echo": body}),
         )
     });
+    let comments = Arc::new(Mutex::new(0u32));
+    s.on("POST", "/posts/{}/comments", move |r| {
+        let mut n = comments.lock().unwrap();
+        *n += 1;
+        let post = r.path.split('/').nth(2).unwrap_or_default().to_string();
+        Reply::json(201, json!({"id": format!("c{}", *n), "url": format!("https://fake.example/{post}#c{}", *n), "echo": r.json()}))
+    });
     let media_counter = Arc::new(Mutex::new(0u32));
     s.on("POST", "/media", move |r| {
         let mut n = media_counter.lock().unwrap();

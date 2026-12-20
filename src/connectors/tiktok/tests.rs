@@ -395,6 +395,7 @@ async fn daily_limit_is_temporary_with_tiktoks_message() {
             account: acc,
             parts: None,
             options: Some(json!({"privacy_level": "SELF_ONLY"})),
+            comment: None,
         }],
         ..Default::default()
     };

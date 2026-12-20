@@ -45,6 +45,16 @@ Uploads are invisible on LinkedIn until a post refers to them. A restart in the 
 
 Every request carries `LinkedIn-Version: 202611` and `X-Restli-Protocol-Version: 2.0.0`.
 
+## Comments
+
+A target can carry a comment (`targets[].comment.text`, up to 1,250 characters) posted under the post once it is published (`POST /rest/socialActions/{post URN}/comments`, with the member as actor). LinkedIn allows comments only with the permission `w_member_social_feed`, which comes with the **Community Management API** product, not with "Share on LinkedIn":
+
+1. Add the Community Management API product to your app (LinkedIn reviews the request).
+2. Start Sendcast with `SENDCAST_LINKEDIN_COMMENTS=1`: logins then also ask for `w_member_social_feed` (and `w_organization_social_feed` for Pages). Without the product LinkedIn refuses a login asking for it, so the setting is off by default.
+3. Connect the account again. Sendcast records what LinkedIn granted, and a comment on an account without the permission is refused at validation (`linkedin_comment_permission`).
+
+The comment's address is the post's address with `?commentUrn=…`.
+
 ## Analytics
 
 LinkedIn's API gives a personal profile's post numbers only to developer apps approved for its Community Management program, and it cannot list a person's posts at all. Sendcast therefore takes LinkedIn's own export instead of collecting numbers itself.

@@ -94,6 +94,8 @@ impl Scheduler {
         let now = app.now();
         let mut tasks = vec![];
         expire_leases(app, now)?;
+        crate::core::comments::expire_leases(app, now)?;
+        crate::core::comments::promote(app, now)?;
         crate::core::oauth::purge_pending(app, now)?;
         self.refresh_due(now).await;
         if cleanup_due(app, now)? {
@@ -121,6 +123,17 @@ impl Scheduler {
             let app = app.clone();
             tasks.push(tokio::spawn(async move {
                 run_target(&app, &id, job).await;
+                drop(permit);
+                app.poke();
+            }));
+        }
+        // Comments share the publishing slots, after the targets.
+        for id in crate::core::comments::due(app, now)? {
+            let Ok(permit) = self.slots.clone().try_acquire_owned() else { break };
+            let Some(token) = crate::core::comments::claim(app, &id, now)? else { continue };
+            let app = app.clone();
+            tasks.push(tokio::spawn(async move {
+                crate::core::comments::run_claimed(&app, &id, &token).await;
                 drop(permit);
                 app.poke();
             }));
@@ -225,7 +238,12 @@ pub fn next_wake(app: &App) -> crate::Result<Option<i64>> {
             c.query_row("SELECT MIN(expires_at) + 1 FROM pending_logins", [], |r| r.get(0))?;
         Ok([targets, leases, refresh, cleanup, pending].into_iter().flatten().min())
     })
-    .and_then(|t| Ok([t, crate::analytics::collect::next_due(app)?].into_iter().flatten().min()))
+    .and_then(|t| {
+        Ok([t, crate::analytics::collect::next_due(app)?, crate::core::comments::next_wake(app)?]
+            .into_iter()
+            .flatten()
+            .min())
+    })
 }
 
 fn cleanup_due(app: &App, now: i64) -> crate::Result<bool> {

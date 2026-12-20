@@ -490,6 +490,10 @@ pub fn all() -> Vec<Op> {
                                 account: t.account_id.clone(),
                                 parts: t.parts.clone(),
                                 options: Some(t.options.clone()),
+                                comment: t
+                                    .comment
+                                    .as_ref()
+                                    .map(|c| crate::core::comments::CommentInput { text: c.text.clone() }),
                             })
                             .collect(),
                     };
@@ -536,6 +540,15 @@ pub fn all() -> Vec<Op> {
             true,
             json!({"target_id": "tgt_123"}),
             |app: Arc<App>, i: TargetId| async move { posts::retry_target(&app, &i.target_id) },
+        ),
+        op(
+            "posts",
+            "retry-comment",
+            "Post a failed or needs-attention comment again",
+            "Starts over with fresh attempts; the comment waits again if a post it links to is not published. Check the post first when the comment needs attention: it may already be there.",
+            true,
+            json!({"target_id": "tgt_123"}),
+            |app: Arc<App>, i: TargetId| async move { crate::core::comments::retry(&app, &i.target_id) },
         ),
         op(
             "posts",

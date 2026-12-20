@@ -85,6 +85,8 @@ pub const ACTIONS: &[(&str, Option<&str>)] = &[
     ("compose: cancel one target", Some("cancel-target")),
     ("calendar: list posts", Some("list-posts")),
     ("calendar: retry a target", Some("retry-target")),
+    ("calendar: retry a comment", Some("retry-comment")),
+    ("compose: retry a comment", Some("retry-comment")),
     ("home: list attention", Some("list-attention")),
     ("accounts: list", Some("list-accounts")),
     ("accounts: check", Some("check-account")),
@@ -1465,7 +1467,7 @@ async fn compose(
     let boot = json!({
         "accounts": accounts::list(&app).unwrap_or_default(),
         "groups": groups::list(&app).unwrap_or_default(),
-        "connectors": app.registry.all().iter().map(|c| c.descriptor()).collect::<Vec<_>>(),
+        "connectors": app.registry.all().iter().map(|c| crate::connectors::Declaration::of(c.as_ref())).collect::<Vec<_>>(),
         "post": post,
         "media": media,
         "time_zone": tz.name(),
@@ -1518,6 +1520,12 @@ struct TargetRow {
     reason: String,
     url: String,
     retry: bool,
+    /// The comment under the post: its state word, label, reason and address ("" when none).
+    comment_state: String,
+    comment_label: String,
+    comment_reason: String,
+    comment_url: String,
+    comment_retry: bool,
 }
 
 struct ListPost {
@@ -1741,6 +1749,25 @@ async fn calendar(
                         reason: t.reason.clone().unwrap_or_default(),
                         url: t.url.clone().unwrap_or_default(),
                         retry: matches!(t.state, TState::Failed | TState::NeedsAttention | TState::Partial),
+                        comment_state: t
+                            .comment
+                            .as_ref()
+                            .map(|c| c.state.as_str().to_string())
+                            .unwrap_or_default(),
+                        comment_label: t
+                            .comment
+                            .as_ref()
+                            .map(|c| format!("comment {}", c.state.as_str().replace('_', " ")))
+                            .unwrap_or_default(),
+                        comment_reason: t.comment.as_ref().and_then(|c| c.reason.clone()).unwrap_or_default(),
+                        comment_url: t.comment.as_ref().and_then(|c| c.url.clone()).unwrap_or_default(),
+                        comment_retry: t.comment.as_ref().is_some_and(|c| {
+                            matches!(
+                                c.state,
+                                crate::core::comments::CommentState::Failed
+                                    | crate::core::comments::CommentState::NeedsAttention
+                            )
+                        }),
                     }
                 })
                 .collect(),

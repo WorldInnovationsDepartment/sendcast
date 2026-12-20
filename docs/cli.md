@@ -51,6 +51,7 @@
 | `cancel-post` | Cancel every target of a post that has not started |
 | `cancel-target` | Cancel one target that has not started |
 | `retry-target` | Publish a failed, partial or needs-attention target again |
+| `retry-comment` | Post a failed or needs-attention comment again, with fresh attempts |
 | `get-post` | Show a post with its targets, their states and history |
 | `list-posts` | List posts, newest first, optionally by time, account, group or state |
 | `list-attention` | List targets that failed or need attention, and accounts to reconnect |

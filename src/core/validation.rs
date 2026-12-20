@@ -11,6 +11,7 @@ use crate::connectors::{
     AccountView, Connector, Count, Descriptor, MediaFile, Part, TargetContent, ValidateCx,
 };
 use crate::core::accounts;
+use crate::core::comments::{Peer, assumed_link, link_problems, links, substitute};
 use crate::error::Problem;
 use crate::media::MediaKind;
 
@@ -61,6 +62,9 @@ pub struct TargetReport {
     /// Notes that do not stop publishing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<Problem>,
+    /// Counted length and limit of the comment, links counted at their assumed length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_count: Option<Count>,
 }
 
 impl TargetReport {
@@ -119,14 +123,42 @@ pub async fn validate_targets(
     candidates: &[Candidate],
     publish_at: Option<i64>,
 ) -> Vec<TargetReport> {
+    validate_with_comments(app, shared, candidates, candidates, &Default::default(), publish_at).await
+}
+
+/// Validate `check`, with each account's comment from `comments`. Links in comments may name any
+/// target in `all` (the whole post, `check` being only its editable targets).
+pub async fn validate_with_comments(
+    app: &App,
+    shared: &PartInput,
+    check: &[Candidate],
+    all: &[Candidate],
+    comments: &std::collections::BTreeMap<String, String>,
+    publish_at: Option<i64>,
+) -> Vec<TargetReport> {
+    let peers: Vec<Peer> = all
+        .iter()
+        .filter_map(|c| {
+            let (name, connector) = accounts::name_of(app, &c.account_id).ok().flatten()?;
+            Some(Peer { account_id: c.account_id.clone(), connector, name })
+        })
+        .collect();
     let mut reports = vec![];
-    for c in candidates {
-        reports.push(validate_one(app, shared, c, publish_at).await);
+    for c in check {
+        let comment = comments.get(&c.account_id).map(String::as_str);
+        reports.push(validate_one(app, shared, c, comment, &peers, publish_at).await);
     }
     reports
 }
 
-async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: Option<i64>) -> TargetReport {
+async fn validate_one(
+    app: &App,
+    shared: &PartInput,
+    c: &Candidate,
+    comment: Option<&str>,
+    peers: &[Peer],
+    publish_at: Option<i64>,
+) -> TargetReport {
     let prefix = format!("targets[{}]", c.account_id);
     let mut problems = vec![];
     let account = match accounts::get(app, &c.account_id) {
@@ -140,6 +172,7 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
                 options: c.options.clone(),
                 inserts: vec![],
                 warnings: vec![],
+                comment_count: None,
                 problems: vec![
                     Problem::new(
                         "unknown_account",
@@ -160,6 +193,7 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
             options: c.options.clone(),
             inserts: vec![],
             warnings: vec![],
+            comment_count: None,
             problems: vec![
                 Problem::new(
                     "unknown_connector",
@@ -195,6 +229,20 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
     content.options = opts;
 
     let counts = declaration_checks(&connector, &d, &view, &content, &mut problems, &prefix);
+    for (i, part) in content.parts.iter().enumerate() {
+        if !links(&part.text).is_empty() {
+            problems.push(
+                Problem::new(
+                    "link_outside_comment",
+                    "{link:…} is filled in only in a comment, not in the post's text",
+                )
+                .at(format!("{prefix}.parts[{i}].text"))
+                .hint(
+                    "Move it to this account's comment, which is posted once the linked post is published.",
+                ),
+            );
+        }
+    }
     if !d.media.public_links.is_empty() && !app.media_links().available() {
         problems.extend(public_link_problems(&d, &content, &prefix));
     }
@@ -222,7 +270,15 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
     let mut warnings: Vec<Problem> =
         connector.warnings(&view, &content).into_iter().map(|w| w.under(&prefix)).collect();
     warnings.extend(unchecked);
+    let comment_count = comment.and_then(|text| {
+        let (count, p, w) =
+            comment_checks(app, connector.as_ref(), &d, &view, &content, text, &account.id, peers);
+        problems.extend(p.into_iter().map(|p| p.under(&prefix)));
+        warnings.extend(w.into_iter().map(|w| w.under(&prefix)));
+        count
+    });
     TargetReport {
+        comment_count,
         account_id: account.id,
         account_name: account.name,
         connector: d.id,
@@ -232,6 +288,82 @@ async fn validate_one(app: &App, shared: &PartInput, c: &Candidate, publish_at: 
         inserts,
         warnings,
     }
+}
+
+/// The comment's count, problems and warnings, paths relative to the target.
+#[allow(clippy::too_many_arguments)]
+fn comment_checks(
+    app: &App,
+    connector: &dyn Connector,
+    d: &Descriptor,
+    view: &AccountView,
+    content: &TargetContent,
+    text: &str,
+    own: &str,
+    peers: &[Peer],
+) -> (Option<Count>, Vec<Problem>, Vec<Problem>) {
+    let Some(rules) = connector.comments() else {
+        let takers: Vec<String> = app
+            .registry
+            .all()
+            .iter()
+            .filter(|c| c.comments().is_some())
+            .map(|c| c.descriptor().name)
+            .collect();
+        return (
+            None,
+            vec![
+                Problem::new(
+                    "comments_not_supported",
+                    format!("{} does not take a comment under the post", d.name),
+                )
+                .at("comment")
+                .hint(format!("Remove the comment. Comments can be posted on: {}.", takers.join(", "))),
+            ],
+            vec![],
+        );
+    };
+    if text.trim().is_empty() {
+        return (
+            None,
+            vec![
+                Problem::new("comment_empty", "A comment needs text")
+                    .at("comment.text")
+                    .hint("Write the comment, or leave the comment out."),
+            ],
+            vec![],
+        );
+    }
+    let mut problems = link_problems(text, own, peers);
+    if text.matches("{link:").count() > links(text).len() {
+        problems.push(
+            Problem::new("comment_link_malformed", "A {link:…} in the comment is not written as a link")
+                .at("comment.text")
+                .hint("Write it as {link:<account id>} or {link:<connector id>}, with no spaces, for example {link:git_site}."),
+        );
+    }
+    let counted = substitute(text, |_| assumed_link(rules.counting));
+    let count = connector.count_comment(&counted, view);
+    if count.length > count.limit {
+        let links = if links(text).is_empty() {
+            ""
+        } else {
+            " (each link counted as an address of its assumed length)"
+        };
+        problems.push(
+            Problem::new(
+                "comment_too_long",
+                format!(
+                    "{} takes comments up to {}; this one counts {}{links}",
+                    d.name, count.limit, count.length
+                ),
+            )
+            .at("comment.text"),
+        );
+    }
+    let (p, w) = connector.check_comment(view, content, &counted);
+    problems.extend(p);
+    (Some(count), problems, w)
 }
 
 /// Check every option whose values come from the platform against the values fetched for the

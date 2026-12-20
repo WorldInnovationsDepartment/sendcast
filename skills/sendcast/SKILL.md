@@ -113,6 +113,17 @@ sendcast cancel-post --post-id $POST_ID
 
 A post's `summary.status` is one word for all its targets; each target has its own `state`. `published` targets have a `url`. A `failed` or `needs_attention` target has a `reason`. Retry a target with `sendcast retry-target --target-id tgt_…` only after the reason is dealt with. A `needs_attention` target might already be on the platform: check its `url` or the platform before retrying.
 
+#### Comments under a published post
+
+On X, LinkedIn, LinkedIn Pages and YouTube a target can carry a comment that is posted under the post once it is published (`list-connectors` shows each connector's `comments` limit). Put it in `targets[].comment.text`. `{link:<account id>}` or `{link:<connector id>}` in the comment becomes the address of the same post on another of its accounts, once that one is published. For example, an X reply links to the website copy:
+
+```json
+{"text": "New article", "accounts": ["acc_x", "acc_site"],
+ "targets": [{"account": "acc_x", "comment": {"text": "Full article: {link:acc_site}"}}]}
+```
+
+The comment waits for every post it links to and, for a website, until the page answers. Each target's `comment` has its own `state` (`waiting`, `scheduled`, `posting`, `posted`, `failed`, `needs_attention`, `cancelled`), `reason` and `url`; a failed comment never changes its post's state. Retry it with `sendcast retry-comment --target-id tgt_…`. A `needs_attention` comment may already be on the platform: check before retrying.
+
 ### 6. See how posts did
 
 Sendcast tracks every post on accounts whose platform gives numbers, whether or not Sendcast published it, and keeps snapshots as each post ages.

@@ -671,12 +671,70 @@ pub struct Declaration {
     #[serde(flatten)]
     pub descriptor: Descriptor,
     pub analytics: Analytics,
+    /// Whether the connector posts a comment under its own published post, and its text rules.
+    #[serde(default)]
+    pub comments: Option<CommentRules>,
 }
 
 impl Declaration {
     pub fn of(c: &dyn Connector) -> Declaration {
-        Declaration { descriptor: c.descriptor(), analytics: c.analytics() }
+        Declaration { descriptor: c.descriptor(), analytics: c.analytics(), comments: c.comments() }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Comments (change add-post-comments)
+
+/// What a connector accepts as a comment under its own post.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CommentRules {
+    /// Longest comment, counted by `counting`.
+    pub max: usize,
+    pub counting: Counting,
+}
+
+/// What `comment` receives: the published post and the comment's text with its links resolved.
+pub struct CommentCx {
+    pub http: reqwest::Client,
+    pub account: AccountView,
+    pub secret: Value,
+    pub app: Option<AppKeys>,
+    /// The platform's id of the published post (the target's result).
+    pub post_id: String,
+    pub post_url: Option<String>,
+    /// The target's publishing progress (an X thread's parts).
+    pub post_progress: Value,
+    /// The target's options (a YouTube video's privacy).
+    pub options: Value,
+    pub text: String,
+    pub progress: Value,
+    pub sink: Arc<dyn ProgressSink>,
+}
+
+impl CommentCx {
+    pub fn bearer(&self) -> Result<String, ConnectorError> {
+        self.secret
+            .get("access_token")
+            .and_then(Value::as_str)
+            .map(|t| format!("Bearer {t}"))
+            .ok_or_else(|| ConnectorError::credentials("no access token is stored for this account"))
+    }
+    pub fn save_progress(&mut self, progress: Value) -> Result<(), ConnectorError> {
+        self.sink.save(&progress)?;
+        self.progress = progress;
+        Ok(())
+    }
+    /// Record that the request making the comment public is about to be sent: if its answer is
+    /// lost, the comment needs attention instead of being posted again.
+    pub fn sending(&mut self) -> Result<(), ConnectorError> {
+        let mut p = if self.progress.is_object() { self.progress.clone() } else { json!({}) };
+        p["sending"] = json!(true);
+        self.save_progress(p)
+    }
+}
+
+fn no_comments() -> ConnectorError {
+    ConnectorError::invalid("this connector does not post comments")
 }
 
 /// What the analytics methods receive.
@@ -962,6 +1020,44 @@ pub trait Connector: Send + Sync + 'static {
     fn import_export(&self, _file: &std::path::Path) -> Result<Imported, ConnectorError> {
         Err(ConnectorError::invalid("this connector does not import an export"))
     }
+
+    /// Whether the published address answers only some time after publishing (a site rebuilt
+    /// after the commit). A comment linking to it waits until the address answers.
+    fn published_address_lags(&self) -> bool {
+        false
+    }
+
+    /// Whether the connector posts a comment under its own published post. Default: no.
+    fn comments(&self) -> Option<CommentRules> {
+        None
+    }
+
+    /// Count a comment's text (links already replaced by stand-ins of their assumed length).
+    fn count_comment(&self, text: &str, _account: &AccountView) -> Count {
+        let max = self.comments().map(|r| r.max).unwrap_or(0);
+        let length = match self.comments().map(|r| r.counting) {
+            Some(Counting::XWeighted) => x::count::weighted_length(text),
+            _ => text.chars().count(),
+        };
+        Count { length, limit: max }
+    }
+
+    /// Problems and warnings of a comment beyond its length, paths relative to the target
+    /// (`comment.text`). `content` is the target's own content and options.
+    fn check_comment(
+        &self,
+        _account: &AccountView,
+        _content: &TargetContent,
+        _text: &str,
+    ) -> (Vec<Problem>, Vec<Problem>) {
+        (vec![], vec![])
+    }
+
+    /// Post the comment under the published post. Call `cx.sending()` just before the request
+    /// that makes it public. `Outcome::Processing` asks to be called again later.
+    async fn comment(&self, _cx: &mut CommentCx) -> Result<Outcome, ConnectorError> {
+        Err(no_comments())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1057,6 +1153,9 @@ pub fn http_client() -> reqwest::Client {
         .build()
         .expect("http client")
 }
+
+#[cfg(test)]
+mod comments_tests;
 
 #[cfg(test)]
 mod tests {

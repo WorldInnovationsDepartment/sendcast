@@ -301,7 +301,12 @@ async fn cookie_expired_marks_the_account_for_reconnecting() {
     let acc = accounts::save_new(&app, "skool", new).unwrap()[0].id.clone();
     let input = PostInput {
         text: "Hello".into(),
-        targets: vec![TargetInput { account: acc.clone(), parts: None, options: Some(opts()) }],
+        targets: vec![TargetInput {
+            account: acc.clone(),
+            parts: None,
+            options: Some(opts()),
+            comment: None,
+        }],
         ..Default::default()
     };
     let post = posts::save(&app, None, &input, Mode::Now).await.unwrap().post.id;

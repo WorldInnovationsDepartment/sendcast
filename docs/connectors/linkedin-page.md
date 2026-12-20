@@ -52,6 +52,10 @@ The Page connector uses the profile connector's code for uploads, posts and reco
 
 **Errors.** Each error carries LinkedIn's message. A `401` is a credentials error. A `403` that names the organization permissions, or `ACCESS_DENIED`, adds the step that fixes it: the Community Management API on the app and an administrator or content administrator role on the Page.
 
+## Comments
+
+A target can carry a comment (`targets[].comment.text`, up to 1,250 characters) posted as the Page under the Page's post once it is published. It needs the permission `w_organization_social_feed`: with the Community Management API product already on the app, start Sendcast with `SENDCAST_LINKEDIN_COMMENTS=1` and connect the Page again. See [LinkedIn](linkedin.md#comments).
+
 ## Decisions taken from Postiz and siar
 
 Read: Postiz `libraries/nestjs-libraries/src/integrations/social/linkedin.page.provider.ts` and `linkedin.provider.ts` (commit b4b7d80), and siar `rust/src/providers/linkedin.rs` (commit b77f938), all read on 2026-12-06. Only behaviour was taken; no code was copied.
