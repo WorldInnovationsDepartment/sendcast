@@ -323,6 +323,37 @@ async fn manual_retry_starts_over_with_fresh_attempts() {
 }
 
 #[tokio::test]
+async fn dismissed_target_leaves_attention_until_its_state_changes() {
+    let (app, _d, platform, sched, acc) = setup().await;
+    platform.on("POST", "/posts", |_| Reply::json(400, json!({})));
+    let post = due_now(&app, &[&acc], "hi").await;
+    sched.step().await;
+    let t = target(&app, &post);
+    assert_eq!(t.state, State::Failed);
+    let listed = |app: &App| posts::attention(app).unwrap().targets.iter().any(|a| a.target_id == t.id);
+    assert!(listed(&app));
+
+    // Fixed by hand on the platform: dismissed, it keeps its state but leaves the list.
+    posts::dismiss_target(&app, &t.id).unwrap();
+    assert_eq!(target(&app, &post).state, State::Failed);
+    assert!(!listed(&app));
+
+    // Retried and failing again, it is a new problem and shows again.
+    posts::retry_target(&app, &t.id).unwrap();
+    sched.step().await;
+    assert_eq!(target(&app, &post).state, State::Failed);
+    assert!(listed(&app));
+
+    // Only a target with a problem can be dismissed.
+    platform.on("POST", "/posts", |_| Reply::json(201, json!({"id": "p2", "url": "u2"})));
+    posts::retry_target(&app, &t.id).unwrap();
+    sched.step().await;
+    assert_eq!(target(&app, &post).state, State::Published);
+    let e = posts::dismiss_target(&app, &t.id).unwrap_err();
+    assert_eq!(e.errors[0].code, "not_dismissable");
+}
+
+#[tokio::test]
 async fn token_refreshed_before_expiry() {
     let (app, _d, platform, sched, _acc) = setup().await;
     let soon = accounts::save_new(

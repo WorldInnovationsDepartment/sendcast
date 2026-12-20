@@ -552,6 +552,15 @@ pub fn all() -> Vec<Op> {
         ),
         op(
             "posts",
+            "dismiss-target",
+            "Take a failed, partial or needs-attention target off the attention list",
+            "For a problem fixed by hand on the platform. The target keeps its state; it shows again if its state changes.",
+            true,
+            json!({"target_id": "tgt_123"}),
+            |app: Arc<App>, i: TargetId| async move { posts::dismiss_target(&app, &i.target_id) },
+        ),
+        op(
+            "posts",
             "get-post",
             "Show a post with its targets, their states and history",
             "",

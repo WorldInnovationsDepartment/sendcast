@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0004_analytics.sql"),
     include_str!("migrations/0005_two_factor.sql"),
     include_str!("migrations/0006_comments.sql"),
+    include_str!("migrations/0007_dismiss_attention.sql"),
 ];
 
 /// Page cache per connection, in KiB (negative values are KiB for SQLite).
@@ -207,7 +208,7 @@ mod tests {
             tx.commit().unwrap();
         }
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.version().unwrap(), 6);
+        assert_eq!(store.version().unwrap(), MIGRATIONS.len() as i64);
         let (targets, comments): (i64, i64) = store
             .read(|c| {
                 Ok(c.query_row(

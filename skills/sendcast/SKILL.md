@@ -111,7 +111,7 @@ sendcast reschedule-post --post-id $POST_ID --at $AT
 sendcast cancel-post --post-id $POST_ID
 ```
 
-A post's `summary.status` is one word for all its targets; each target has its own `state`. `published` targets have a `url`. A `failed` or `needs_attention` target has a `reason`. Retry a target with `sendcast retry-target --target-id tgt_…` only after the reason is dealt with. A `needs_attention` target might already be on the platform: check its `url` or the platform before retrying.
+A post's `summary.status` is one word for all its targets; each target has its own `state`. `published` targets have a `url`. A `failed` or `needs_attention` target has a `reason`. Retry a target with `sendcast retry-target --target-id tgt_…` only after the reason is dealt with. A `needs_attention` target might already be on the platform: check its `url` or the platform before retrying. If the problem was fixed by hand on the platform, take the target off the attention list with `sendcast dismiss-target --target-id tgt_…` instead; it shows again if its state changes later.
 
 #### Comments under a published post
 

@@ -74,6 +74,7 @@ fn embedded(files: &'static [(&str, &str, &[u8])], name: &str, cache: &'static s
 /// the scripts and the registry.
 pub const ACTIONS: &[(&str, Option<&str>)] = &[
     ("home: retry a target", Some("retry-target")),
+    ("home: dismiss a target", Some("dismiss-target")),
     ("compose: check while writing", Some("validate-post")),
     ("compose: schedule", Some("schedule-post")),
     ("compose: publish now", Some("publish-now")),

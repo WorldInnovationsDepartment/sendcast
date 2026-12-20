@@ -98,6 +98,13 @@ document.addEventListener('click', async (e) => {
       await api(op, { target_id: b.dataset.targetId });
       flash(op === 'retry-comment' ? 'Retrying the comment' : 'Retrying');
       setTimeout(() => location.reload(), 600);
+    } else if (op === 'dismiss-target') {
+      await api('dismiss-target', { target_id: b.dataset.targetId });
+      const li = b.closest('li');
+      const list = li && li.parentElement;
+      if (li) li.remove();
+      if (list && !list.children.length) list.before(el('p', { class: 'empty' }, 'Nothing needs attention.'));
+      flash('Dismissed');
     } else if (op === 'check-account') {
       const r = await api('check-account', { account_id: b.dataset.accountId });
       const out = (b.closest('li') || b.closest('section') || document).querySelector('.result');

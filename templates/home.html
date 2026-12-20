@@ -20,6 +20,7 @@
       <span><span class="badge {{ t.state }}">{{ t.state_label }}</span></span>
       <span class="what"><span class="name">{{ t.account_name }}</span><span class="excerpt">{{ t.text }}</span><span class="reason">{{ t.reason }}</span></span>
       <span class="acts"><a class="button secondary" href="/compose/{{ t.post_id }}">Open</a>
+      <button type="button" class="secondary" data-op="dismiss-target" data-target-id="{{ t.target_id }}" title="Fixed on the platform: hide it here">Dismiss</button>
       <button type="button" data-op="retry-target" data-target-id="{{ t.target_id }}">Retry</button></span>
     </li>
   {% endfor %}

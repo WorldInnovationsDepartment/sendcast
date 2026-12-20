@@ -876,6 +876,31 @@ pub fn retry_target(app: &App, target_id: &str) -> Result<Post> {
     get(app, &post_id)
 }
 
+/// Take a failed, partial or needs-attention target off the attention list, for example once it
+/// was fixed on the platform by hand. Its state and history stay as they are; if its state changes
+/// later (a retry, or a new failure) it can show again.
+pub fn dismiss_target(app: &App, target_id: &str) -> Result<Post> {
+    let (post_id, state) = target_row(app, target_id)?;
+    if !matches!(state, State::Failed | State::NeedsAttention | State::Partial) {
+        return Err(Error::conflict(
+            Problem::new(
+                "not_dismissable",
+                format!(
+                    "The target {target_id} is {}; only failed, partial or needs-attention targets can be dismissed",
+                    state.as_str()
+                ),
+            )
+            .at("target_id"),
+        ));
+    }
+    let now = app.now();
+    app.store.write(|tx| {
+        tx.execute("UPDATE targets SET dismissed_at = ?2 WHERE id = ?1", params![target_id, now])?;
+        Ok(())
+    })?;
+    get(app, &post_id)
+}
+
 /// Problems with posts and accounts, for the first screen.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Attention {
@@ -900,7 +925,8 @@ pub fn attention(app: &App) -> Result<Attention> {
         let mut st = c.prepare(
             "SELECT t.post_id, t.id, t.account_id, t.connector, t.state, t.reason, p.content, t.content FROM targets t
              JOIN posts p ON p.id = t.post_id
-             WHERE t.state IN ('failed', 'needs_attention', 'partial') ORDER BY t.updated_at DESC LIMIT 200",
+             WHERE t.state IN ('failed', 'needs_attention', 'partial') AND t.dismissed_at IS NULL
+             ORDER BY t.updated_at DESC LIMIT 200",
         )?;
         let rows = st
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?

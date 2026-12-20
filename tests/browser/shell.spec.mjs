@@ -52,6 +52,18 @@ test('retry from the first screen schedules the target again', async ({ signedIn
   await expect.poll(async () => (await api('get-post', { post_id: instance.failed_post })).targets[0].state).not.toBe('failed');
 });
 
+test('dismiss takes a target off the first screen and keeps its state', async ({ signedIn: page, api, instance }) => {
+  const failed = page.locator('#attention [data-target]');
+  await expect(failed).toHaveCount(1);
+  await failed.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.locator('#flash')).toHaveText('Dismissed');
+  await expect(failed).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('#attention [data-target]')).toHaveCount(0);
+  expect((await api('get-post', { post_id: instance.failed_post })).targets[0].state).toBe('failed');
+  expect((await api('list-attention', {})).targets).toEqual([]);
+});
+
 test('sign out ends the session', async ({ signedIn: page, instance }) => {
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(instance.url + '/signin');
