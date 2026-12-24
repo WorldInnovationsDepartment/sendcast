@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0005_two_factor.sql"),
     include_str!("migrations/0006_comments.sql"),
     include_str!("migrations/0007_dismiss_attention.sql"),
+    include_str!("migrations/0008_queue_tools.sql"),
 ];
 
 /// Page cache per connection, in KiB (negative values are KiB for SQLite).

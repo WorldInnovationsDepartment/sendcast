@@ -43,6 +43,8 @@ pub struct Scheduler {
     pub wakeups: AtomicU64,
     /// Accounts whose refresh failed for a temporary reason: retry after this time.
     refresh_backoff: std::sync::Mutex<HashMap<String, i64>>,
+    /// Told after each look at the queue, so alerts go out from their own task.
+    looked: Arc<tokio::sync::Notify>,
 }
 
 impl Scheduler {
@@ -53,6 +55,7 @@ impl Scheduler {
             analytics_slot: Arc::new(Semaphore::new(1)),
             wakeups: AtomicU64::new(0),
             refresh_backoff: Default::default(),
+            looked: Default::default(),
         })
     }
 
@@ -68,10 +71,14 @@ impl Scheduler {
             Err(e) => tracing::error!("recovery failed: {e}"),
             _ => {}
         }
+        // Dropped, and so stopped, together with this loop.
+        let mut alerts = tokio::task::JoinSet::new();
+        alerts.spawn(crate::core::alerts::watch(self.app.clone(), self.looked.clone()));
         loop {
             if let Err(e) = self.clone().dispatch().await {
                 tracing::error!("scheduler: {e}");
             }
+            self.looked.notify_one();
             let wait = match next_wake(&self.app) {
                 Ok(Some(t)) => (t - self.app.now()).clamp(0, MAX_SLEEP_SECS),
                 Ok(None) => MAX_SLEEP_SECS,

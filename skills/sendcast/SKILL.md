@@ -31,13 +31,15 @@ sendcast list-groups
 
 Use account ids (`acc_…`) from `list-accounts`, and group names from `list-groups`. An account with `"state": "reconnect_required"` cannot publish; tell the person to reconnect it on the accounts screen.
 
-What each platform accepts (text limit, media, threads, options) is in:
+What a platform accepts (text limit, media, threads, options) is in its connector, named in `list-accounts`:
 
 ```sh
-sendcast list-connectors
+sendcast get-connector --connector $CONNECTOR
 ```
 
-Some options take their values from the platform for each account: a board, a list, a subreddit, a community. `list-connectors` marks them with `x-choices`. List an account's values before using one:
+`list-connectors` prints all of them, which is long; use it only to compare platforms.
+
+Some options take their values from the platform for each account: a board, a list, a subreddit, a community. `get-connector` marks them with `x-choices`. List an account's values before using one:
 
 ```sh
 sendcast list-option-values --account-id $ACCOUNT --option board
@@ -64,7 +66,7 @@ sendcast stage-media --path ./cover.png --alt "The album cover: a red guitar on 
 
 The answer has an `id` (`med_…`). Always give images alternative text that describes them.
 
-Through the HTTP MCP server, `stage-media` reads a path on the instance's machine, not yours. For a local file, call `create-upload-link` (with `alt` for an image) and run the `command` it returns with your file's path in place of `<file>`. It prints the stored media; use its `id`.
+Through the HTTP MCP server, `stage-media` reads a path on the instance's machine, not yours. For a local file, call `create-upload-link` (with `alt` for an image) and run the `command` it returns with your file's path in place of `<file>`. It prints the stored media; use its `id`. For several files, ask for one link with `files` set to their number and run the command once per file.
 
 ### 3. Validate
 
@@ -102,7 +104,29 @@ sendcast save-draft --text "Idea for next week" --accounts $ACCOUNT
 
 `publish-now` publishes at once; use it only when the person asked for that.
 
-### 5. Follow up
+### 5. Find and change scheduled posts
+
+```sh
+sendcast list-queue --search "single" --limit 20
+sendcast edit-posts --dry-run --edits '[{"post_id": "'$POST_ID'", "shift_minutes": 60}]'
+sendcast edit-posts --edits '[{"post_id": "'$POST_ID'", "shift_minutes": 60, "text": "New single out this Friday"}]'
+```
+
+`list-queue` gives short rows, soonest first; `next_offset` leads to the next page. Prefer it to `list-posts`, which returns whole posts and is too long for a full queue.
+
+`edit-posts` changes only what you give, so never send a whole post again to change one thing. An entry takes `at` or `shift_minutes`, `text`, `media`, `swap_media` (`[{"from": "med_old", "to": "med_new"}]`) and `targets` (`[{"account": "acc_…", "options": {"title": "…"}}]`, also `text`, `parts` and `comment`). Edit many posts in one call: they are saved together, or none if one has a problem. Show the person the dry run before a large change.
+
+Give `if_revision` (the row's `revision`) when others may work on the same queue. `stale_revision` means the post changed since you read it: read it again and decide anew. `post_moved_on` means it started publishing: leave it alone and look at it with `get-post`.
+
+After planning or changing several posts, look for mistakes:
+
+```sh
+sendcast check-queue --days 7
+```
+
+Each `problem` stops a post from going out; each `warning` may be a mistake, such as the same video twice. `accounts` lists the days without a post. Tell the person about every problem.
+
+### 6. Follow up
 
 ```sh
 sendcast get-post --post-id $POST_ID
@@ -124,7 +148,7 @@ On X, LinkedIn, LinkedIn Pages and YouTube a target can carry a comment that is 
 
 The comment waits for every post it links to and, for a website, until the page answers. Each target's `comment` has its own `state` (`waiting`, `scheduled`, `posting`, `posted`, `failed`, `needs_attention`, `cancelled`), `reason` and `url`; a failed comment never changes its post's state. Retry it with `sendcast retry-comment --target-id tgt_…`. A `needs_attention` comment may already be on the platform: check before retrying.
 
-### 6. See how posts did
+### 7. See how posts did
 
 Sendcast tracks every post on accounts whose platform gives numbers, whether or not Sendcast published it, and keeps snapshots as each post ages.
 

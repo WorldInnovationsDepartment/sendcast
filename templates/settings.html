@@ -15,6 +15,13 @@
   <div class="sect-head"><h2 id="tz-head">Time zone</h2></div>
   <form id="time-zone" class="inline"><input name="time_zone" value="{{ time_zone }}" aria-label="Time zone" required><button type="submit">Save</button></form>
 </section>
+<section class="sect" id="alerts" aria-labelledby="alerts-head">
+  <div class="sect-head"><h2 id="alerts-head">Alerts</h2></div>
+  <p class="muted para">A message when a post fails, an account must be reconnected, or a post due within a day cannot go out. Give an address from ntfy, a Slack or Discord webhook, or your own script.</p>
+  <dl class="facts"><dt>State</dt><dd><span id="alerts-state" class="badge{% if !alerts_host.is_empty() %} ok{% endif %}">{% if alerts_host.is_empty() %}off{% else %}on{% endif %}</span>{% if !alerts_host.is_empty() %} <code>{{ alerts_host }}</code>{% endif %}</dd></dl>
+  <form id="alerts-form" class="inline"><input name="url" type="url" placeholder="https://ntfy.sh/a-long-random-topic" aria-label="Alerts address" autocomplete="off" required><button type="submit">Save</button></form>
+  {% if !alerts_host.is_empty() %}<div class="actions"><button type="button" class="secondary" id="alerts-test">Send a test</button><button type="button" class="secondary" id="alerts-off">Turn off</button></div>{% endif %}
+</section>
 <section class="sect" aria-labelledby="tokens-head">
   <div class="sect-head"><h2 id="tokens-head">API tokens</h2></div>
   <p class="muted para">For agents and scripts. A token is shown once; it can publish, so give each agent its own and revoke it when done.</p>
