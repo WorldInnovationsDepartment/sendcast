@@ -287,6 +287,19 @@ document.addEventListener('DOMContentLoaded', () => {
       e.preventDefault();
       try { await api('set-time-zone', formData(tz)); flash('Saved'); } catch (err) { flash(problems(err)[0].message, true); }
     });
+    const alerts = document.getElementById('alerts-form');
+    const setAlerts = async (url) => {
+      try { await api('set-alerts', { url }); location.reload(); } catch (err) { flash(problems(err)[0].message, true); }
+    };
+    alerts.addEventListener('submit', (e) => { e.preventDefault(); setAlerts(formData(alerts).url); });
+    const off = document.getElementById('alerts-off');
+    if (off) off.addEventListener('click', () => setAlerts(''));
+    const testAlert = document.getElementById('alerts-test');
+    if (testAlert) testAlert.addEventListener('click', async () => {
+      testAlert.disabled = true;
+      try { await api('test-alert', {}); flash('Sent'); } catch (err) { flash(problems(err)[0].message, true); }
+      testAlert.disabled = false;
+    });
     const mcp = document.getElementById('mcp-toggle');
     mcp.addEventListener('click', async () => {
       try { await api('set-mcp-server', { enabled: mcp.dataset.enabled !== 'true' }); location.reload(); } catch (err) { flash(problems(err)[0].message, true); }

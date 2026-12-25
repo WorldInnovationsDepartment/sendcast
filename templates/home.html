@@ -26,6 +26,19 @@
   {% endfor %}
   </ul>
 </section>
+{% if !ahead.is_empty() %}
+<section class="sect" id="ahead" aria-labelledby="ahead-head">
+  <div class="sect-head"><h2 id="ahead-head">Before it goes out</h2></div>
+  <ul class="list attention">
+  {% for f in ahead %}
+    <li>
+      <span><span class="badge {% if f.problem %}failed{% else %}caution{% endif %}">{% if f.problem %}will fail{% else %}check{% endif %}</span></span>
+      <span class="what"><span class="name">{{ f.message }}</span>{% for p in f.posts %}<span class="excerpt"><a href="/compose/{{ p.0 }}">{{ p.2 }}</a> {{ p.1 }}</span>{% endfor %}{% if f.more > 0 %}<span class="excerpt">and {{ f.more }} more</span>{% endif %}</span>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 <section class="sect" aria-labelledby="upcoming-head">
   <div class="sect-head"><h2 id="upcoming-head">Coming up</h2></div>
   {% if upcoming.is_empty() %}<p class="empty">Nothing scheduled. <a href="/compose">Write a post</a>.</p>{% endif %}

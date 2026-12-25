@@ -109,7 +109,7 @@ curl -sS --fail-with-body --globoff -T '/Users/you/Downloads/cover.jpg' \
 
 `curl -T` streams the file, so a large video works too, and adds the file's name to the address, which becomes the media's name (`--globoff` keeps names with `[` or `{` literal). The answer is the stored media as JSON, and its `id` goes into the post. Give `alt` to `create-upload-link` to set an image's alternative text.
 
-The link needs no API token, so nothing secret goes onto the client's machine or into the agent's transcript. It works for one upload and for 15 minutes; an unknown, used or expired link answers 404. The instance's public address (`SENDCAST_PUBLIC_URL`) is what the link points at, so it must be reachable from the client's machine.
+The link needs no API token, so nothing secret goes onto the client's machine or into the agent's transcript. It works for one upload and for 15 minutes; an unknown, used or expired link answers 404. For several files, ask for one link with `files` (up to 100) and run the command once per file; `alt` is then set on each image with `set-media-alt`. The instance's public address (`SENDCAST_PUBLIC_URL`) is what the link points at, so it must be reachable from the client's machine.
 
 With the command (`sendcast mcp` and `SENDCAST_URL`), `stage-media --path` already uploads the local file, and no link is needed.
 

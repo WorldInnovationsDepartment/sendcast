@@ -396,7 +396,7 @@ mod tests {
 
     /// A fresh upload link's address on the test server.
     fn link_on(app: &App, base: &str, alt: Option<&str>) -> String {
-        let link = crate::core::upload_links::create(app, alt).unwrap();
+        let link = crate::core::upload_links::create(app, alt, 1).unwrap();
         format!("{base}{}", link.url.strip_prefix(&app.config.public_url).unwrap())
     }
 

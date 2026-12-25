@@ -539,12 +539,14 @@ struct Existing {
     options: String,
     comment: Option<String>,
     comment_state: Option<String>,
+    attempts: i64,
+    progress: String,
 }
 
 fn existing_targets(app: &App, post_id: &str) -> Result<Vec<Existing>> {
     app.store.read(|c| {
         let mut st = c.prepare(
-            "SELECT t.id, t.account_id, t.state, t.content, t.options, c.text, c.state FROM targets t
+            "SELECT t.id, t.account_id, t.state, t.content, t.options, c.text, c.state, t.attempts, t.progress FROM targets t
                        LEFT JOIN comments c ON c.target_id = t.id WHERE t.post_id = ?1",
         )?;
         let rows = st
@@ -557,6 +559,8 @@ fn existing_targets(app: &App, post_id: &str) -> Result<Vec<Existing>> {
                     options: r.get(4)?,
                     comment: r.get(5)?,
                     comment_state: r.get(6)?,
+                    attempts: r.get(7)?,
+                    progress: r.get(8)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -576,9 +580,48 @@ fn locked_error(app: &App, t: &Existing) -> Error {
     )
 }
 
+/// A checked save, ready to be written. Checking may wait for platforms, so what it was based on is
+/// kept and compared again by [`commit`].
+pub struct Prepared {
+    post_id: String,
+    shared_json: String,
+    publish_at: Option<i64>,
+    state: State,
+    due_at: Option<i64>,
+    existing: Vec<Existing>,
+    candidates: Vec<Candidate>,
+    editable: Vec<Candidate>,
+    comments: BTreeMap<String, String>,
+    media_ids: HashSet<String>,
+    /// Targets waiting for a retry whose content changed: they start over with the new content.
+    restart: HashSet<String>,
+    problems: Vec<Problem>,
+    reports: Vec<TargetReport>,
+    /// The revision the change was made from; when given, any other change since is a conflict.
+    if_revision: Option<String>,
+}
+
+impl Prepared {
+    pub fn reports(&self) -> &[TargetReport] {
+        &self.reports
+    }
+    /// Refuse to write when the post is no longer at this revision.
+    pub fn only_at(mut self, revision: &str) -> Prepared {
+        self.if_revision = Some(revision.to_string());
+        self
+    }
+}
+
 /// Create or update a post. Drafts may be invalid; scheduling and publishing require every
 /// target to be valid and report all problems at once.
 pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mode) -> Result<Saved> {
+    let prepared = prepare(app, post_id, input, mode).await?;
+    commit(app, std::slice::from_ref(&prepared))?;
+    Ok(Saved { post: get(app, &prepared.post_id)?, problems: prepared.problems, targets: prepared.reports })
+}
+
+/// Check a save completely without writing anything.
+pub async fn prepare(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mode) -> Result<Prepared> {
     let mut candidates = resolve_candidates(app, input)?;
     let shared = shared_of(input);
     let comments = comments_of(input);
@@ -683,6 +726,7 @@ pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mod
         ]));
     }
 
+    let restart = restarts(app, &existing, &editable, &reports, shared_changed)?;
     let (state, due_at) = match mode {
         Mode::Draft(_) => (State::Draft, None),
         Mode::Schedule(at) => (State::Scheduled, Some(at)),
@@ -700,71 +744,221 @@ pub async fn save(app: &App, post_id: Option<&str>, input: &PostInput, mode: Mod
         )
         .collect();
 
+    Ok(Prepared {
+        post_id,
+        shared_json,
+        publish_at,
+        state,
+        due_at,
+        existing,
+        candidates,
+        editable,
+        comments,
+        media_ids,
+        restart,
+        problems,
+        reports,
+        if_revision: None,
+    })
+}
+
+/// The targets that already tried to publish, wait for a retry and now get other content. Their
+/// saved progress belongs to the old content (an upload session, a finished upload), so publishing
+/// would go on with that. They start over, unless something may already be on the platform.
+fn restarts(
+    app: &App,
+    existing: &[Existing],
+    editable: &[Candidate],
+    reports: &[TargetReport],
+    shared_changed: bool,
+) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    for e in existing.iter().filter(|e| e.state == State::Scheduled) {
+        let progress = serde_json::from_str::<Value>(&e.progress).unwrap_or(json!({}));
+        if progress.as_object().is_none_or(|o| o.is_empty()) {
+            continue;
+        }
+        let Some(c) = editable.iter().find(|c| c.account_id == e.account_id) else { continue };
+        let report = reports.iter().find(|r| r.account_id == e.account_id);
+        let options = report.map(|r| &r.options).unwrap_or(&c.options);
+        let own = c.own.as_ref().map(|p| json!({ "parts": p }).to_string());
+        let same = own == e.content
+            && !(own.is_none() && shared_changed)
+            && serde_json::from_str::<Value>(&e.options).unwrap_or(json!({})) == *options;
+        if same {
+            continue;
+        }
+        let connector = report.and_then(|r| app.registry.get(&r.connector));
+        if !connector.is_some_and(|c| c.nothing_sent(&progress)) {
+            return Err(Error::conflict(
+                Problem::new(
+                    "already_sending",
+                    format!("The target {} has sent something to the platform and waits for a retry, so its content cannot change", e.id),
+                )
+                .at(format!("targets[{}]", e.account_id))
+                .hint("Wait for the retry, or cancel it with `sendcast cancel-target`, check the platform, and make a new post. Its time can still change."),
+            ));
+        }
+        out.insert(e.id.clone());
+    }
+    Ok(out)
+}
+
+/// Write checked saves in one transaction: all of them, or none when any post moved on meanwhile.
+pub fn commit(app: &App, all: &[Prepared]) -> Result<()> {
+    let now = app.now();
     app.store.write(|tx| {
-        tx.execute(
-            "INSERT INTO posts (id, content, scheduled_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
-             ON CONFLICT(id) DO UPDATE SET content = excluded.content, scheduled_at = excluded.scheduled_at,
-                 updated_at = excluded.updated_at",
-            params![post_id, shared_json, publish_at, now],
-        )?;
-        // Editable targets no longer listed are removed (they never published anything).
-        for e in existing.iter().filter(|e| e.state.editable()) {
-            if !candidates.iter().any(|c| c.account_id == e.account_id) {
-                tx.execute("DELETE FROM targets WHERE id = ?1", [&e.id])?;
-            }
-        }
-        for c in &editable {
-            let report = reports.iter().find(|r| r.account_id == c.account_id);
-            let options = report.map(|r| r.options.clone()).unwrap_or_else(|| c.options.clone());
-            let connector = report.map(|r| r.connector.clone()).unwrap_or_default();
-            let content = c.own.as_ref().map(|p| json!({ "parts": p }).to_string());
-            let tid = c.target_id.clone().unwrap_or_else(|| crate::new_id("tgt"));
-            match &c.target_id {
-                Some(tid) => {
-                    tx.execute(
-                        "UPDATE targets SET state = ?2, content = ?3, options = ?4, due_at = ?5, reason = NULL,
-                             attempts = CASE WHEN state IN ('failed', 'needs_attention') THEN 0 ELSE attempts END,
-                             progress = CASE WHEN state IN ('failed', 'needs_attention') THEN '{}' ELSE progress END,
-                             updated_at = ?6 WHERE id = ?1",
-                        params![tid, state.as_str(), content, options.to_string(), due_at, now],
-                    )?;
-                }
-                None => {
-                    tx.execute(
-                        "INSERT INTO targets (id, post_id, account_id, connector, state, content, options, due_at, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                        params![
-                            tid,
-                            post_id,
-                            c.account_id,
-                            connector,
-                            state.as_str(),
-                            content,
-                            options.to_string(),
-                            due_at,
-                            now
-                        ],
-                    )?;
-                }
-            }
-            crate::core::comments::store(tx, &tid, comments.get(&c.account_id).map(String::as_str), now)?;
-        }
-        // A comment added, changed or removed on a target that is already published or publishing.
-        for e in existing.iter().filter(|e| !e.state.editable()) {
-            let Some(c) = candidates.iter().find(|c| c.account_id == e.account_id) else { continue };
-            let text = comments.get(&c.account_id);
-            if text != e.comment.as_ref() {
-                crate::core::comments::store(tx, &e.id, text.map(String::as_str), now)?;
-            }
-        }
-        tx.execute("DELETE FROM post_media WHERE post_id = ?1", [&post_id])?;
-        for m in &media_ids {
-            tx.execute("INSERT OR IGNORE INTO post_media (post_id, media_id) SELECT ?1, id FROM media WHERE id = ?2", [&post_id, m])?;
+        for p in all {
+            check_unmoved(tx, p)?;
+            write_one(tx, p, now)?;
         }
         Ok(())
     })?;
     app.poke();
-    Ok(Saved { post: get(app, &post_id)?, problems, targets: reports })
+    Ok(())
+}
+
+/// The scheduler may have started a target while the save was being checked. Writing then would put
+/// it back to `scheduled` and publish it twice, so nothing is written.
+fn check_unmoved(tx: &rusqlite::Transaction, p: &Prepared) -> Result<()> {
+    for e in &p.existing {
+        let now: Option<(String, Option<String>, i64)> = tx
+            .query_row(
+                "SELECT t.state, c.state, t.attempts FROM targets t LEFT JOIN comments c ON c.target_id = t.id WHERE t.id = ?1",
+                [&e.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        // `attempts` tells a target that tried and went back to waiting from one that never started.
+        let started = |s: &Option<String>| matches!(s.as_deref(), Some("posted" | "posting"));
+        let same = now.as_ref().is_some_and(|(s, c, n)| {
+            State::parse(s) == e.state && started(c) == started(&e.comment_state) && *n == e.attempts
+        });
+        if !same {
+            return Err(Error::conflict(
+                Problem::new(
+                    "post_moved_on",
+                    format!(
+                        "The post {} changed while it was being checked: target {} was {} and is now {}. Nothing was saved",
+                        p.post_id,
+                        e.id,
+                        e.state.as_str(),
+                        now.map(|n| n.0).unwrap_or_else(|| "gone".into())
+                    ),
+                )
+                .at(format!("targets[{}]", e.account_id))
+                .hint("Look at it with `sendcast get-post` before trying again; it may be publishing."),
+            ));
+        }
+    }
+    if let Some(want) = &p.if_revision
+        && revision(tx, &p.post_id)?.as_deref() != Some(want)
+    {
+        return Err(stale(&p.post_id));
+    }
+    Ok(())
+}
+
+/// The error for a change based on an older version of a post.
+pub fn stale(post_id: &str) -> Error {
+    Error::conflict(
+        Problem::new(
+            "stale_revision",
+            format!("The post {post_id} was changed by someone else since you read it. Nothing was saved"),
+        )
+        .at("if_revision")
+        .hint("Read it again with `sendcast list-queue` or `sendcast get-post`, then repeat the change if it still applies."),
+    )
+}
+
+/// A short fingerprint of everything a person or agent can change in a post, and of its targets'
+/// states. It is the same exactly when nothing changed. `None` for an unknown post.
+pub fn revision(c: &rusqlite::Connection, post_id: &str) -> Result<Option<String>> {
+    let post: Option<(String, Option<i64>)> = c
+        .query_row("SELECT content, scheduled_at FROM posts WHERE id = ?1", [post_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let Some(post) = post else { return Ok(None) };
+    type Row = (String, String, Option<String>, String, Option<String>);
+    let mut st = c.prepare_cached(
+        "SELECT t.id, t.state, t.content, t.options, c.text FROM targets t
+         LEFT JOIN comments c ON c.target_id = t.id WHERE t.post_id = ?1 ORDER BY t.id",
+    )?;
+    let targets: Vec<Row> = st
+        .query_map([post_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut hash = crate::core::auth::sha256_hex(&serde_json::to_string(&(post, targets))?);
+    hash.truncate(12);
+    Ok(Some(hash))
+}
+
+fn write_one(tx: &rusqlite::Transaction, p: &Prepared, now: i64) -> Result<()> {
+    let Prepared { post_id, existing, candidates, editable, comments, reports, state, due_at, .. } = p;
+    tx.execute(
+        "INSERT INTO posts (id, content, scheduled_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
+         ON CONFLICT(id) DO UPDATE SET content = excluded.content, scheduled_at = excluded.scheduled_at,
+             updated_at = excluded.updated_at",
+        params![post_id, p.shared_json, p.publish_at, now],
+    )?;
+    // Editable targets no longer listed are removed (they never published anything).
+    for e in existing.iter().filter(|e| e.state.editable()) {
+        if !candidates.iter().any(|c| c.account_id == e.account_id) {
+            tx.execute("DELETE FROM targets WHERE id = ?1", [&e.id])?;
+        }
+    }
+    for c in editable {
+        let report = reports.iter().find(|r| r.account_id == c.account_id);
+        let options = report.map(|r| r.options.clone()).unwrap_or_else(|| c.options.clone());
+        let connector = report.map(|r| r.connector.clone()).unwrap_or_default();
+        let content = c.own.as_ref().map(|p| json!({ "parts": p }).to_string());
+        let tid = c.target_id.clone().unwrap_or_else(|| crate::new_id("tgt"));
+        match &c.target_id {
+            Some(tid) => {
+                tx.execute(
+                    "UPDATE targets SET state = ?2, content = ?3, options = ?4, due_at = ?5, reason = NULL,
+                         attempts = CASE WHEN state IN ('failed', 'needs_attention') THEN 0 ELSE attempts END,
+                         progress = CASE WHEN ?7 OR state IN ('failed', 'needs_attention') THEN '{}' ELSE progress END,
+                         updated_at = ?6 WHERE id = ?1",
+                    params![tid, state.as_str(), content, options.to_string(), due_at, now, p.restart.contains(tid)],
+                )?;
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO targets (id, post_id, account_id, connector, state, content, options, due_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        tid,
+                        post_id,
+                        c.account_id,
+                        connector,
+                        state.as_str(),
+                        content,
+                        options.to_string(),
+                        due_at,
+                        now
+                    ],
+                )?;
+            }
+        }
+        crate::core::comments::store(tx, &tid, comments.get(&c.account_id).map(String::as_str), now)?;
+    }
+    // A comment added, changed or removed on a target that is already published or publishing.
+    for e in existing.iter().filter(|e| !e.state.editable()) {
+        let Some(c) = candidates.iter().find(|c| c.account_id == e.account_id) else { continue };
+        let text = comments.get(&c.account_id);
+        if text != e.comment.as_ref() {
+            crate::core::comments::store(tx, &e.id, text.map(String::as_str), now)?;
+        }
+    }
+    tx.execute("DELETE FROM post_media WHERE post_id = ?1", [post_id])?;
+    for m in &p.media_ids {
+        tx.execute(
+            "INSERT OR IGNORE INTO post_media (post_id, media_id) SELECT ?1, id FROM media WHERE id = ?2",
+            [post_id, m],
+        )?;
+    }
+    Ok(())
 }
 
 /// Change the time of a post. Targets not yet started use the new time.
@@ -782,6 +976,8 @@ pub fn reschedule(app: &App, post_id: &str, at: i64) -> Result<Post> {
                 .at("post_id"),
         ));
     }
+    let was = post.scheduled_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+    let dates = was.map(|t| (local_date(app, t.timestamp()), local_date(app, at)));
     app.store.write(|tx| {
         tx.execute(
             "UPDATE posts SET scheduled_at = ?2, updated_at = ?3 WHERE id = ?1",
@@ -791,10 +987,24 @@ pub fn reschedule(app: &App, post_id: &str, at: i64) -> Result<Post> {
             "UPDATE targets SET due_at = ?2, updated_at = ?3 WHERE post_id = ?1 AND state = 'scheduled'",
             params![post_id, at, now],
         )?;
+        // An article dated by its publishing day keeps following it.
+        if let Some((old, new)) = &dates {
+            tx.execute(
+                "UPDATE targets SET options = json_set(options, '$.date', ?3) WHERE post_id = ?1
+                 AND connector = 'git_site' AND state IN ('draft', 'scheduled') AND json_extract(options, '$.date') = ?2",
+                params![post_id, old, new],
+            )?;
+        }
         Ok(())
     })?;
     app.poke();
     get(app, post_id)
+}
+
+/// The day of `ts` in the instance's time zone, as a site article's `date` option has it.
+pub fn local_date(app: &App, ts: i64) -> String {
+    let local = ts + app.utc_offset_at(ts) as i64;
+    chrono::DateTime::from_timestamp(local, 0).unwrap_or_default().format("%Y-%m-%d").to_string()
 }
 
 /// Cancel every target of a post that has not started. Started or finished targets are untouched.

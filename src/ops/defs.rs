@@ -239,9 +239,16 @@ pub struct StageMedia {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UploadLinkInput {
-    /// Alternative text for the image that will be uploaded.
+    /// Alternative text for the image that will be uploaded. Only for one file.
     #[serde(default)]
     pub alt: Option<String>,
+    /// How many files the link takes, up to 100. Run the command once per file.
+    #[serde(default = "one")]
+    pub files: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -369,6 +376,8 @@ pub struct Status {
     pub media_limit_bytes: u64,
     /// When the scheduler next has work.
     pub next_due: Option<String>,
+    /// Where alerts about failures go, if anywhere.
+    pub alerts: crate::core::alerts::AlertsView,
     /// Where the security limits of this version are described.
     pub security_doc: String,
     /// Whether the MCP server (`/mcp` and `sendcast mcp`) is on.
@@ -500,6 +509,43 @@ pub fn all() -> Vec<Op> {
                     return posts::save(&app, Some(id), &input, Mode::Now).await;
                 }
                 save_post(app, cmd, |_| Some(Mode::Now)).await
+            },
+        ),
+        op(
+            "posts",
+            "edit-posts",
+            "Change part of one or many posts that are not out yet: time, text, files, options",
+            "Give only what changes; the rest stays, and a scheduled post stays scheduled. All edits are \
+             saved together or, when any has a problem, none. Use dry_run to see the changes first.",
+            true,
+            json!({"edits": [
+                {"post_id": "post_123", "swap_media": [{"from": "med_old", "to": "med_new"}]},
+                {"post_id": "post_456", "shift_minutes": 60,
+                 "targets": [{"account": "acc_123", "options": {"title": "New title"}}]}
+            ], "dry_run": true}),
+            |app: Arc<App>, i: crate::core::edits::EditPosts| async move {
+                crate::core::edits::edit(&app, &i).await
+            },
+        ),
+        op(
+            "posts",
+            "list-queue",
+            "List what is coming up in short rows, soonest first, with search and pages",
+            "Use this to find a post; get-post shows one in full. Times are in the instance's time zone.",
+            false,
+            json!({"search": "tier list", "limit": 50}),
+            |app: Arc<App>, i: crate::core::queue::QueueFilter| async move { crate::core::queue::list(&app, &i) },
+        ),
+        op(
+            "posts",
+            "check-queue",
+            "Look ahead for scheduled posts that will not go out, or look like a mistake",
+            "Finds signed-out accounts, logins that end first, missing files, invalid posts, posts close \
+             together, the same video or title twice, videos without a thumbnail, and each account's empty days.",
+            false,
+            json!({"days": 7}),
+            |app: Arc<App>, i: crate::core::checkup::CheckQueue| async move {
+                crate::core::checkup::check(&app, &i).await
             },
         ),
         op(
@@ -792,12 +838,12 @@ pub fn all() -> Vec<Op> {
             "Make a one-time address that uploads a file from your own computer and returns its media",
             "For agents on another machine than the instance: run the returned command with the local \
              file's path in place of <file>; it streams the file (video too) and prints the stored media, \
-             whose id goes in a post. No API token is needed on that machine. The link works once and \
-             for 15 minutes.",
+             whose id goes in a post. No API token is needed on that machine. The link works for 15 \
+             minutes and for one file, or for as many as `files` says: run the command once for each.",
             true,
             json!({"alt": "Album cover"}),
             |app: Arc<App>, i: UploadLinkInput| async move {
-                crate::core::upload_links::create(&app, i.alt.as_deref())
+                crate::core::upload_links::create(&app, i.alt.as_deref(), i.files)
             },
         ),
         op(
@@ -998,6 +1044,25 @@ pub fn all() -> Vec<Op> {
         ),
         op(
             "instance",
+            "set-alerts",
+            "Send a message to an address when a post fails or an account needs reconnecting",
+            "Works with ntfy, Slack and Discord webhooks, or any address that takes JSON. Also warns when a \
+             post due within a day cannot go out. An empty url turns alerts off.",
+            true,
+            json!({"url": "https://ntfy.sh/my-long-random-topic"}),
+            |app: Arc<App>, i: crate::core::alerts::SetAlerts| async move { crate::core::alerts::set(&app, &i) },
+        ),
+        op(
+            "instance",
+            "test-alert",
+            "Send a test message to the alerts address",
+            "",
+            true,
+            json!({}),
+            |app: Arc<App>, _: Nothing| async move { crate::core::alerts::test(&app).await },
+        ),
+        op(
+            "instance",
             SET_MCP_SERVER,
             "Turn the MCP server (`/mcp` and `sendcast mcp`) on or off",
             "It is on by default. This command is not offered as an MCP tool, so an agent cannot cut its own connection.",
@@ -1030,6 +1095,7 @@ pub fn status(app: &App) -> Result<Status> {
         media_used_bytes: app.media.used(&app.store)?,
         media_limit_bytes: app.config.storage_limit,
         next_due: crate::scheduler::next_wake(app)?.map(to_rfc3339),
+        alerts: crate::core::alerts::view(app)?,
         security_doc: format!("{}{SECURITY_PATH}", app.config.public_url),
         mcp_enabled: app.mcp_enabled(),
         mcp_url: format!("{}/mcp", app.config.public_url),

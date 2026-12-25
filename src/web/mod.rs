@@ -113,6 +113,8 @@ pub const ACTIONS: &[(&str, Option<&str>)] = &[
     ("accounts: scan all posts for analytics", Some("analytics-scan")),
     ("accounts: import an analytics export", Some("analytics-import")),
     ("settings: time zone", Some("set-time-zone")),
+    ("settings: alerts address", Some("set-alerts")),
+    ("settings: send a test alert", Some("test-alert")),
     ("settings: turn the MCP server on or off", Some("set-mcp-server")),
     ("settings: status", Some("status")),
     ("settings: create API token", None), // a token is shown once, to the person; never returned by an operation
@@ -762,7 +764,48 @@ struct Home {
     chrome: Chrome,
     targets: Vec<AttentionRow>,
     accounts: Vec<AccountRow>,
+    ahead: Vec<AheadRow>,
     upcoming: Vec<Upcoming>,
+}
+
+/// A finding about posts that are still to go out.
+struct AheadRow {
+    problem: bool,
+    message: String,
+    /// The first posts it is about: id, time and title.
+    posts: Vec<(String, String, String)>,
+    more: usize,
+}
+
+/// How far ahead the first screen looks, and how many posts it names per finding.
+const AHEAD_DAYS: u32 = 7;
+const AHEAD_POSTS: usize = 3;
+
+fn ahead_rows(app: &App) -> Vec<AheadRow> {
+    let findings = crate::core::checkup::quick(app, AHEAD_DAYS).unwrap_or_else(|e| {
+        tracing::error!("looking ahead: {e}");
+        vec![]
+    });
+    let tz = app.time_zone();
+    let when = |at: &str| {
+        chrono::DateTime::parse_from_rfc3339(at)
+            .map(|t| to_local_display(t.timestamp(), tz))
+            .unwrap_or_default()
+    };
+    findings
+        .into_iter()
+        .map(|f| AheadRow {
+            problem: f.severity == crate::core::checkup::Severity::Problem,
+            message: f.message,
+            more: f.posts.len().saturating_sub(AHEAD_POSTS),
+            posts: f
+                .posts
+                .into_iter()
+                .take(AHEAD_POSTS)
+                .map(|p| (p.post_id, when(&p.at), short(&p.title, 60)))
+                .collect(),
+        })
+        .collect()
 }
 
 /// The choices of an account filter: each account's id and its name with its platform, such as
@@ -864,6 +907,7 @@ async fn home(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
                 })
                 .collect(),
             accounts: att.accounts.iter().map(|a| account_row(&app, a)).collect(),
+            ahead: ahead_rows(&app),
             upcoming: upcoming
                 .into_iter()
                 .map(|p| Upcoming {
@@ -1822,6 +1866,8 @@ struct SettingsPage {
     public_url: String,
     https: bool,
     time_zone: String,
+    /// The host alerts go to; empty when they are off.
+    alerts_host: String,
     mcp_enabled: bool,
     /// `<public_url>/mcp`, single-quoted for a shell: zsh reads an IPv6 address's brackets as a glob.
     mcp_url_shell: String,
@@ -1840,6 +1886,7 @@ fn settings_view(app: &App, new_token: Option<String>, password_message: Option<
             public_url: app.config.public_url.clone(),
             https: app.config.public_https(),
             time_zone: app.time_zone().name().into(),
+            alerts_host: crate::core::alerts::view(app).ok().and_then(|v| v.host).unwrap_or_default(),
             mcp_enabled: app.mcp_enabled(),
             mcp_url_shell: shell_quote(&format!("{}/mcp", app.config.public_url)),
             tokens: auth::list_tokens(app).unwrap_or_default(),

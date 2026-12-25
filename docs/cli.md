@@ -47,6 +47,9 @@
 | `save-draft` | Save a post as a draft, with an optional planned time |
 | `schedule-post` | Schedule a post for a time; every target must be valid |
 | `publish-now` | Publish a post at once; every target must be valid |
+| `edit-posts` | Change part of one or many posts that are not out yet: time, text, files, options |
+| `list-queue` | List what is coming up in short rows, soonest first, with search and pages |
+| `check-queue` | Look ahead for scheduled posts that will not go out, or look like a mistake |
 | `reschedule-post` | Move a post to a new time |
 | `cancel-post` | Cancel every target of a post that has not started |
 | `cancel-target` | Cancel one target that has not started |
@@ -56,6 +59,34 @@
 | `get-post` | Show a post with its targets, their states and history |
 | `list-posts` | List posts, newest first, optionally by time, account, group or state |
 | `list-attention` | List targets that failed or need attention, and accounts to reconnect |
+
+#### Changing posts that are scheduled
+
+`edit-posts` takes only what changes. Everything else stays: the other accounts, the options, the time, and whether the post is scheduled or a draft.
+
+```sh
+# Put a new cut in place of the old one, and see what would change first
+sendcast edit-posts --dry-run --edits '[{"post_id": "post_1", "swap_media": [{"from": "med_old", "to": "med_new"}]}]'
+
+# Move two posts an hour later and retitle one of them
+sendcast edit-posts --edits '[
+  {"post_id": "post_1", "shift_minutes": 60},
+  {"post_id": "post_2", "shift_minutes": 60, "targets": [{"account": "acc_1", "options": {"title": "New title"}}]}
+]'
+```
+
+1. Up to 200 posts in one call, one entry per post. They are saved together: if one has a problem, none is saved, and every problem is reported with its entry (`edits[1].swap_media[0].from`).
+2. `swap_media` replaces a file wherever the post uses it, shared or for one account. The new file brings its own alternative text.
+3. In `options`, `null` removes an option. An empty `comment` removes the comment.
+4. `if_revision` takes the `revision` that `list-queue` gave. If someone else changed the post since, the edit is refused with `stale_revision`. Use it when several agents work on one queue.
+5. A post that failed for a moment and waits for a retry can still move. Its content can change only if nothing reached the platform yet; otherwise the answer is `already_sending`.
+6. A post that starts publishing while the edit is being checked is not touched: the answer is `post_moved_on`.
+
+#### Reading and checking the queue
+
+`list-queue` gives a row per post: time, status, title, accounts, files and `revision`. It shows 50 rows unless `limit` says otherwise (up to 200); `next_offset` leads to the next page. `--search` looks in titles, texts and file names.
+
+`check-queue` looks 7 days ahead unless `--days` says otherwise. A `problem` stops a post from going out: a signed-out account, a login that ends before the post, a missing file, content the platform refuses. A `warning` is something to look at: posts of one account under 30 minutes apart (`--min-gap-minutes`), the same video or title twice, a YouTube video without a thumbnail, storage that is almost full. `accounts` lists each account's days without a post. The first screen shows the same findings, except those that need to ask a platform.
 
 ### Accounts
 
@@ -127,8 +158,21 @@ A number the platform does not give is absent from the JSON, not 0. `analytics-c
 | Command | What it does |
 |---|---|
 | `status` | Show the instance: version, addresses, counts, storage and the next due time |
+| `set-alerts` | Send a message to an address when a post fails or an account needs reconnecting |
+| `test-alert` | Send a test message to the alerts address |
 | `set-time-zone` | Change the time zone the composer shows times in |
 | `set-mcp-server` | Turn the MCP server (`/mcp` and `sendcast mcp`) on or off |
+
+#### Alerts
+
+```sh
+sendcast set-alerts --url https://ntfy.sh/a-long-random-topic
+sendcast test-alert
+```
+
+Sendcast posts a message when a target fails or needs attention, a comment is not posted, an account must be reconnected, or a post due within a day cannot go out. Each problem is sent once, and again if it goes away and comes back. An undelivered message is tried again after 5 minutes, then less and less often, up to every 6 hours. An empty `--url` turns alerts off.
+
+The `format` follows the address: [ntfy](https://ntfy.sh) when the host has `ntfy` in its name, Slack and Discord for their webhook addresses, and otherwise JSON with `title`, `text` and `problems`. Set `--format` when your own server is named differently. Alerts cannot tell you that the machine itself is down.
 
 ### Program
 

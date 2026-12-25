@@ -59,6 +59,7 @@ async fn every_command_in_the_skill_file_runs_as_written() {
     let mut vars: Vec<(String, String)> = vec![
         ("ACCOUNT".into(), account),
         ("AT".into(), at),
+        ("CONNECTOR".into(), "fake".into()),
         ("PENDING".into(), pending.token.clone()),
         ("FOUND".into(), "page-2".into()),
     ];
