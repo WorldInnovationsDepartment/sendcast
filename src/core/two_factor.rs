@@ -5,16 +5,18 @@
 //! only the two-step screens (`second_factor = 0`); the code turns it into a full one. Sessions
 //! from before two-step sign-in existed start at 0 as well, so an owner without an authenticator
 //! must set one up before using the instance again. The secret is sealed in the vault; a code is
-//! accepted once, one step either side of now, and wrong codes share the password throttle.
+//! accepted once, one step either side of now. Wrong codes are counted apart from wrong passwords and
+//! are not forgotten when the password is typed again. The full session gets a new token, so a
+//! token known from before the code opens nothing.
 //! `sendcast reset-two-factor` on the machine removes the authenticator when the phone is lost.
 
 use base64::Engine;
 use rand::RngCore;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use sha1::{Digest, Sha1};
 
 use crate::app::App;
-use crate::core::auth::{SESSION_DAYS, sha256_hex};
+use crate::core::auth::{self, SESSION_DAYS, random_token, sha256_hex};
 use crate::error::{Error, ErrorKind, Problem, Result};
 
 /// Seconds per code.
@@ -25,7 +27,6 @@ const SECRET_LEN: usize = 20;
 const ISSUER: &str = "Sendcast";
 
 const KEY_SECRET: &str = "owner_totp";
-const KEY_PENDING: &str = "owner_totp_pending";
 const KEY_LAST_STEP: &str = "owner_totp_last_step";
 
 /// Whether the owner has an authenticator set up.
@@ -43,16 +44,31 @@ pub struct Enrollment {
     pub qr_svg: String,
 }
 
-/// The secret waiting to be confirmed with a first code; made once and kept until it is
-/// confirmed, so reloading the screen does not change the QR code already scanned.
-pub fn pending(app: &App) -> Result<Enrollment> {
-    let secret = match read_sealed(app, KEY_PENDING)? {
+fn session_ended() -> Error {
+    Error::new(
+        ErrorKind::Unauthorized,
+        Problem::new("not_authenticated", "This session has ended; sign in again"),
+    )
+}
+
+/// The secret this session waits to confirm with a first code; made once and kept until it is
+/// confirmed, so reloading the screen does not change the QR code already scanned. It belongs to
+/// the session alone: another session that knows the password sees, and confirms, its own.
+pub fn pending(app: &App, session: &str) -> Result<Enrollment> {
+    let secret = match read_pending(app, session)? {
         Some(s) => s,
         None => {
             let mut s = vec![0u8; SECRET_LEN];
             rand::thread_rng().fill_bytes(&mut s);
-            write_sealed(app, KEY_PENDING, &s)?;
-            s
+            let sealed = app.vault.seal(&s)?;
+            let n = app.store.write(|tx| {
+                Ok(tx.execute(
+                    "UPDATE sessions SET totp_pending = ?2 WHERE hash = ?1 AND totp_pending IS NULL",
+                    params![sha256_hex(session), sealed],
+                )?)
+            })?;
+            // Two loads at once: the one that came second shows the first one's secret.
+            if n == 1 { s } else { read_pending(app, session)?.ok_or_else(session_ended)? }
         }
     };
     let account = app.config.public_url.split("://").nth(1).unwrap_or("sendcast").trim_end_matches('/');
@@ -67,104 +83,141 @@ pub fn pending(app: &App) -> Result<Enrollment> {
     Ok(Enrollment { key, qr_svg: qr_svg(&uri), uri })
 }
 
-/// Confirm the pending secret with the first code from the app: it becomes the authenticator,
-/// this session becomes a full one, and every other session ends.
-pub fn enroll(app: &App, session: &str, code: &str) -> Result<()> {
-    throttled(app)?;
-    let Some(secret) = read_sealed(app, KEY_PENDING)? else {
+/// Confirm the session's pending secret with the first code from the app: it becomes the
+/// authenticator and every session ends. Returns the full session that replaces this one.
+pub fn enroll(app: &App, session: &str, code: &str, device: Option<&str>) -> Result<String> {
+    let Some(secret) = read_pending(app, session)? else {
         return Err(Error::new(
             ErrorKind::Conflict,
             Problem::new("no_pending_authenticator", "Open the set-up screen again to get a QR code"),
         ));
     };
-    let step = accept(app, &secret, code)?;
-    write_sealed(app, KEY_SECRET, &secret)?;
-    app.set_setting(KEY_LAST_STEP, &step.to_string())?;
-    app.store.write(|tx| {
-        tx.execute("DELETE FROM settings WHERE key = ?1", [KEY_PENDING])?;
+    let step = accept(app, &secret, code, device)?;
+    let sealed = encode(&app.vault.seal(&secret)?);
+    let token = replace_session(app, session, |tx| {
+        let taken: bool =
+            tx.query_row("SELECT EXISTS (SELECT 1 FROM settings WHERE key = ?1)", [KEY_SECRET], |r| {
+                r.get(0)
+            })?;
+        if taken {
+            return Err(Error::new(
+                ErrorKind::Conflict,
+                Problem::new("authenticator_exists", "An authenticator is already set up; type its code"),
+            ));
+        }
+        for (key, value) in [(KEY_SECRET, sealed.as_str()), (KEY_LAST_STEP, step.to_string().as_str())] {
+            tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", [key, value])?;
+        }
+        tx.execute("DELETE FROM sessions WHERE hash != ?1", [sha256_hex(session)])?;
         Ok(())
     })?;
-    upgrade(app, session, true)
+    signed_in(app, device);
+    Ok(token)
 }
 
-/// Check the code of a password-only session and make it a full one.
-pub fn verify(app: &App, session: &str, code: &str) -> Result<()> {
-    throttled(app)?;
+/// Check the code of a password-only session. Returns the full session that replaces it.
+pub fn verify(app: &App, session: &str, code: &str, device: Option<&str>) -> Result<String> {
     let Some(secret) = read_sealed(app, KEY_SECRET)? else {
         return Err(Error::new(
             ErrorKind::Conflict,
             Problem::new("no_authenticator", "No authenticator is set up yet"),
         ));
     };
-    let step = accept(app, &secret, code)?;
-    app.set_setting(KEY_LAST_STEP, &step.to_string())?;
-    upgrade(app, session, false)
+    let step = accept(app, &secret, code, device)?;
+    let token = replace_session(app, session, |tx| {
+        // Checked again here, so two requests at once cannot both use the code.
+        let last: Option<String> = tx
+            .query_row("SELECT value FROM settings WHERE key = ?1", [KEY_LAST_STEP], |r| r.get(0))
+            .optional()?;
+        if last.and_then(|v| v.parse::<i64>().ok()).is_some_and(|l| step <= l) {
+            return Err(wrong_code());
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            [KEY_LAST_STEP, step.to_string().as_str()],
+        )?;
+        Ok(())
+    })?;
+    signed_in(app, device);
+    Ok(token)
+}
+
+/// Both steps were right: earlier wrong passwords and codes of this kind of caller are forgotten.
+fn signed_in(app: &App, device: Option<&str>) {
+    let mut t = auth::throttle(app);
+    let mine = t.of(device);
+    mine.password.reset();
+    mine.code.reset();
 }
 
 /// Remove the authenticator and end every session; the next sign-in sets up a new one.
 pub fn reset(app: &App) -> Result<bool> {
     let had = enrolled(app)?;
     app.store.write(|tx| {
-        tx.execute(
-            "DELETE FROM settings WHERE key IN (?1, ?2, ?3)",
-            [KEY_SECRET, KEY_PENDING, KEY_LAST_STEP],
-        )?;
+        tx.execute("DELETE FROM settings WHERE key IN (?1, ?2)", [KEY_SECRET, KEY_LAST_STEP])?;
         tx.execute("DELETE FROM sessions", [])?;
         Ok(())
     })?;
     Ok(had)
 }
 
-fn throttled(app: &App) -> Result<()> {
-    if let Some(wait) = app.throttle.lock().unwrap().wait() {
-        return Err(Error::new(
-            ErrorKind::TooMany,
-            Problem::new("too_many_attempts", format!("Too many wrong attempts; wait {wait} seconds")),
-        ));
-    }
-    Ok(())
+fn wrong_code() -> Error {
+    Error::new(
+        ErrorKind::Unauthorized,
+        Problem::new("wrong_code", "The code is not right")
+            .at("code")
+            .hint("Type the 6 digits your authenticator app shows now for Sendcast; each code works once."),
+    )
 }
 
 /// The step the code matches, one step either side of now, and newer than the last code used.
-fn accept(app: &App, secret: &[u8], code: &str) -> Result<i64> {
+/// Counted as wrong until the session is replaced.
+fn accept(app: &App, secret: &[u8], code: &str, device: Option<&str>) -> Result<i64> {
+    auth::begin_code(app, device)?;
     let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     let now = app.now().div_euclid(STEP);
     let last: i64 = app.setting(KEY_LAST_STEP)?.and_then(|v| v.parse().ok()).unwrap_or(i64::MIN);
     let ok = code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit());
-    let found = ok
-        .then(|| (now - 1..=now + 1).find(|&s| s > last && format!("{:06}", totp(secret, s as u64)) == code))
-        .flatten();
-    match found {
-        Some(step) => {
-            app.throttle.lock().unwrap().reset();
-            Ok(step)
-        }
-        None => {
-            app.throttle.lock().unwrap().fail();
-            Err(Error::new(
-                ErrorKind::Unauthorized,
-                Problem::new("wrong_code", "The code is not right").at("code").hint(
-                    "Type the 6 digits your authenticator app shows now for Sendcast; each code works once.",
-                ),
-            ))
-        }
-    }
+    ok.then(|| (now - 1..=now + 1).find(|&s| s > last && format!("{:06}", totp(secret, s as u64)) == code))
+        .flatten()
+        .ok_or_else(wrong_code)
 }
 
-/// Make the session a full one for the usual length, and with `only`, end all other sessions.
-fn upgrade(app: &App, session: &str, only: bool) -> Result<()> {
+/// End the password-only session and make a full one with a new token, in one transaction with
+/// `also`. A session that ended meanwhile gives none.
+fn replace_session(
+    app: &App,
+    session: &str,
+    also: impl FnOnce(&rusqlite::Transaction) -> Result<()>,
+) -> Result<String> {
     let now = app.now();
-    let hash = sha256_hex(session);
+    let token = random_token(32);
     app.store.write(|tx| {
-        if only {
-            tx.execute("DELETE FROM sessions WHERE hash != ?1", [&hash])?;
-        }
-        tx.execute(
-            "UPDATE sessions SET second_factor = 1, expires_at = ?2 WHERE hash = ?1",
-            params![hash, now + SESSION_DAYS * 86_400],
+        also(tx)?;
+        let n = tx.execute(
+            "DELETE FROM sessions WHERE hash = ?1 AND expires_at > ?2",
+            params![sha256_hex(session), now],
         )?;
-        Ok(())
-    })
+        if n == 0 {
+            return Err(session_ended());
+        }
+        auth::insert_session(tx, now, &token, true, SESSION_DAYS * 86_400)
+    })?;
+    Ok(token)
+}
+
+fn read_pending(app: &App, session: &str) -> Result<Option<Vec<u8>>> {
+    let sealed: Option<Option<Vec<u8>>> = app.store.read(|c| {
+        Ok(c.query_row("SELECT totp_pending FROM sessions WHERE hash = ?1", [sha256_hex(session)], |r| {
+            r.get(0)
+        })
+        .optional()?)
+    })?;
+    sealed.flatten().map(|s| app.vault.open(&s)).transpose()
+}
+
+fn encode(sealed: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(sealed)
 }
 
 fn read_sealed(app: &App, key: &str) -> Result<Option<Vec<u8>>> {
@@ -173,11 +226,6 @@ fn read_sealed(app: &App, key: &str) -> Result<Option<Vec<u8>>> {
         .decode(v)
         .map_err(|_| Error::internal("a stored two-step secret is damaged"))?;
     Ok(Some(app.vault.open(&sealed)?))
-}
-
-fn write_sealed(app: &App, key: &str, secret: &[u8]) -> Result<()> {
-    let sealed = app.vault.seal(secret)?;
-    app.set_setting(key, &base64::engine::general_purpose::STANDARD.encode(sealed))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -267,10 +315,17 @@ fn qr_svg(text: &str) -> String {
     )
 }
 
-/// The code an authenticator app shows now: for the pending secret, or the set-up one.
+/// The code an authenticator app shows now for a session's pending secret.
 #[cfg(test)]
-pub(crate) fn code_now(app: &App, pending: bool) -> String {
-    let secret = read_sealed(app, if pending { KEY_PENDING } else { KEY_SECRET }).unwrap().unwrap();
+pub(crate) fn pending_code(app: &App, session: &str) -> String {
+    let secret = read_pending(app, session).unwrap().unwrap();
+    format!("{:06}", totp(&secret, app.now().div_euclid(STEP) as u64))
+}
+
+/// The code the set-up authenticator app shows now.
+#[cfg(test)]
+pub(crate) fn code_now(app: &App) -> String {
+    let secret = read_sealed(app, KEY_SECRET).unwrap().unwrap();
     format!("{:06}", totp(&secret, app.now().div_euclid(STEP) as u64))
 }
 

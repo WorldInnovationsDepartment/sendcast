@@ -1,6 +1,7 @@
 //! The shared state of one instance: configuration, store, vault, connectors, media and the
 //! scheduler's wake-up signal. Built once at start and passed to every operation.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::sync::Notify;
@@ -25,8 +26,8 @@ pub struct App {
     pub wake: Notify,
     /// Name of this process in claims (two processes may share a data directory).
     pub worker_id: String,
-    /// Serialises token refreshes, so a replaced refresh token is never used twice.
-    pub refresh_lock: tokio::sync::Mutex<()>,
+    /// One lock per account that serialises its token refreshes (see `refresh_lock`).
+    refresh_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Failed sign-ins, kept in memory.
     pub throttle: std::sync::Mutex<crate::core::auth::Throttle>,
     /// When this process opened the instance, for the uptime in the web footer.
@@ -81,7 +82,7 @@ impl App {
             clock,
             wake: Notify::new(),
             worker_id: crate::new_id("worker"),
-            refresh_lock: tokio::sync::Mutex::new(()),
+            refresh_locks: Default::default(),
             throttle: Default::default(),
             started: std::time::Instant::now(),
         }))
@@ -89,6 +90,13 @@ impl App {
 
     pub fn now(&self) -> i64 {
         self.clock.now()
+    }
+
+    /// The lock held while an account's access is renewed, so a replaced refresh token is never
+    /// used twice.
+    pub fn refresh_lock(&self, account: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.refresh_locks.lock().unwrap_or_else(|e| e.into_inner());
+        locks.entry(account.to_string()).or_default().clone()
     }
 
     /// Tell the scheduler something changed.

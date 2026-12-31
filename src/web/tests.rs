@@ -26,6 +26,11 @@ fn cookie_of(r: &reqwest::Response) -> String {
     c.split(';').next().unwrap().to_string()
 }
 
+/// The value of a session cookie (`name=value`).
+fn session_of(cookie: &str) -> &str {
+    cookie.split_once('=').unwrap().1
+}
+
 /// Finish setup and return a session cookie (`name=value`).
 async fn signed_in(app: &App) -> String {
     let link = auth::setup_link(app).unwrap().unwrap();
@@ -1052,13 +1057,24 @@ async fn setup_requires_an_authenticator_before_anything_opens() {
     assert!(wrong.text().await.unwrap().contains("The code is not right"));
     assert!(!two_factor::enrolled(&app).unwrap());
 
-    let code = two_factor::code_now(&app, true);
+    // Another session that knows the password waits with its own secret, not this one's.
+    let (_, stranger) = sign_in_password(&http, &base).await;
+    let theirs =
+        http.get(format!("{base}/signin/two-factor")).header("cookie", &stranger).send().await.unwrap();
+    assert_ne!(key(&page), key(&theirs.text().await.unwrap()));
+
+    let code = two_factor::pending_code(&app, session_of(&cookie));
     let r = send_code(&http, &base, &cookie, &code).await;
     assert_eq!(r.status(), 303);
     assert_eq!(r.headers()["location"], "/");
     assert!(two_factor::enrolled(&app).unwrap());
-    let home = http.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap();
-    assert_eq!(home.status(), 200, "the same session now opens the instance");
+    let full = cookie_of(&r);
+    let home = http.get(format!("{base}/calendar")).header("cookie", &full).send().await.unwrap();
+    assert_eq!(home.status(), 200, "the new session opens the instance");
+    for ended in [&cookie, &stranger] {
+        let r = http.get(format!("{base}/calendar")).header("cookie", ended).send().await.unwrap();
+        assert_eq!(r.headers()["location"], "/signin", "a session from before the code opens nothing");
+    }
 }
 
 #[tokio::test]
@@ -1068,8 +1084,8 @@ async fn each_sign_in_asks_for_a_fresh_code() {
     let http = client();
     let link = auth::setup_link(&app).unwrap().unwrap();
     let first = auth::complete_setup(&app, &token_of(&link), "correct horse battery", "Europe/Kyiv").unwrap();
-    two_factor::pending(&app).unwrap();
-    two_factor::enroll(&app, &first, &two_factor::code_now(&app, true)).unwrap();
+    two_factor::pending(&app, &first).unwrap();
+    two_factor::enroll(&app, &first, &two_factor::pending_code(&app, &first), None).unwrap();
 
     let (r, cookie) = sign_in_password(&http, &base).await;
     assert_eq!(r.headers()["location"], "/signin/two-factor");
@@ -1085,11 +1101,12 @@ async fn each_sign_in_asks_for_a_fresh_code() {
     assert!(page.contains("Enter your code") && !page.contains("<svg"), "no QR code once set up");
 
     // The code used at enrollment cannot be used again; the next one can.
-    let used = two_factor::code_now(&app, false);
+    let used = two_factor::code_now(&app);
     assert_eq!(send_code(&http, &base, &cookie, &used).await.status(), 401);
     crate::testing::manual_clock(&app).advance(two_factor::STEP);
-    let r = send_code(&http, &base, &cookie, &two_factor::code_now(&app, false)).await;
+    let r = send_code(&http, &base, &cookie, &two_factor::code_now(&app)).await;
     assert_eq!(r.headers()["location"], "/");
+    let cookie = cookie_of(&r);
     assert_eq!(
         http.get(format!("{base}/calendar")).header("cookie", &cookie).send().await.unwrap().status(),
         200
@@ -1137,9 +1154,9 @@ async fn sessions_from_before_two_step_sign_in_must_set_it_up() {
         .unwrap();
     assert!(page.contains("Set up two-step sign-in"));
 
-    two_factor::pending(&app).unwrap();
-    let r = send_code(&http, &base, &cookie, &two_factor::code_now(&app, true)).await;
+    let r = send_code(&http, &base, &cookie, &two_factor::pending_code(&app, &old[0])).await;
     assert_eq!(r.headers()["location"], "/");
+    let cookie = cookie_of(&r);
     assert_eq!(
         http.get(format!("{base}/compose")).header("cookie", &cookie).send().await.unwrap().status(),
         200
@@ -1156,8 +1173,8 @@ async fn reset_removes_the_authenticator_and_every_session() {
     let http = client();
     let link = auth::setup_link(&app).unwrap().unwrap();
     let s = auth::complete_setup(&app, &token_of(&link), "correct horse battery", "Europe/Kyiv").unwrap();
-    two_factor::pending(&app).unwrap();
-    two_factor::enroll(&app, &s, &two_factor::code_now(&app, true)).unwrap();
+    two_factor::pending(&app, &s).unwrap();
+    let s = two_factor::enroll(&app, &s, &two_factor::pending_code(&app, &s), None).unwrap();
     assert!(auth::session_valid(&app, &s).unwrap());
 
     assert!(two_factor::reset(&app).unwrap());
@@ -1176,7 +1193,7 @@ async fn reset_removes_the_authenticator_and_every_session() {
 }
 
 #[tokio::test]
-async fn wrong_codes_share_the_sign_in_throttle() {
+async fn wrong_codes_are_delayed_and_the_password_does_not_forget_them() {
     let (app, _d) = crate::testing::test_app_two_factor().await;
     let base = serve(app.clone()).await;
     let http = client();
@@ -1187,8 +1204,15 @@ async fn wrong_codes_share_the_sign_in_throttle() {
     for _ in 0..auth::FREE_FAILURES {
         assert_eq!(send_code(&http, &base, &cookie, "123456").await.status(), 401);
     }
-    let r = send_code(&http, &base, &cookie, &two_factor::code_now(&app, true)).await;
+    let right = two_factor::pending_code(&app, session_of(&cookie));
+    let r = send_code(&http, &base, &cookie, &right).await;
     assert_eq!(r.status(), 429, "after five wrong codes even the right one waits");
+
+    // Typing the password again gives a new session, but no new guesses.
+    let (r, again) = sign_in_password(&http, &base).await;
+    assert_eq!(r.status(), 303);
+    http.get(format!("{base}/signin/two-factor")).header("cookie", &again).send().await.unwrap();
+    assert_eq!(send_code(&http, &base, &again, "123456").await.status(), 429);
 }
 
 #[test]
@@ -1249,4 +1273,12 @@ async fn the_list_shows_a_comment_with_its_state_and_a_retry_button() {
         compose.contains("\"comments\":{\"counting\":\"chars\",\"max\":200}"),
         "the fake connector's rules"
     );
+}
+
+#[test]
+fn boot_json_never_leaves_the_script_block_and_stays_json() {
+    let v = json!({"a": "<!-- <script> </script>"});
+    let s = boot_json(&v);
+    assert!(!s.contains('<'), "{s}");
+    assert_eq!(serde_json::from_str::<Value>(&s).unwrap(), v);
 }

@@ -354,18 +354,19 @@ pub async fn finish(app: &App, connector_id: &str, cb: &Callback) -> Result<Comp
         tx.execute("DELETE FROM oauth_states WHERE state = ?1", [&state])?;
         Ok(v)
     })?;
-    if let Some(err) = &cb.error {
-        let desc = cb.error_description.clone().unwrap_or_default();
-        let mut e = ConnectorError::invalid(format!("{err}: {desc}"));
-        e.hint = c.login_error_hint(err, &desc);
-        return Err(login_error(app, connector_id, e));
-    }
     let Some(verifier) = verifier else {
         return Err(Error::invalid(vec![
             Problem::new("login_expired", "This login was not started here or took longer than 15 minutes")
                 .hint("Start the connection again."),
         ]));
     };
+    // Only an answer to a login started here is shown: anyone can open this address with any text.
+    if let Some(err) = &cb.error {
+        let desc = cb.error_description.clone().unwrap_or_default();
+        let mut e = ConnectorError::invalid(format!("{err}: {desc}"));
+        e.hint = c.login_error_hint(err, &desc);
+        return Err(login_error(app, connector_id, e));
+    }
     let code = cb.code.clone().unwrap_or_default();
     let keys =
         accounts::app_keys(app, connector_id)?.ok_or_else(|| Error::internal("app keys disappeared"))?;

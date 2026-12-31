@@ -1,7 +1,7 @@
 //! Upload links: an address that lets files be uploaded without an API token, for an agent on
 //! another machine that talks to the instance over MCP and cannot send a file through a tool call.
 //! A link works for the number of files it was made for (one unless asked) and for
-//! [`LIFETIME_SECS`]; only the SHA-256 of its token is stored.
+//! [`LIFETIME_SECS`], and no longer than the API token it was made with; only the SHA-256 of its token is stored.
 
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -34,6 +34,19 @@ pub struct UploadLink {
     pub command: String,
 }
 
+tokio::task_local! {
+    /// The id of the API token the running operation was called with, for `create`.
+    static MADE_WITH: String;
+}
+
+/// Run an operation called with an API token, so a link it makes ends with that token.
+pub async fn called_with<F: Future>(token_id: Option<String>, f: F) -> F::Output {
+    match token_id {
+        Some(id) => MADE_WITH.scope(id, f).await,
+        None => f.await,
+    }
+}
+
 /// Make a link for `files` uploads, with the alternative text an uploaded image gets.
 pub fn create(app: &App, alt: Option<&str>, files: u32) -> Result<UploadLink> {
     if files == 0 || files > MAX_FILES {
@@ -52,11 +65,13 @@ pub fn create(app: &App, alt: Option<&str>, files: u32) -> Result<UploadLink> {
     let token = random_token(24);
     let expires = now + LIFETIME_SECS;
     let alt = alt.map(str::trim).filter(|a| !a.is_empty());
+    let made_with = MADE_WITH.try_with(Clone::clone).ok();
     app.store.write(|tx| {
         tx.execute("DELETE FROM upload_links WHERE expires_at < ?1", [now])?;
         tx.execute(
-            "INSERT INTO upload_links (token_hash, alt, created_at, expires_at, uses_left) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![sha256_hex(&token), alt, now, expires, files],
+            "INSERT INTO upload_links (token_hash, alt, created_at, expires_at, uses_left, token_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![sha256_hex(&token), alt, now, expires, files, made_with],
         )?;
         Ok(())
     })?;
@@ -70,8 +85,8 @@ pub fn create(app: &App, alt: Option<&str>, files: u32) -> Result<UploadLink> {
     })
 }
 
-/// Spend one use of a link. `None` when it is unknown, used up or expired; otherwise its
-/// alternative text.
+/// Spend one use of a link. `None` when it is unknown, used up, expired or made with an API token
+/// that is revoked; otherwise its alternative text.
 pub fn take(app: &App, token: &str) -> Result<Option<Option<String>>> {
     let now = app.now();
     let hash = sha256_hex(token);
@@ -79,7 +94,10 @@ pub fn take(app: &App, token: &str) -> Result<Option<Option<String>>> {
         let alt = tx
             .query_row(
                 "UPDATE upload_links SET uses_left = uses_left - 1
-                 WHERE token_hash = ?1 AND expires_at >= ?2 AND uses_left > 0 RETURNING alt",
+                 WHERE token_hash = ?1 AND expires_at >= ?2 AND uses_left > 0
+                   AND (token_id IS NULL
+                        OR token_id IN (SELECT id FROM api_tokens WHERE revoked_at IS NULL))
+                 RETURNING alt",
                 params![hash, now],
                 |r| r.get::<_, Option<String>>(0),
             )
@@ -108,6 +126,17 @@ mod tests {
         let token = token_of(&link.url);
         assert_eq!(take(&app, &token).unwrap(), Some(Some("A cover".to_string())));
         assert_eq!(take(&app, &token).unwrap(), None, "used");
+    }
+
+    #[tokio::test]
+    async fn a_link_ends_with_the_token_that_made_it() {
+        let (app, _d) = test_app().await;
+        let (t, _) = crate::core::auth::create_token(&app, "agent").unwrap();
+        let link = called_with(Some(t.id.clone()), async { create(&app, None, 2) }).await.unwrap();
+        let token = token_of(&link.url);
+        assert_eq!(take(&app, &token).unwrap(), Some(None));
+        crate::core::auth::revoke_token(&app, &t.id).unwrap();
+        assert_eq!(take(&app, &token).unwrap(), None);
     }
 
     #[tokio::test]

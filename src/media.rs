@@ -4,6 +4,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
@@ -124,7 +125,8 @@ pub fn probe_file(path: &Path) -> Result<Option<Probe>> {
         "application/pdf" => {}
         "image/jpeg" => {
             f.seek(SeekFrom::Start(0))?;
-            if let Some((w, h)) = jpeg_size(&mut f)? {
+            let Some(size) = unless_truncated(jpeg_size(&mut f))? else { return Ok(None) };
+            if let Some((w, h)) = size {
                 p.width = Some(w);
                 p.height = Some(h);
             }
@@ -132,13 +134,21 @@ pub fn probe_file(path: &Path) -> Result<Option<Probe>> {
         _ => {
             f.seek(SeekFrom::Start(0))?;
             let len = f.metadata()?.len();
-            let info = mp4_info(&mut f, len)?;
+            let Some(info) = unless_truncated(mp4_info(&mut f, len))? else { return Ok(None) };
             p.width = info.width;
             p.height = info.height;
             p.duration_ms = info.duration_ms;
         }
     }
     Ok(Some(p))
+}
+
+/// `None` for a file that starts like a known type but ends inside its header: not usable.
+fn unless_truncated<T>(r: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match r {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
+        r => r.map(Some),
+    }
 }
 
 fn read_up_to(f: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -180,7 +190,7 @@ fn webp_size(h: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Walk JPEG segments until a start-of-frame marker.
-fn jpeg_size(f: &mut (impl Read + Seek)) -> Result<Option<(u32, u32)>> {
+fn jpeg_size(f: &mut (impl Read + Seek)) -> std::io::Result<Option<(u32, u32)>> {
     let mut b2 = [0u8; 2];
     f.read_exact(&mut b2)?; // SOI
     loop {
@@ -232,7 +242,7 @@ struct Mp4Info {
 }
 
 /// Walk ISO-BMFF boxes, reading only headers: `moov/mvhd` for duration, `moov/trak/tkhd` for size.
-fn mp4_info(f: &mut (impl Read + Seek), len: u64) -> Result<Mp4Info> {
+fn mp4_info(f: &mut (impl Read + Seek), len: u64) -> std::io::Result<Mp4Info> {
     let mut info = Mp4Info::default();
     walk_boxes(f, 0, len, 0, &mut info)?;
     Ok(info)
@@ -244,7 +254,7 @@ fn walk_boxes(
     end: u64,
     depth: u32,
     info: &mut Mp4Info,
-) -> Result<()> {
+) -> std::io::Result<()> {
     let mut pos = start;
     while pos + 8 <= end && depth < 6 {
         f.seek(SeekFrom::Start(pos))?;
@@ -401,11 +411,60 @@ pub struct MediaRecord {
 pub struct MediaStore {
     dir: PathBuf,
     limit: u64,
+    /// Bytes promised to uploads that are still running, which no `media` row counts yet.
+    reserved: Mutex<u64>,
+}
+
+/// An upload's share of the storage limit, given back when it ends, however it ends.
+struct Reservation<'a> {
+    media: &'a MediaStore,
+    bytes: u64,
+}
+
+/// Bytes an upload of unknown length reserves at a time.
+const RESERVE_STEP: u64 = 4 * 1024 * 1024;
+
+impl Reservation<'_> {
+    /// Make sure at least `size` bytes are reserved.
+    fn cover(&mut self, store: &Store, size: u64) -> Result<()> {
+        if size <= self.bytes {
+            return Ok(());
+        }
+        let mut reserved = self.media.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        let others = *reserved - self.bytes;
+        let used = self.media.used(store)?.saturating_add(others);
+        let free = self.media.limit.saturating_sub(used);
+        if size > free {
+            return Err(self.media.full_error(used, Some(size)));
+        }
+        let want = size.max(self.bytes.saturating_add(RESERVE_STEP)).min(free);
+        *reserved = others + want;
+        self.bytes = want;
+        Ok(())
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        let mut reserved = self.media.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        *reserved = reserved.saturating_sub(self.bytes);
+    }
+}
+
+/// A temporary file that is deleted when it goes out of use, also when the upload is dropped
+/// because the sender went away.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        // Gone already when it was moved to its place.
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 impl MediaStore {
     pub fn new(dir: PathBuf, limit: u64) -> MediaStore {
-        MediaStore { dir, limit }
+        MediaStore { dir, limit, reserved: Mutex::new(0) }
     }
 
     pub fn dir(&self) -> &Path {
@@ -462,56 +521,40 @@ impl MediaStore {
         S: Stream<Item = std::result::Result<Bytes, E>> + Unpin,
         E: std::fmt::Display,
     {
-        let used = self.used(store)?;
-        if let Some(len) = declared_len
-            && used + len > self.limit
-        {
-            return Err(self.full_error(used, Some(len)));
+        let mut space = Reservation { media: self, bytes: 0 };
+        if let Some(len) = declared_len {
+            space.cover(store, len)?;
         }
         let tmp_dir = self.dir.join("tmp");
         tokio::fs::create_dir_all(&tmp_dir).await?;
-        let tmp = tmp_dir.join(crate::new_id("up"));
-        let result = async {
-            let mut file = tokio::fs::File::create(&tmp).await?;
-            let mut hasher = Sha256::new();
-            let mut size: u64 = 0;
-            while let Some(chunk) = body.next().await {
-                let chunk = chunk.map_err(|e| {
-                    Error::new(
-                        ErrorKind::Invalid,
-                        Problem::new("upload_interrupted", format!("The upload stopped: {e}")),
-                    )
-                })?;
-                size += chunk.len() as u64;
-                if used + size > self.limit {
-                    return Err(self.full_error(used, Some(size)));
-                }
-                hasher.update(&chunk);
-                file.write_all(&chunk).await?;
-            }
-            file.flush().await?;
-            file.sync_all().await?;
-            drop(file);
-            Ok::<_, Error>((hex::encode(hasher.finalize()), size))
+        let tmp = TempFile(tmp_dir.join(crate::new_id("up")));
+        let mut file = tokio::fs::File::create(&tmp.0).await?;
+        let mut hasher = Sha256::new();
+        let mut size: u64 = 0;
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|e| {
+                Error::new(
+                    ErrorKind::Invalid,
+                    Problem::new("upload_interrupted", format!("The upload stopped: {e}")),
+                )
+            })?;
+            size += chunk.len() as u64;
+            space.cover(store, size)?;
+            hasher.update(&chunk);
+            file.write_all(&chunk).await?;
         }
-        .await;
-        let (sha, size) = match result {
-            Ok(v) => v,
-            Err(e) => {
-                let _ = tokio::fs::remove_file(&tmp).await;
-                return Err(e);
-            }
-        };
+        file.flush().await?;
+        file.sync_all().await?;
+        drop(file);
+        let sha = hex::encode(hasher.finalize());
         if size == 0 {
-            let _ = tokio::fs::remove_file(&tmp).await;
             return Err(Error::invalid(vec![Problem::new("empty_file", "The file is empty").at("file")]));
         }
-        let probe_path = tmp.clone();
+        let probe_path = tmp.0.clone();
         let probe = tokio::task::spawn_blocking(move || probe_file(&probe_path))
             .await
             .map_err(|e| Error::internal(e.to_string()))??;
         let Some(probe) = probe else {
-            let _ = tokio::fs::remove_file(&tmp).await;
             return Err(Error::invalid(vec![
                 Problem::new(
                     "unsupported_file",
@@ -522,10 +565,8 @@ impl MediaStore {
             ]));
         };
         let dest = self.path_of(&sha);
-        if dest.exists() {
-            let _ = tokio::fs::remove_file(&tmp).await;
-        } else {
-            tokio::fs::rename(&tmp, &dest).await?;
+        if !dest.exists() {
+            tokio::fs::rename(&tmp.0, &dest).await?;
         }
         let clean_name = clean_name(name, probe.ext);
         let now = crate::now();
@@ -704,6 +745,11 @@ fn row_to_record(r: &rusqlite::Row) -> rusqlite::Result<MediaRecord> {
     })
 }
 
+/// The display name an upload called `name` would get for a stored file's type.
+pub fn name_for(name: &str, rec: &MediaRecord) -> String {
+    clean_name(name, rec.name.rsplit_once('.').map_or("bin", |(_, ext)| ext))
+}
+
 /// A safe display name with the extension that matches the real type.
 fn clean_name(name: &str, ext: &str) -> String {
     let base = Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -861,6 +907,57 @@ pub mod tests {
         assert!(e.errors[0].hint.as_ref().unwrap().contains("MP4"));
         assert!(e.errors[0].hint.as_ref().unwrap().contains("PDF"));
         assert_eq!(ms.list(&store).unwrap().len(), 0);
+    }
+
+    /// Files left in the folder of running uploads.
+    fn leftovers(ms: &MediaStore) -> usize {
+        std::fs::read_dir(ms.dir().join("tmp")).map(|d| d.count()).unwrap_or(0)
+    }
+
+    #[tokio::test]
+    async fn parallel_uploads_share_the_storage_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, ms) = store_in(dir.path(), 10_000);
+        // Two uploads of unknown length, both under way, 6 KB each: together they pass the limit.
+        let upload = |seed: u8| {
+            let mut head = sample_png(seed as u32, 1);
+            head.resize(3_000, seed);
+            let chunks = [head, vec![seed; 3_000]];
+            Box::pin(futures_util::stream::iter(chunks).then(|c| async move {
+                tokio::task::yield_now().await;
+                Ok::<_, String>(Bytes::from(c))
+            }))
+        };
+        let (a, b) = tokio::join!(
+            ms.ingest(&store, "a.png", None, upload(1)),
+            ms.ingest(&store, "b.png", None, upload(2))
+        );
+        assert!(a.is_ok() != b.is_ok(), "exactly one fits");
+        let refused = a.err().or(b.err()).unwrap();
+        assert_eq!(refused.errors[0].code, "storage_full");
+        assert_eq!(*ms.reserved.lock().unwrap(), 0, "both gave their share back");
+        assert_eq!(leftovers(&ms), 0);
+        // What is left can still be used, to the last byte.
+        let mut rest = sample_png(9, 9);
+        rest.resize(4_000, 0);
+        ms.ingest(&store, "c.png", Some(4_000), one(rest)).await.unwrap();
+        assert_eq!(ms.used(&store).unwrap(), 10_000);
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_or_broken_upload_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, ms) = store_in(dir.path(), u64::MAX);
+        // The sender goes silent after the first part, then goes away.
+        let stalled = one(sample_png(1, 1)).chain(futures_util::stream::pending());
+        let upload = ms.ingest(&store, "a.png", None, stalled);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(200), upload).await.is_err());
+        assert_eq!(leftovers(&ms), 0);
+        assert_eq!(*ms.reserved.lock().unwrap(), 0);
+        // Starts like a JPEG and ends inside its header.
+        let e = ms.ingest(&store, "b.jpg", None, one(vec![0xFF, 0xD8, 0xFF, 0xC0, 0])).await.unwrap_err();
+        assert_eq!(e.errors[0].code, "unsupported_file");
+        assert_eq!(leftovers(&ms), 0);
     }
 
     #[tokio::test]

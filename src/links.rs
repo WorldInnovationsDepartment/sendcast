@@ -110,7 +110,7 @@ pub fn derive_key(secret_key: &[u8; 32]) -> [u8; 32] {
     hmac_sha256(secret_key, b"sendcast public media links v1")
 }
 
-fn hmac_sha256(key: &[u8; 32], msg: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac_sha256(key: &[u8; 32], msg: &[u8]) -> [u8; 32] {
     let mut ipad = [0x36u8; 64];
     let mut opad = [0x5cu8; 64];
     for (i, k) in key.iter().enumerate() {

@@ -162,14 +162,25 @@ pub fn view(app: &App, id: &str) -> Result<AccountView> {
 
 /// The unsealed credentials of an account, for its connector only.
 pub fn secret(app: &App, id: &str) -> Result<Value> {
+    app.vault.open_json(&sealed_secret(app, id)?)
+}
+
+/// The credentials as stored. Sealing the same ones again gives other bytes, so equal bytes mean
+/// that nobody has saved the account's credentials in between.
+pub(crate) fn sealed_secret(app: &App, id: &str) -> Result<Vec<u8>> {
     let sealed: Option<Vec<u8>> = app.store.read(|c| {
         Ok(c.query_row("SELECT secret FROM accounts WHERE id = ?1 AND state != 'disconnected'", [id], |r| {
             r.get(0)
         })
         .optional()?)
     })?;
-    let sealed = sealed.ok_or_else(|| unknown_account(id))?;
-    app.vault.open_json(&sealed)
+    sealed.ok_or_else(|| unknown_account(id))
+}
+
+/// When access given for `secs` from now ends. A platform's answer is not trusted to be sensible:
+/// it counts for ten years at most.
+fn end_of_access(now: i64, secs: i64) -> i64 {
+    now + secs.clamp(0, 10 * 366 * 86_400)
 }
 
 /// Store the accounts a login returned. One login may cover several accounts; reconnecting an
@@ -207,7 +218,7 @@ pub fn save_new(app: &App, connector: &str, accounts: Vec<NewAccount>) -> Result
                     a.picture,
                     sealed,
                     a.settings.to_string(),
-                    a.expires_in.map(|s| now + s),
+                    a.expires_in.map(|s| end_of_access(now, s)),
                     a.has_refresh as i64,
                     now
                 ],
@@ -221,17 +232,19 @@ pub fn save_new(app: &App, connector: &str, accounts: Vec<NewAccount>) -> Result
     ids.iter().map(|id| get(app, id)).collect()
 }
 
-/// Save renewed credentials. The refresh token and access token are written in one transaction.
-pub fn save_renewed(app: &App, id: &str, r: &Renewed) -> Result<()> {
+/// Save credentials renewed from `old` (the sealed ones). The refresh token and access token are
+/// written in one transaction. `false` when the account was disconnected or its credentials were
+/// replaced while the platform answered: those are newer, and nothing is written.
+pub fn save_renewed(app: &App, id: &str, old: &[u8], r: &Renewed) -> Result<bool> {
     let sealed = app.vault.seal_json(&r.secret)?;
     let now = app.now();
     app.store.write(|tx| {
-        tx.execute(
+        let n = tx.execute(
             "UPDATE accounts SET secret = ?2, expires_at = ?3, has_refresh = ?4, state = 'ok', state_note = NULL,
-                 updated_at = ?5 WHERE id = ?1",
-            params![id, sealed, r.expires_in.map(|s| now + s), r.has_refresh as i64, now],
+                 updated_at = ?5 WHERE id = ?1 AND state != 'disconnected' AND secret = ?6",
+            params![id, sealed, r.expires_in.map(|s| end_of_access(now, s)), r.has_refresh as i64, now, old],
         )?;
-        Ok(())
+        Ok(n == 1)
     })
 }
 
@@ -239,7 +252,8 @@ pub fn mark_reconnect_required(app: &App, id: &str, note: &str) -> Result<()> {
     let now = app.now();
     app.store.write(|tx| {
         tx.execute(
-            "UPDATE accounts SET state = 'reconnect_required', state_note = ?2, updated_at = ?3 WHERE id = ?1",
+            "UPDATE accounts SET state = 'reconnect_required', state_note = ?2, updated_at = ?3
+             WHERE id = ?1 AND state != 'disconnected'",
             params![id, note, now],
         )?;
         Ok(())

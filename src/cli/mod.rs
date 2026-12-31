@@ -1,6 +1,6 @@
 //! The CLI: every operation is a command that prints JSON. Flags come from the operation's input
 //! schema (`--text`, `--accounts a --accounts b`, `--targets '<json>'`); a text value starting
-//! with `@` is read from that file; `--input '<json>'` or `--input @file.json` gives the whole input.
+//! with `@` is read from that file (`@-` from standard input); `--input '<json>'` or `--input @file.json` gives the whole input.
 //!
 //! With `SENDCAST_URL` set the CLI calls that instance's API with the token from
 //! `SENDCAST_API_TOKEN` or a protected token file; otherwise it works on the local data directory
@@ -18,6 +18,24 @@ use crate::error::{Error, ErrorKind, Problem};
 use crate::ops::{self, Op};
 
 pub const TOKEN_FLAGS: &[&str] = &["--token", "--api-token", "--api_token", "--bearer"];
+
+/// Inputs that hold a secret. They are accepted as arguments, but other users of the machine can
+/// read a running program's arguments, so examples show a file instead.
+const SECRET_INPUTS: &[(&str, &str)] =
+    &[("set-platform-app", "client_secret"), ("connect-account", "fields"), ("set-alerts", "url")];
+
+fn is_secret(op: &Op, field: &str) -> bool {
+    SECRET_INPUTS.contains(&(op.name, field))
+}
+
+/// An argument as an error message may show it: long ones are cut, because one in the wrong place
+/// can be a token or a password.
+fn shown(arg: &str) -> String {
+    if arg.chars().count() <= 16 && !arg.starts_with("sct_") {
+        return arg.to_string();
+    }
+    format!("{}...", arg.chars().take(4).collect::<String>())
+}
 
 pub fn exit_code(kind: ErrorKind) -> u8 {
     match kind {
@@ -87,6 +105,7 @@ pub fn example_command(op: &Op) -> String {
         for (k, v) in obj {
             let flag = k.replace('_', "-");
             match v {
+                _ if is_secret(op, k) => s.push_str(&format!(" --{flag} @{flag}.txt")),
                 Value::String(t) => s.push_str(&format!(" --{flag} {}", shell_quote(t))),
                 Value::Array(items) if items.iter().all(Value::is_string) => {
                     for i in items {
@@ -143,7 +162,7 @@ pub fn parse_flags(op: &Op, args: &[String]) -> Result<Value, Error> {
         if TOKEN_FLAGS.iter().any(|t| a == t || a.starts_with(&format!("{t}="))) {
             return Err(invalid(
                 "token_in_argument",
-                Some(a),
+                a.split('=').next(),
                 "API tokens are not accepted as arguments, so they never land in shell history or an agent's transcript".into(),
                 Some("Put the token in SENDCAST_API_TOKEN or in the file ~/.config/sendcast/token (mode 600).".into()),
             ));
@@ -152,7 +171,7 @@ pub fn parse_flags(op: &Op, args: &[String]) -> Result<Value, Error> {
             return Err(invalid(
                 "bad_argument",
                 None,
-                format!("'{a}' is not a --flag"),
+                format!("'{}' is not a --flag", shown(a)),
                 Some(format!("See `sendcast help {}`.", op.name)),
             ));
         };
@@ -214,7 +233,12 @@ pub fn parse_flags(op: &Op, args: &[String]) -> Result<Value, Error> {
                     None,
                 ));
             }
-            ("string", Some(v)) => Value::String(read_maybe_file(&v, &name)?),
+            ("string", Some(v)) => {
+                let text = read_maybe_file(&v, &name)?;
+                // Editors and `echo` end a file with a line break, which is no part of a secret.
+                let secret = is_secret(op, &name);
+                Value::String(if secret { text.trim_end().to_string() } else { text })
+            }
             ("string[]", Some(v)) => {
                 let entry = input.entry(name.clone()).or_insert_with(|| Value::Array(vec![]));
                 if let Value::Array(arr) = entry {
@@ -269,12 +293,15 @@ pub fn parse_flags(op: &Op, args: &[String]) -> Result<Value, Error> {
     Ok(Value::Object(input))
 }
 
-/// `@path` reads the file; `@@text` is a literal value starting with `@`.
+/// `@path` reads the file, `@-` standard input; `@@text` is a literal value starting with `@`.
 fn read_maybe_file(v: &str, field: &str) -> Result<String, Error> {
     if let Some(rest) = v.strip_prefix("@@") {
         return Ok(format!("@{rest}"));
     }
     match v.strip_prefix('@') {
+        Some("-") => std::io::read_to_string(std::io::stdin()).map_err(|e| {
+            invalid("file_unreadable", Some(field), format!("Cannot read standard input: {e}"), None)
+        }),
         Some(path) if !path.is_empty() => std::fs::read_to_string(path).map_err(|e| {
             invalid(
                 "file_unreadable",
@@ -577,8 +604,10 @@ pub async fn main(args: Vec<String>) -> ExitCode {
             None => Ok(json!({"usage": USAGE, "commands": tools()})),
         },
         Some(name) => match ops::find(name) {
-            None => Err(Error::not_found("unknown_command", format!("There is no command '{name}'"))
-                .with_hint("List the commands with `sendcast tools`.")),
+            None => {
+                Err(Error::not_found("unknown_command", format!("There is no command '{}'", shown(name)))
+                    .with_hint("List the commands with `sendcast tools`."))
+            }
             Some(op) if rest.iter().any(|a| a == "--help") => help(op.name),
             Some(op) => match (parse_flags(op, rest), target_from_env()) {
                 (Ok(input), Ok(target)) => run_op(&target, op, input).await,
@@ -650,6 +679,39 @@ mod tests {
         let e = parse_flags(op, &args(&["--token", "sct_abc"])).unwrap_err();
         assert_eq!(e.errors[0].code, "token_in_argument");
         assert!(e.errors[0].hint.as_ref().unwrap().contains("SENDCAST_API_TOKEN"));
+    }
+
+    #[test]
+    fn errors_do_not_repeat_secrets() {
+        let op = ops::find("list-accounts").unwrap();
+        for given in [&["--token=sct_abcdef123456"][..], &["sct_abcdef123456"], &["a-very-long-app-password"]]
+        {
+            let e = parse_flags(op, &args(given)).unwrap_err();
+            let text = serde_json::to_string(&e.errors).unwrap();
+            assert!(!text.contains("abcdef") && !text.contains("app-password"), "{text}");
+        }
+    }
+
+    #[test]
+    fn secrets_come_from_files_in_examples_and_lose_the_line_break() {
+        for (name, field) in SECRET_INPUTS {
+            let op = ops::find(name).unwrap();
+            assert!(op.fields().iter().any(|f| f.name == *field), "{name} has no {field}");
+            let ex = example_command(op);
+            if op.example.get(field).is_some() {
+                let flag = field.replace('_', "-");
+                assert!(ex.contains(&format!("--{flag} @{flag}.txt")), "{ex}");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s");
+        std::fs::write(&file, "hush\n").unwrap();
+        let v = parse_flags(
+            ops::find("set-platform-app").unwrap(),
+            &args(&["--client-secret", &format!("@{}", file.display())]),
+        )
+        .unwrap();
+        assert_eq!(v["client_secret"], "hush");
     }
 
     #[test]

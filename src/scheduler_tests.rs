@@ -382,6 +382,158 @@ async fn token_refreshed_before_expiry() {
     );
 }
 
+fn new_account(id: &str, expires_in: i64) -> crate::connectors::NewAccount {
+    crate::connectors::NewAccount {
+        external_id: id.into(),
+        name: id.into(),
+        handle: None,
+        picture: None,
+        secret: json!({"access_token": "old", "refresh_token": format!("rt-{id}")}),
+        expires_in: Some(expires_in),
+        has_refresh: true,
+        settings: json!({}),
+    }
+}
+
+#[tokio::test]
+async fn an_absurd_expiry_does_not_break_the_timer() {
+    let (app, _d, _platform, _sched, _acc) = setup().await;
+    let made = accounts::save_new(&app, "fake", vec![new_account("a", i64::MAX), new_account("b", i64::MIN)]);
+    assert_eq!(made.unwrap().len(), 2);
+    assert_eq!(next_wake(&app).unwrap(), Some(T0 - REFRESH_AHEAD_SECS));
+    // As an earlier version stored them.
+    app.store.write(|tx| Ok(tx.execute("UPDATE accounts SET expires_at = ?1", [i64::MIN])?)).unwrap();
+    assert_eq!(next_wake(&app).unwrap(), Some(i64::MIN));
+}
+
+#[tokio::test]
+async fn disconnecting_during_a_renewal_stays_disconnected() {
+    let (app, _d, _platform, _sched, _acc) = setup().await;
+    let id = accounts::save_new(&app, "fake", vec![new_account("a", 300)]).unwrap().remove(0).id;
+    let old = accounts::sealed_secret(&app, &id).unwrap();
+    let renewed = crate::connectors::Renewed {
+        secret: json!({"access_token": "new"}),
+        expires_in: Some(3600),
+        has_refresh: true,
+    };
+    accounts::disconnect(&app, &id, Some(0)).unwrap();
+    assert!(!accounts::save_renewed(&app, &id, &old, &renewed).unwrap(), "nothing is written");
+    accounts::mark_reconnect_required(&app, &id, "late").unwrap();
+    assert!(accounts::get(&app, &id).is_err(), "the account stays disconnected");
+}
+
+#[tokio::test]
+async fn a_stalled_renewal_does_not_hold_up_publishing() {
+    let platform = fake_platform().await;
+    let dir = tempfile::tempdir().unwrap();
+    let stalled = Arc::new(Stalled(Fake::new(&platform.base)));
+    let app = App::open_with(
+        crate::config::Config::for_dir(dir.path()),
+        Registry::with(vec![Arc::new(Fake::new(&platform.base)), stalled]),
+        Arc::new(ManualClock::at(T0)),
+    )
+    .unwrap();
+    accounts::save_new(&app, "stalled", vec![new_account("slow", 60)]).unwrap();
+    let acc = connect_fake(&app, "a").await;
+    let post = due_now(&app, &[&acc], "hi").await;
+    let sched = Scheduler::new(app.clone());
+    let tasks = tokio::time::timeout(Duration::from_secs(5), sched.clone().dispatch())
+        .await
+        .expect("the queue does not wait for the renewal")
+        .unwrap();
+    for _ in 0..200 {
+        if target(&app, &post).state == State::Published {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(target(&app, &post).state, State::Published);
+    assert!(sched.next_wake().unwrap().is_none_or(|t| t > T0), "the running renewal does not spin the timer");
+    tasks.iter().for_each(|t| t.abort());
+}
+
+/// A connector whose platform never answers a renewal.
+struct Stalled(Fake);
+
+#[async_trait]
+impl Connector for Stalled {
+    fn descriptor(&self) -> Descriptor {
+        let mut d = self.0.descriptor();
+        d.id = "stalled".into();
+        d
+    }
+    async fn check(&self, _: &reqwest::Client, _: &AccountView, _: &Value) -> Result<(), ConnectorError> {
+        Ok(())
+    }
+    async fn refresh(
+        &self,
+        _: &reqwest::Client,
+        _: Option<&crate::connectors::AppKeys>,
+        _: &Value,
+    ) -> Result<Option<crate::connectors::Renewed>, ConnectorError> {
+        std::future::pending().await
+    }
+    async fn publish(&self, cx: &mut PublishCx) -> Result<Outcome, ConnectorError> {
+        self.0.publish(cx).await
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_target_is_not_tried_for_ever() {
+    let (app, _d, platform, sched, acc) = setup().await;
+    let post = due_now(&app, &[&acc], "hi").await;
+    let tid = target(&app, &post).id;
+    let mut tries = 0;
+    // Every attempt ends the process: claimed, then nothing more is heard.
+    loop {
+        manual_clock(&app).advance(LEASE_SECS + 1000);
+        expire_leases(&app, app.now()).unwrap();
+        manual_clock(&app).advance(1000);
+        if claim(&app, &tid, Job::Publish, app.now()).unwrap().is_none() {
+            break;
+        }
+        tries += 1;
+        assert!(tries < 20, "never stops");
+    }
+    assert_eq!(tries, MAX_ATTEMPTS);
+    let t = target(&app, &post);
+    assert_eq!(t.state, State::Failed);
+    assert!(t.reason.unwrap().contains("interrupted"));
+
+    // Polling stops at its deadline too.
+    app.store
+        .write(|tx| {
+            Ok(tx.execute(
+                "UPDATE targets SET state = 'processing', due_at = NULL, claimed_by = 'gone', claimed_at = ?2,
+                     processing_deadline = ?2 WHERE id = ?1",
+                rusqlite::params![tid, app.now()],
+            )?)
+        })
+        .unwrap();
+    manual_clock(&app).advance(LEASE_SECS + 1);
+    sched.step().await;
+    assert_eq!(target(&app, &post).state, State::NeedsAttention);
+    assert_eq!(platform.calls("POST", "/posts").len(), 0);
+}
+
+#[tokio::test]
+async fn an_attempt_that_lost_its_claim_does_not_write_over_the_next_one() {
+    let (app, _d, _platform, _sched, acc) = setup().await;
+    let post = due_now(&app, &[&acc], "hi").await;
+    let tid = target(&app, &post).id;
+    let first = claim(&app, &tid, Job::Publish, app.now()).unwrap().unwrap();
+    manual_clock(&app).advance(LEASE_SECS + 1);
+    expire_leases(&app, app.now()).unwrap();
+    let second = claim(&app, &tid, Job::Publish, app.now()).unwrap().unwrap();
+    assert_ne!(first, second, "each attempt has its own claim, also in one process");
+    let late = DbSink { app: app.clone(), target: tid.clone(), claim: first.clone() };
+    assert!(late.save(&json!({"sent": true})).is_err());
+    finish_failed(&app, &tid, &first, &ConnectorError::invalid("late"), false).unwrap();
+    assert_eq!(target(&app, &post).state, State::Publishing, "the second attempt still runs");
+    finish_failed(&app, &tid, &second, &ConnectorError::invalid("no"), false).unwrap();
+    assert_eq!(target(&app, &post).state, State::Failed);
+}
+
 #[tokio::test(start_paused = true)]
 async fn idle_instance_does_not_wake_for_ten_minutes() {
     let (app, _d) = crate::testing::test_app().await;

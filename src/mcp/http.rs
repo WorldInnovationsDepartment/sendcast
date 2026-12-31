@@ -12,11 +12,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde_json::{Value, json};
 
-use super::{AppExec, PROTOCOL_VERSIONS, disabled_error, handle, parse_error};
+use super::{Exec, ExecFuture, PROTOCOL_VERSIONS, disabled_error, handle, parse_error};
 use crate::api::ApiError;
 use crate::app::App;
 use crate::core::auth;
+use crate::core::upload_links;
 use crate::error::{Error, ErrorKind, Problem};
+use crate::ops::Op;
 
 pub const ROUTE: &str = "/mcp";
 
@@ -28,8 +30,8 @@ fn refused(status: StatusCode, problem: Problem) -> Response {
     (status, axum::Json(json!({"errors": [problem]}))).into_response()
 }
 
-/// An API token, and nothing else, signs a request in.
-fn check_token(app: &App, headers: &HeaderMap) -> Result<(), Error> {
+/// An API token, and nothing else, signs a request in. Returns the token's id.
+fn check_token(app: &App, headers: &HeaderMap) -> Result<String, Error> {
     let Some(v) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
         return Err(Error::new(
             ErrorKind::Unauthorized,
@@ -40,13 +42,32 @@ fn check_token(app: &App, headers: &HeaderMap) -> Result<(), Error> {
     };
     let token = v.strip_prefix("Bearer ").unwrap_or("").trim();
     match auth::check_token(app, token)? {
-        Some(_) => Ok(()),
+        Some(id) => Ok(id),
         None => Err(Error::new(
             ErrorKind::Unauthorized,
             Problem::new("token_invalid", "The API token is not valid or was revoked").hint(
                 "Create a new token in Settings, or with `sendcast token create <name>` on the instance.",
             ),
         )),
+    }
+}
+
+/// Runs a request's operations. The token and the MCP switch are looked at again before each one,
+/// so a long batch stops when the token is revoked or MCP is turned off.
+struct TokenExec {
+    app: Arc<App>,
+    headers: HeaderMap,
+}
+
+impl Exec for TokenExec {
+    fn call<'a>(&'a self, op: &'static Op, input: Value) -> ExecFuture<'a> {
+        Box::pin(async move {
+            let token = check_token(&self.app, &self.headers)?;
+            if !self.app.mcp_enabled() {
+                return Err(disabled_error());
+            }
+            upload_links::called_with(Some(token), op.call(self.app.clone(), input)).await
+        })
     }
 }
 
@@ -94,7 +115,7 @@ async fn serve(State(app): State<Arc<App>>, req: Request) -> Response {
         Ok(v) => v,
         Err(e) => return (StatusCode::BAD_REQUEST, axum::Json(parse_error(e))).into_response(),
     };
-    match handle(msg, &AppExec(app.clone())).await {
+    match handle(msg, &TokenExec { app, headers: parts.headers }).await {
         Some(answer) => axum::Json(answer).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }

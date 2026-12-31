@@ -25,6 +25,9 @@ mod tests;
 /// Protocol versions this server speaks, newest first.
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
+/// Most messages one batch may hold.
+pub const MAX_BATCH: usize = 50;
+
 pub type ExecFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, Error>> + Send + 'a>>;
 
 /// Runs one operation for a tool call.
@@ -102,6 +105,13 @@ pub async fn handle(msg: Value, exec: &dyn Exec) -> Option<Value> {
     let Value::Array(items) = msg else { return handle_one(msg, exec).await };
     if items.is_empty() {
         return Some(rpc_error(Value::Null, -32600, "A batch must not be empty"));
+    }
+    if items.len() > MAX_BATCH {
+        return Some(rpc_error(
+            Value::Null,
+            -32600,
+            format!("A batch may hold {MAX_BATCH} messages at most"),
+        ));
     }
     let mut answers = Vec::new();
     for item in items {

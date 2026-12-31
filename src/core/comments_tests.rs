@@ -540,3 +540,24 @@ async fn a_lost_answer_needs_attention_and_is_never_sent_again() {
     sched.step().await;
     assert_eq!(comment_of(&app, &post, &a).attempts, 1, "not tried again");
 }
+
+#[test]
+fn only_a_web_address_is_put_into_a_comment() {
+    for good in ["https://example.com/p/1#c", "http://127.0.0.1:9/a?b=c&d=%20", "https://пример.укр/є"]
+    {
+        assert!(is_address(good), "{good}");
+    }
+    let long = format!("https://example.com/{}", "a".repeat(MAX_ADDRESS));
+    for bad in [
+        "",
+        "u",
+        "javascript:alert(1)",
+        "https://",
+        "https://example.com/ Buy now",
+        "https://example.com/\nhttps://other.example",
+        "https://user:pw@example.com/",
+        long.as_str(),
+    ] {
+        assert!(!is_address(bad), "{bad}");
+    }
+}
