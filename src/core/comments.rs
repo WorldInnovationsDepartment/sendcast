@@ -749,7 +749,7 @@ const LINK_CHECK_SECS: i64 = 60;
 /// The first linked address that does not answer yet, of a target whose address lags.
 async fn unreachable_link(app: &App, links: &[Resolved]) -> Option<String> {
     for l in links.iter().filter(|l| l.lags) {
-        let ok = match app.http.get(&l.url).timeout(Duration::from_secs(15)).send().await {
+        let ok = match app.downloads.get(&l.url).timeout(Duration::from_secs(15)).send().await {
             Ok(r) => r.status().is_success(),
             Err(_) => false,
         };

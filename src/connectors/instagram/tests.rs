@@ -197,10 +197,10 @@ async fn instagram_login_access_is_renewed_when_about_50_days_old() {
     let acc = crate::core::accounts::save_new(&app, "instagram", new).unwrap()[0].id.clone();
     let sched = crate::scheduler::Scheduler::new(app.clone());
     crate::testing::manual_clock(&app).advance(45 * 86_400);
-    sched.clone().dispatch().await.unwrap();
+    sched.step().await;
     assert!(s.calls("GET", "/refresh_access_token").is_empty(), "not yet");
     crate::testing::manual_clock(&app).advance(5 * 86_400);
-    sched.clone().dispatch().await.unwrap();
+    sched.step().await;
     assert_eq!(s.calls("GET", "/refresh_access_token")[0].query["access_token"], "long-ig");
     assert_eq!(crate::core::accounts::secret(&app, &acc).unwrap()["access_token"], "renewed-ig");
 }

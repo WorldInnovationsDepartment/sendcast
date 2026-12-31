@@ -13,7 +13,7 @@
 1. Each input is a flag: `post_id` is `--post-id`. `sendcast help <command>` lists them with type, default, allowed values and an example.
 2. A list is given by repeating the flag (`--accounts acc_1 --accounts acc_2`) or as a JSON list.
 3. A structured input is JSON: `--targets '[{"account": "acc_1", "parts": [{"text": "Hi"}]}]'`. A plain id is enough for media: `--media med_123`.
-4. Any value starting with `@` is read from a file: `--text @post.md`, `--targets @targets.json`.
+4. Any value starting with `@` is read from a file: `--text @post.md`, `--targets @targets.json`. `@-` reads standard input. Give secrets this way (`--client-secret @secret.txt`, `--fields @fields.json`), because other users of the machine can see a running program's arguments.
 5. `--input @post.json` gives the whole input as one JSON object.
 6. Times carry a UTC offset: `--at 2027-01-10T08:00:00+02:00`.
 
@@ -31,7 +31,7 @@
 | `sendcast help <command>` | Inputs, defaults, allowed values, an example and the output schema |
 | `sendcast token create <name>` | Create an API token on the local data directory (shown once) |
 | `sendcast token list` / `token revoke <id>` | List or revoke tokens |
-| `sendcast backup <file>` | Write a consistent copy of the database while the instance runs |
+| `sendcast backup <file>` | Write a consistent copy of the database while the instance runs, readable by its owner only |
 | `sendcast setup-link` | Print a fresh one-time link to finish first-run setup, on the local data directory. The earlier link stops working. Fails if setup is done, or if there is no instance in the data directory (it creates none) |
 | `sendcast reset-two-factor` | Remove the authenticator of two-step sign-in and end every session, on the local data directory. For an owner who lost the phone: the next sign-in shows a new QR code to scan. Prints whether one was set up |
 | `sendcast mcp` | Serve every command as an MCP tool over standard input and output, for Claude, Cursor and other MCP clients; see [mcp.md](mcp.md) |
@@ -166,7 +166,8 @@ A number the platform does not give is absent from the JSON, not 0. `analytics-c
 #### Alerts
 
 ```sh
-sendcast set-alerts --url https://ntfy.sh/a-long-random-topic
+# alerts-url.txt holds the address, for example https://ntfy.sh/a-long-random-topic
+sendcast set-alerts --url @alerts-url.txt
 sendcast test-alert
 ```
 

@@ -440,7 +440,7 @@ struct SignIn {
 }
 
 /// The date the privacy policy and terms were last changed; change it with their text.
-const LEGAL_UPDATED: &str = "18 December 2026";
+const LEGAL_UPDATED: &str = "31 December 2026";
 
 /// What the public pages (front page, privacy policy, terms) say about who runs the instance.
 struct Operator {
@@ -1282,7 +1282,8 @@ async fn picture_data(http: &reqwest::Client, url: &str) -> String {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return String::new();
     }
-    let Ok(Ok(resp)) = tokio::time::timeout(std::time::Duration::from_secs(5), http.get(url).send()).await
+    let Ok(Ok(mut resp)) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), http.get(url).send()).await
     else {
         return String::new();
     };
@@ -1302,10 +1303,19 @@ async fn picture_data(http: &reqwest::Client, url: &str) -> String {
     {
         return String::new();
     }
-    match tokio::time::timeout(std::time::Duration::from_secs(5), resp.bytes()).await {
-        Ok(Ok(b)) if b.len() <= MAX => {
-            format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&b))
+    let mut b: Vec<u8> = vec![];
+    let read = async {
+        while let Ok(chunk) = resp.chunk().await {
+            let Some(chunk) = chunk else { return true };
+            if b.len() + chunk.len() > MAX {
+                return false;
+            }
+            b.extend_from_slice(&chunk);
         }
+        false
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(5), read).await {
+        Ok(true) => format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&b)),
         _ => String::new(),
     }
 }
@@ -1314,7 +1324,7 @@ async fn choose_screen(app: &App, signed_in: bool, p: oauth::PendingLogin) -> Re
     let mut rows = vec![];
     for a in p.accounts {
         let picture = match &a.picture {
-            Some(u) => picture_data(&app.http, u).await,
+            Some(u) => picture_data(&app.downloads, u).await,
             None => String::new(),
         };
         rows.push(FoundRow {

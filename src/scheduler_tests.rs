@@ -448,7 +448,12 @@ async fn a_stalled_renewal_does_not_hold_up_publishing() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(target(&app, &post).state, State::Published);
-    assert!(sched.next_wake().unwrap().is_none_or(|t| t > T0), "the running renewal does not spin the timer");
+    assert!(next_wake(&app).unwrap().unwrap() < T0, "the renewal is overdue");
+    assert_eq!(
+        sched.next_wake().unwrap(),
+        next_work(&app).unwrap(),
+        "while it runs it does not wake the timer"
+    );
     tasks.iter().for_each(|t| t.abort());
 }
 

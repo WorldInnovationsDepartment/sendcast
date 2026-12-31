@@ -20,7 +20,10 @@ pub struct App {
     pub vault: Vault,
     pub registry: Registry,
     pub media: MediaStore,
+    /// For platforms and entered servers: carries credentials, stays on the server it was sent to.
     pub http: reqwest::Client,
+    /// For files and pages anywhere, without credentials: follows redirects between hosts.
+    pub downloads: reqwest::Client,
     pub clock: Arc<dyn Clock>,
     /// Wakes the scheduler when due times change.
     pub wake: Notify,
@@ -79,6 +82,7 @@ impl App {
             registry,
             media,
             http: crate::connectors::http_client(),
+            downloads: crate::connectors::download_client(),
             clock,
             wake: Notify::new(),
             worker_id: crate::new_id("worker"),
