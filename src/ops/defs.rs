@@ -817,7 +817,7 @@ pub fn all() -> Vec<Op> {
                             )
                         })?
                     }
-                    (None, Some(u)) => app.media.ingest_url(&app.store, &app.http, u).await?,
+                    (None, Some(u)) => app.media.ingest_url(&app.store, &app.downloads, u).await?,
                     _ => {
                         return Err(Error::invalid(vec![
                             Problem::new("bad_input", "Give either path or url")

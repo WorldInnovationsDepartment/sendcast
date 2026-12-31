@@ -23,6 +23,8 @@ const NAME: &str = "Bluesky";
 pub const SERVICE: &str = "https://bsky.social";
 /// Bluesky's video service, which processes a video and stores it on the account's PDS.
 pub const VIDEO: &str = "https://video.bsky.app";
+/// The public directory of `did:plc` identities.
+const DIRECTORY: &str = "https://plc.directory";
 const GUIDE: &str = "docs/connectors/bluesky.md";
 const POST: &str = "app.bsky.feed.post";
 /// `app.bsky.feed.post`: `text` has `maxGraphemes: 300` and `maxLength: 3000` (bytes).
@@ -64,9 +66,16 @@ struct Session {
 
 impl Session {
     fn from_secret(secret: &Value) -> Result<Session, ConnectorError> {
-        serde_json::from_value(secret.clone()).map_err(|_| {
+        let s: Session = serde_json::from_value(secret.clone()).map_err(|_| {
             ConnectorError::credentials("the stored Bluesky session is incomplete; connect the account again")
-        })
+        })?;
+        crate::connectors::check_stored_server(NAME, &s.service, PlainHttp::ThisMachine)?;
+        if s.pds != s.service && safe_pds(&s.pds, &s.service).is_none() {
+            return Err(ConnectorError::credentials(
+                "the stored address of the account's Bluesky server is not safe to use; connect the account again",
+            ));
+        }
+        Ok(s)
     }
 }
 
@@ -113,6 +122,8 @@ pub struct Bluesky {
     /// Used when the person leaves the service address empty.
     service: String,
     video: String,
+    /// The directory of `did:plc` identities, asked who hosts an account.
+    directory: String,
 }
 
 impl Default for Bluesky {
@@ -124,7 +135,59 @@ impl Default for Bluesky {
 impl Bluesky {
     /// A connector whose default service and video service are these addresses (tests).
     pub fn new(service: &str, video: &str) -> Bluesky {
-        Bluesky { service: service.trim_end_matches('/').into(), video: video.trim_end_matches('/').into() }
+        Bluesky {
+            service: service.trim_end_matches('/').into(),
+            video: video.trim_end_matches('/').into(),
+            directory: DIRECTORY.into(),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_directory(mut self, directory: &str) -> Bluesky {
+        self.directory = directory.into();
+        self
+    }
+
+    /// Whether an entered server really hosts the identity it claims, from the identity's own
+    /// public document. Without this, a hostile server could name somebody else's identity and
+    /// take that account's place here. Bluesky's own service is trusted.
+    async fn confirm_host(&self, http: &reqwest::Client, s: &Session) -> Result<(), ConnectorError> {
+        if s.service == self.service {
+            return Ok(());
+        }
+        let not_hosted = || {
+            ConnectorError::invalid(format!(
+                "{} is not the server that hosts {}",
+                s.service,
+                errors::one_line(&s.did, 100)
+            ))
+            .hint("Enter the address of your account's own server (PDS), or leave it as it is for accounts on bsky.social.")
+        };
+        let plain = |v: &str| {
+            v.len() <= 253 && v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        };
+        let address = if let Some(id) = s.did.strip_prefix("did:plc:").filter(|v| plain(v)) {
+            format!("{}/did:plc:{id}", self.directory)
+        } else if let Some(host) = s.did.strip_prefix("did:web:").filter(|v| plain(v)) {
+            format!("https://{host}/.well-known/did.json")
+        } else {
+            return Err(not_hosted());
+        };
+        let own = reqwest::Url::parse(&address).map_err(|_| not_hosted())?;
+        if s.did.starts_with("did:web:") && !crate::connectors::is_public(&own) {
+            return Err(not_hosted());
+        }
+        let doc = send(http.get(own), false).await.map_err(|mut e| {
+            e.message = format!("looking up who hosts the account: {}", e.message);
+            if e.class == ErrorClass::Credentials {
+                e.class = ErrorClass::Invalid;
+            }
+            e
+        })?;
+        let origin = |a: &str| reqwest::Url::parse(a).ok().map(|u| u.origin().ascii_serialization());
+        let hosted = doc["id"].as_str() == Some(s.did.as_str())
+            && pds_endpoint(&doc).and_then(origin).is_some_and(|o| Some(o) == origin(&s.service));
+        if hosted { Ok(()) } else { Err(not_hosted()) }
     }
 
     fn service_of(&self, entered: &str) -> Result<String, ConnectorError> {
@@ -138,10 +201,13 @@ impl Bluesky {
             ConnectorError::invalid(format!("{entered} is not a server address"))
                 .hint("Leave it empty for accounts on bsky.social, or enter your PDS, such as https://pds.example.com.")
         })?;
-        let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
-            return Err(ConnectorError::invalid("The server address must start with https://"));
+        if url.query().is_some() || url.fragment().is_some() {
+            return Err(ConnectorError::invalid(format!("{entered} is not a server address"))
+                .hint("Enter only the server's address, such as https://pds.example.com."));
         }
+        crate::connectors::check_server(&url, PlainHttp::ThisMachine).map_err(|e| {
+            ConnectorError::invalid(format!("The server address must start with https://: {e}"))
+        })?;
         Ok(with_scheme.trim_end_matches('/').to_string())
     }
 
@@ -549,19 +615,40 @@ fn jwt_claims(token: &str) -> Value {
 
 /// Seconds until the access token expires, from its `exp` claim (an hour when it has none).
 fn expires_in(access: &str) -> i64 {
-    jwt_claims(access)["exp"].as_i64().map(|exp| exp - chrono::Utc::now().timestamp()).unwrap_or(3600).max(60)
+    let left =
+        jwt_claims(access)["exp"].as_i64().map(|exp| exp.saturating_sub(chrono::Utc::now().timestamp()));
+    // The server writes this claim: keep it within a year.
+    left.unwrap_or(3600).clamp(60, 365 * 86_400)
 }
 
-/// The account's PDS from the DID document in a session answer, or the entered address.
-fn pds_of(answer: &Value, service: &str) -> String {
-    answer["didDoc"]["service"]
+/// The PDS address in a DID document.
+fn pds_endpoint(doc: &Value) -> Option<&str> {
+    doc["service"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|s| s["id"].as_str().is_some_and(|id| id.ends_with("#atproto_pds")))
         .and_then(|s| s["serviceEndpoint"].as_str())
-        .map(|s| s.trim_end_matches('/').to_string())
-        .unwrap_or_else(|| service.to_string())
+}
+
+/// The PDS address a server named, when it is safe to send requests to: https on a public host, or
+/// on the same host as the address the person entered.
+fn safe_pds(endpoint: &str, service: &str) -> Option<String> {
+    let url = reqwest::Url::parse(endpoint).ok()?;
+    let entered = reqwest::Url::parse(service).ok()?;
+    let plain = url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
+    let known = crate::connectors::is_public(&url) || url.host_str() == entered.host_str();
+    let ok = plain && known && crate::connectors::check_server(&url, PlainHttp::ThisMachine).is_ok();
+    ok.then(|| endpoint.trim_end_matches('/').to_string())
+}
+
+/// The account's PDS from the DID document in a session answer, or the entered address when there
+/// is none that is safe to use.
+fn pds_of(answer: &Value, service: &str) -> String {
+    pds_endpoint(&answer["didDoc"]).and_then(|e| safe_pds(e, service)).unwrap_or_else(|| service.to_string())
 }
 
 fn session_from(
@@ -600,7 +687,8 @@ async fn send(req: reqwest::RequestBuilder, writes: bool) -> Result<Value, Conne
         Ok(r) => r,
         Err(e) if writes && !e.is_connect() && !e.is_builder() => {
             return Err(ConnectorError::unknown(format!(
-                "{NAME}: the answer was lost ({e}); the post may have been published"
+                "{NAME}: the answer was lost ({}); the post may have been published",
+                crate::connectors::errors::plain(&e)
             )));
         }
         Err(e) => return Err(ConnectorError::from_reqwest(NAME, &e)),
@@ -612,11 +700,15 @@ async fn send(req: reqwest::RequestBuilder, writes: bool) -> Result<Value, Conne
     let retry_after = header("retry-after").map(|s| s.max(0) as u64).or_else(|| {
         header("ratelimit-reset").map(|reset| (reset - chrono::Utc::now().timestamp()).clamp(1, 3600) as u64)
     });
-    let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
+    let text = crate::connectors::errors::read_text(resp)
+        .await
+        .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
     if !(200..300).contains(&status) {
         let body: Value = serde_json::from_str(&text).unwrap_or_default();
         let code = body["error"].as_str().unwrap_or("");
-        let mut e = ConnectorError::from_status(NAME, status, &text, retry_after);
+        let reason = body["message"].as_str().map(|m| format!("{code}: {m}"));
+        let reason = errors::said(reason.as_deref().or(Some(code)));
+        let mut e = ConnectorError::from_status(NAME, status, &reason, retry_after);
         match code {
             "ExpiredToken" | "InvalidToken" | "AuthenticationRequired" | "AuthMissing" => {
                 e.class = ErrorClass::Credentials
@@ -703,6 +795,7 @@ impl Connector for Bluesky {
                 "bsky.social".into(),
                 "host.bsky.network".into(),
                 "video.bsky.app".into(),
+                "plc.directory".into(),
                 ENTERED_ADDRESS.into(),
             ],
         }
@@ -722,6 +815,7 @@ impl Connector for Bluesky {
         }
         let service = self.service_of(&text("service"))?;
         let (session, _) = self.login(http, &service, &identifier, &password).await?;
+        self.confirm_host(http, &session).await?;
         // An app password's session has the scope `com.atproto.appPass`; the account password's
         // has `com.atproto.access`. The account password is never stored.
         if jwt_claims(&session.access_token)["scope"].as_str() == Some("com.atproto.access") {
@@ -769,12 +863,20 @@ impl Connector for Bluesky {
                     .map(String::from)
                     .unwrap_or(old.refresh_token.clone()),
                 handle: r["handle"].as_str().map(String::from).unwrap_or(old.handle.clone()),
-                pds: if r["didDoc"].is_object() { pds_of(&r, &old.pds) } else { old.pds.clone() },
+                pds: pds_endpoint(&r["didDoc"])
+                    .and_then(|e| safe_pds(e, &old.service))
+                    .unwrap_or(old.pds.clone()),
                 ..old
             },
             // The refresh token expired or was revoked: log in again with the app password.
             Err(e) if matches!(e.class, ErrorClass::Credentials | ErrorClass::Invalid) => {
-                self.login(http, &old.service, &old.identifier, &old.app_password).await?.0
+                let s = self.login(http, &old.service, &old.identifier, &old.app_password).await?.0;
+                if s.did != old.did {
+                    return Err(ConnectorError::credentials(
+                        "the server signed in to a different Bluesky account; connect the account again",
+                    ));
+                }
+                s
             }
             Err(e) => return Err(e),
         };

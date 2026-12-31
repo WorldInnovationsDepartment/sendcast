@@ -181,7 +181,7 @@ impl Skool {
         let resp = put.send().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
-            let body = resp.text().await.unwrap_or_default();
+            let body = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
             let mut e = ConnectorError::from_status(NAME, status, &body, None);
             // A storage address that is refused or expired: a retry asks Skool for a new one.
             if status == 403 {
@@ -245,7 +245,8 @@ async fn send(req: reqwest::RequestBuilder, step: Step) -> Result<Value, Connect
         // it did not.
         Err(e) if step == Step::Post && !e.is_connect() => {
             return Err(ConnectorError::unknown(format!(
-                "{NAME} did not answer the post request ({e}); check the group on Skool before retrying"
+                "{NAME} did not answer the post request ({}); check the group on Skool before retrying",
+                crate::connectors::errors::plain(&e)
             )));
         }
         Err(e) => return Err(ConnectorError::from_reqwest(NAME, &e)),
@@ -256,7 +257,9 @@ async fn send(req: reqwest::RequestBuilder, step: Step) -> Result<Value, Connect
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
+    let text = crate::connectors::errors::read_text(resp)
+        .await
+        .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
     if !(200..300).contains(&status) {
         return Err(classify(status, &text, retry_after, step));
     }

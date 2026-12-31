@@ -285,7 +285,7 @@ impl LinkedIn {
             let status = resp.status().as_u16();
             let etag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).map(String::from);
             if !(200..300).contains(&status) {
-                let body = resp.text().await.unwrap_or_default();
+                let body = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
                 return Err(ConnectorError::from_status(NAME, status, &body, None));
             }
             let etag = etag.ok_or_else(|| missing(&format!("an ETag for video part {}", i + 1)))?;
@@ -382,7 +382,7 @@ impl LinkedIn {
             .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
         let status = resp.status().as_u16();
         let id = resp.headers().get("x-restli-id").and_then(|v| v.to_str().ok()).map(String::from);
-        let text = resp.text().await.unwrap_or_default();
+        let text = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
         if !(200..300).contains(&status) {
             // The post was refused, so nothing is public: a retry may post.
             progress.posting = false;

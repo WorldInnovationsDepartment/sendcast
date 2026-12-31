@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0006_comments.sql"),
     include_str!("migrations/0007_dismiss_attention.sql"),
     include_str!("migrations/0008_queue_tools.sql"),
+    include_str!("migrations/0009_session_binding.sql"),
 ];
 
 /// Page cache per connection, in KiB (negative values are KiB for SQLite).
@@ -89,9 +90,20 @@ impl Store {
                     .hint("Choose a new file name, or move the old backup away first."),
             ]));
         }
+        // The copy holds everything the database does. Made empty first, readable by its owner only;
+        // SQLite writes into an empty file and keeps its mode.
+        let mut new = std::fs::OpenOptions::new();
+        new.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+        new.open(dest)?;
         // VACUUM INTO reads one snapshot of the database, so concurrent writes do not tear it.
-        let src = open_conn(&self.path, true)?;
-        src.execute("VACUUM INTO ?1", [dest.display().to_string()])?;
+        let copied = open_conn(&self.path, true)
+            .and_then(|src| Ok(src.execute("VACUUM INTO ?1", [dest.display().to_string()])?));
+        if let Err(e) = copied {
+            let _ = std::fs::remove_file(dest);
+            return Err(e);
+        }
         Ok(())
     }
 }
@@ -289,6 +301,12 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         let dest = dir.path().join("backup.db");
         store.backup_to(&dest).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "only its owner can read a backup");
+        }
         writer.join().unwrap();
 
         let copy = Connection::open(&dest).unwrap();

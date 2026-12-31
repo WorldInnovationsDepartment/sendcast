@@ -123,7 +123,8 @@ async fn send(req: reqwest::RequestBuilder, post: bool) -> Result<Value, Connect
         Ok(r) => r,
         Err(e) if post && !e.is_connect() => {
             return Err(ConnectorError::unknown(format!(
-                "{NAME} did not answer the post request ({e}); check the agent's posts on Moltbook before retrying"
+                "{NAME} did not answer the post request ({}); check the agent's posts on Moltbook before retrying",
+                crate::connectors::errors::plain(&e)
             )));
         }
         Err(e) => return Err(ConnectorError::from_reqwest(NAME, &e)),
@@ -134,7 +135,9 @@ async fn send(req: reqwest::RequestBuilder, post: bool) -> Result<Value, Connect
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
+    let text = crate::connectors::errors::read_text(resp)
+        .await
+        .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let platform_hint = body["hint"].as_str().filter(|h| !h.is_empty()).map(String::from);
     if !(200..300).contains(&status) {

@@ -259,3 +259,29 @@ fn declaration_is_complete() {
     assert!(d.missing_parts().is_empty(), "{:?}", d.missing_parts());
     assert_eq!(d.hosts, vec![ENTERED_ADDRESS.to_string()]);
 }
+
+#[test]
+fn the_address_must_be_a_server_that_is_safe_to_send_the_token_to() {
+    assert_eq!(base_url("https://news.example.com/admin/").unwrap(), "https://news.example.com");
+    assert_eq!(base_url("http://listmonk:9000").unwrap(), "http://listmonk:9000");
+    for bad in [
+        "http://news.example.com",
+        "http://10.0.0.5:8080/admin/status#",
+        "https://news.example.com/?x=",
+        "https://a:b@news.example.com",
+        "http://169.254.169.254",
+    ] {
+        assert_eq!(base_url(bad).unwrap_err().class, ErrorClass::Invalid, "{bad}");
+    }
+    // An account saved before the rule is asked to reconnect.
+    let old = json!({"base_url": "http://news.example.com", "api_user": "u", "token": "t"});
+    assert_eq!(login(&old).err().unwrap().class, ErrorClass::Credentials);
+}
+
+#[tokio::test]
+async fn a_server_that_is_not_listmonk_is_not_quoted() {
+    let s = Standin::start().await;
+    s.on("GET", "/api/lists", |_| Reply::bytes(500, "text/html", b"internal-detail".to_vec()));
+    let e = Listmonk.connect_credentials(&http_client(), &fields(&s, "t")).await.unwrap_err();
+    assert!(!e.message.contains("internal-detail"), "{}", e.message);
+}

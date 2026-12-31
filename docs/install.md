@@ -51,7 +51,7 @@ The system install runs Sendcast as its own user, made up by systemd for the ser
 1. Your other programs cannot read its secret key, database and platform tokens. In the user install, anything running as you can.
 2. It cannot see your home folder or write anywhere but its data directory.
 
-Creating that service in `/etc/systemd/system` is what needs sudo. The script shows which steps use sudo and asks before it starts; `--yes` answers for scripts. It puts the binary in `/usr/local/bin/sendcast`, the unit in `/etc/systemd/system/sendcast.service`, settings in `/etc/sendcast.env`, and data in `/var/lib/sendcast` (mode 700). Read the log, and the first-start setup link, with:
+Creating that service in `/etc/systemd/system` is what needs sudo. The script shows which steps use sudo and asks before it starts; `--yes` answers for scripts. It puts the binary in `/usr/local/bin/sendcast`, the unit in `/etc/systemd/system/sendcast.service`, settings in `/etc/sendcast.env` (both owned by root; the settings are readable by root only), and data in `/var/lib/sendcast` (mode 700). Read the log, and the first-start setup link, with:
 
 ```sh
 sudo journalctl -u sendcast | grep -A1 'First start'

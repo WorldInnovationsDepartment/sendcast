@@ -153,6 +153,16 @@ impl Site {
             .and_then(|u| u.host_str().map(String::from))
             .unwrap_or_else(|| self.site.clone())
     }
+
+    /// The account's id: the site's host, port and path, and the user's id. Two sites may share a
+    /// host.
+    fn external_id(&self, user: &str) -> String {
+        let site = reqwest::Url::parse(&self.site).ok().map(|u| {
+            let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
+            format!("{}{port}{}", self.host(), u.path().trim_end_matches('/'))
+        });
+        format!("{}:{user}", site.unwrap_or_else(|| self.host()))
+    }
 }
 
 /// The site's address with surrounding spaces and trailing slashes removed, `https://` added to a
@@ -187,7 +197,8 @@ async fn send(req: reqwest::RequestBuilder, unsure: bool) -> Result<Value, Conne
     let lost = |e: &reqwest::Error| {
         if unsure && !e.is_connect() {
             ConnectorError::unknown(format!(
-                "{NAME}: {e}; the site may have received the request before the answer was lost"
+                "{NAME}: {}; the site may have received the request before the answer was lost",
+                crate::connectors::errors::plain(e)
             ))
             .hint("Check the site before retrying, so nothing is created twice.")
         } else {
@@ -201,7 +212,7 @@ async fn send(req: reqwest::RequestBuilder, unsure: bool) -> Result<Value, Conne
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(|e| lost(&e))?;
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| lost(&e))?;
     if !(200..300).contains(&status) {
         return Err(refusal(status, &text, retry_after));
     }
@@ -217,11 +228,12 @@ async fn send(req: reqwest::RequestBuilder, unsure: bool) -> Result<Value, Conne
 
 /// A classified error with WordPress's message (`{"code", "message", "data": {"status"}}`).
 fn refusal(status: u16, text: &str, retry_after: Option<u64>) -> ConnectorError {
-    let mut e = ConnectorError::from_status(NAME, status, text, retry_after);
+    let mut e = ConnectorError::from_status(NAME, status, &errors::said(None), retry_after);
     if let Ok(v) = serde_json::from_str::<Value>(text)
         && let Some(m) = v["message"].as_str()
     {
-        let code = v["code"].as_str().unwrap_or("");
+        let m = errors::said(Some(m));
+        let code: String = v["code"].as_str().unwrap_or("").chars().take(100).collect();
         e.message = if code.is_empty() {
             format!("{NAME} answered {status}: {m}")
         } else {
@@ -306,7 +318,7 @@ impl WordPress {
                         .hint("Check the site address and that the site is reachable from this server.")
                 })?;
             let status = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
+            let text = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
             let index: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             if (200..300).contains(&status)
                 && (index.get("namespaces").is_some() || index.get("authentication").is_some())
@@ -582,7 +594,7 @@ impl Connector for WordPress {
                 .and_then(|(_, u)| u.as_str().map(String::from))
         });
         Ok(vec![NewAccount {
-            external_id: format!("{host}:{id}"),
+            external_id: site.external_id(&id.to_string()),
             name: site_name.unwrap_or_else(|| host.clone()),
             handle: Some(format!("{}@{host}", me["slug"].as_str().unwrap_or(&site.username))),
             picture,
@@ -591,6 +603,14 @@ impl Connector for WordPress {
             has_refresh: false,
             settings: json!({}),
         }])
+    }
+
+    /// Accounts saved before the id had the port and path have only the host in it.
+    fn current_external_id(&self, stored: &str, secret: &Value) -> String {
+        match (Site::from_secret(secret), stored.rsplit_once(':')) {
+            (Ok(site), Some((_, user))) => site.external_id(user),
+            _ => stored.to_string(),
+        }
     }
 
     async fn check(

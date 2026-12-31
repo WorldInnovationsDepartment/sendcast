@@ -117,7 +117,7 @@ impl Hashnode {
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
-        let text = resp.text().await.map_err(|e| lost(&e, creates))?;
+        let text = crate::connectors::errors::read_text(resp).await.map_err(|e| lost(&e, creates))?;
         if status == 429 || status >= 500 {
             return Err(ConnectorError::from_status(NAME, status, &text, retry_after));
         }
@@ -207,8 +207,11 @@ fn missing(what: &str) -> ConnectorError {
 /// its outcome is unknown.
 fn lost(e: &reqwest::Error, creates: bool) -> ConnectorError {
     if creates && !e.is_connect() && !e.is_builder() {
-        ConnectorError::unknown(format!("{NAME}: {e}; the request may have arrived"))
-            .hint("Check your Hashnode blog for the article before publishing again.")
+        ConnectorError::unknown(format!(
+            "{NAME}: {}; the request may have arrived",
+            crate::connectors::errors::plain(e)
+        ))
+        .hint("Check your Hashnode blog for the article before publishing again.")
     } else {
         ConnectorError::from_reqwest(NAME, e)
     }

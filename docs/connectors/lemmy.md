@@ -21,7 +21,7 @@ The connector speaks Lemmy's API v3, the API of Lemmy 0.19, which most servers r
 
 Sendcast signs in with `POST /api/v3/user/login`, then confirms the token with `GET /api/v3/site`, which names the signed-in person. Only then is the account saved. A wrong password (`incorrect_login`) or a missing or wrong two-factor code (`missing_totp_token`, `incorrect_totp_token`) is a credentials error. An account still waiting for email verification or approval is refused with that reason. The password is not stored, and it never appears in an error.
 
-The address may be typed without `https://`. Only `http` and `https` addresses are accepted, and only the server part is kept.
+The address may be typed without `https://`. The address must be `https` (plain `http` is accepted only on this machine, because your password and token are sent to it), and only the server part is kept.
 
 The login token stays valid until you log out of all sessions or change your password on the server. Then the account shows `reconnect required`. Connect it again with your password.
 

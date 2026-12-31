@@ -155,15 +155,15 @@ async fn threads_access_is_renewed_when_50_days_old() {
     let acc = crate::core::accounts::save_new(&app, "threads", new).unwrap()[0].id.clone();
     let sched = crate::scheduler::Scheduler::new(app.clone());
     crate::testing::manual_clock(&app).advance(49 * 86_400);
-    sched.clone().dispatch().await.unwrap();
+    sched.step().await;
     assert!(s.calls("GET", "/refresh_access_token").is_empty(), "49 days: not yet");
     crate::testing::manual_clock(&app).advance(86_400);
-    sched.clone().dispatch().await.unwrap();
+    sched.step().await;
     assert_eq!(s.calls("GET", "/refresh_access_token").len(), 1, "renewed at 50 days without the person");
     assert_eq!(crate::core::accounts::secret(&app, &acc).unwrap()["access_token"], "long-th+");
     // The renewed token is renewed again about 50 days later.
     crate::testing::manual_clock(&app).advance(50 * 86_400);
-    sched.clone().dispatch().await.unwrap();
+    sched.step().await;
     assert_eq!(s.calls("GET", "/refresh_access_token")[1].query["access_token"], "long-th+");
 }
 

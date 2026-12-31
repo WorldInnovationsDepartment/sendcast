@@ -76,6 +76,20 @@ pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         })
 }
 
+/// Whether a request's `Host` may name this instance besides its public address. A page on
+/// another site can point its own domain name at this machine (DNS rebinding), so only names that
+/// no outsider can own count: IP addresses, `localhost` and names of the local network.
+fn local_host(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(name, _)| name),
+    };
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    name.parse::<std::net::IpAddr>().is_ok()
+        || (!name.is_empty() && !name.contains('.'))
+        || [".localhost", ".local", ".home.arpa", ".internal"].iter().any(|s| name.ends_with(s))
+}
+
 /// Whether a browser request comes from this instance's own pages.
 pub fn same_origin(app: &App, headers: &HeaderMap) -> bool {
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(String::from).or_else(|| {
@@ -89,7 +103,7 @@ pub fn same_origin(app: &App, headers: &HeaderMap) -> bool {
         return true;
     }
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
-    !host.is_empty() && (origin == format!("http://{host}") || origin == format!("https://{host}"))
+    local_host(host) && (origin == format!("http://{host}") || origin == format!("https://{host}"))
 }
 
 pub fn authenticate(app: &App, headers: &HeaderMap, method: &Method) -> Result<Caller, Error> {
@@ -128,9 +142,11 @@ pub fn authenticate(app: &App, headers: &HeaderMap, method: &Method) -> Result<C
 
 async fn call_op(State(app): State<Arc<App>>, Path(name): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
-    if let Err(e) = authenticate(&app, &parts.headers, &parts.method) {
-        return ApiError(e).into_response();
-    }
+    let token = match authenticate(&app, &parts.headers, &parts.method) {
+        Ok(Caller::Token(id)) => Some(id),
+        Ok(Caller::Session(_)) => None,
+        Err(e) => return ApiError(e).into_response(),
+    };
     let bytes = match axum::body::to_bytes(body, 4 * 1024 * 1024).await {
         Ok(b) => b,
         Err(_) => {
@@ -155,7 +171,7 @@ async fn call_op(State(app): State<Arc<App>>, Path(name): Path<String>, req: Req
             }
         }
     };
-    match crate::ops::call(app, &name, input).await {
+    match crate::core::upload_links::called_with(token, crate::ops::call(app, &name, input)).await {
         Ok(v) => axum::Json(v).into_response(),
         Err(e) => ApiError(e).into_response(),
     }
@@ -177,7 +193,7 @@ async fn upload(State(app): State<Arc<App>>, Query(q): Query<UploadQuery>, req: 
     if let Err(e) = authenticate(&app, &parts.headers, &parts.method) {
         return ApiError(e).into_response();
     }
-    store_body(&app, &parts.headers, body, q.name, q.alt).await
+    store_body(&app, &parts.headers, body, q.name, q.alt, false).await
 }
 
 /// An upload signed in by a one-time link (`core::upload_links`) instead of a token or session.
@@ -227,25 +243,39 @@ async fn link_upload(
     // The alt text is the one the signed-in caller gave when making the link; the uploader, who
     // holds only the link, cannot change it.
     let (parts, body) = req.into_parts();
-    store_body(&app, &parts.headers, body, q.name.or(name), alt).await
+    store_body(&app, &parts.headers, body, q.name.or(name), alt, true).await
 }
 
-/// Stream a request body into media, then set its alternative text.
+/// Stream a request body into media, then set its alternative text. `by_link`: the sender holds
+/// only an upload link. When the file was stored before, its text is not replaced, and the answer
+/// describes the upload, not the stored file, so it does not tell what the instance already has.
 async fn store_body(
     app: &App,
     headers: &HeaderMap,
     body: Body,
     name: Option<String>,
     alt: Option<String>,
+    by_link: bool,
 ) -> Response {
     let len = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
     let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "upload".into());
     let stream = body.into_data_stream().map_err(|e| e.to_string());
     let result = app.media.ingest(&app.store, &name, len, Box::pin(stream)).await;
+    let alt = alt.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
     let result = match (result, alt) {
-        (Ok(rec), Some(alt)) if !alt.trim().is_empty() => {
-            app.media.set_alt(&app.store, &rec.id, Some(alt.trim()))
+        (Ok(rec), alt) if by_link => {
+            let kept = match &alt {
+                Some(a) if rec.alt.is_none() => app.media.set_alt(&app.store, &rec.id, Some(a)).map(|_| ()),
+                _ => Ok(()),
+            };
+            kept.map(|_| crate::media::MediaRecord {
+                name: crate::media::name_for(&name, &rec),
+                alt,
+                created_at: crate::core::time::to_rfc3339(crate::now()),
+                ..rec
+            })
         }
+        (Ok(rec), Some(alt)) => app.media.set_alt(&app.store, &rec.id, Some(&alt)),
         (r, _) => r,
     };
     match result {
@@ -392,6 +422,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(own.status(), 200);
+    }
+
+    #[test]
+    fn only_names_no_outsider_owns_count_as_this_instance() {
+        for h in [
+            "localhost:8484",
+            "127.0.0.1:8484",
+            "[::1]:8484",
+            "[::1]",
+            "192.168.1.5",
+            "raspberrypi:8484",
+            "pi.local:8484",
+            "app.localhost",
+        ] {
+            assert!(local_host(h), "{h}");
+        }
+        for h in ["", ":8484", "evil.example:8484", "127.0.0.1.evil.example", "pi.local.evil.example"] {
+            assert!(!local_host(h), "{h}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_points_its_name_here_is_refused() {
+        let (app, _d) = test_app().await;
+        let headers = |host: &str, origin: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, host.parse().unwrap());
+            h.insert(header::ORIGIN, origin.parse().unwrap());
+            h
+        };
+        assert!(same_origin(&app, &headers("localhost:8484", "http://localhost:8484")));
+        assert!(same_origin(&app, &headers("anything", &app.config.public_url)));
+        assert!(!same_origin(&app, &headers("evil.example:8484", "http://evil.example:8484")));
+        assert!(!same_origin(&app, &headers("localhost:8484", "http://evil.example")));
+    }
+
+    #[tokio::test]
+    async fn a_link_does_not_tell_what_is_already_stored() {
+        let (app, _d) = test_app().await;
+        let base = serve(app.clone()).await;
+        let png = crate::media::tests::sample_png(4, 3);
+        let body = futures_util::stream::iter([Ok::<_, String>(axum::body::Bytes::from(png.clone()))]);
+        let own = app.media.ingest(&app.store, "private-name.png", None, Box::pin(body)).await.unwrap();
+        app.media.set_alt(&app.store, &own.id, Some("Mine")).unwrap();
+        let url = link_on(&app, &base, Some("Theirs"));
+        let rec: Value = reqwest::Client::new()
+            .put(format!("{url}Up load.png"))
+            .body(png)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(rec["id"], own.id, "the same file is stored once");
+        assert_eq!((rec["name"].as_str(), rec["alt"].as_str()), (Some("up-load.png"), Some("Theirs")));
+        let kept = app.media.get(&app.store, &own.id).unwrap();
+        assert_eq!((kept.name.as_str(), kept.alt.as_deref()), ("private-name.png", Some("Mine")));
     }
 
     /// A fresh upload link's address on the test server.

@@ -345,6 +345,28 @@ fn session_cookie(app: &App, token: &str, max_age: i64) -> String {
     format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")
 }
 
+/// Marks a browser that has signed in before (`auth::known_device`). Sent to the sign-in pages only.
+const DEVICE_COOKIE: &str = "sendcast_device";
+const DEVICE_DAYS: i64 = 180;
+
+fn known_device(app: &App, headers: &HeaderMap) -> Option<String> {
+    cookie_value(headers, DEVICE_COOKIE).and_then(|c| auth::known_device(app, &c))
+}
+
+/// Give the browser a session, and with a full one, the mark of a known device.
+fn set_session(app: &App, r: &mut Response, token: &str, full: bool) {
+    let h = r.headers_mut();
+    h.append(header::SET_COOKIE, session_cookie(app, token, auth::SESSION_DAYS * 86_400).parse().unwrap());
+    if full && let Ok(device) = auth::new_device(app) {
+        let secure = if app.config.public_https() { "; Secure" } else { "" };
+        let cookie = format!(
+            "{DEVICE_COOKIE}={device}; Path=/signin; HttpOnly; SameSite=Strict; Max-Age={}{secure}",
+            DEVICE_DAYS * 86_400
+        );
+        h.append(header::SET_COOKIE, cookie.parse().unwrap());
+    }
+}
+
 /// The page guard: setup first, then a session.
 fn guard(app: &App, headers: &HeaderMap) -> Result<String, Response> {
     if !auth::setup_done(app).unwrap_or(false) {
@@ -375,8 +397,7 @@ const TWO_FACTOR: &str = "/signin/two-factor";
 fn after_password(app: &App, then: &str, token: &str) -> Response {
     let to = if app.config.two_factor { TWO_FACTOR } else { then };
     let mut r = Redirect::to(to).into_response();
-    r.headers_mut()
-        .insert(header::SET_COOKIE, session_cookie(app, token, auth::SESSION_DAYS * 86_400).parse().unwrap());
+    set_session(app, &mut r, token, !app.config.two_factor);
     r
 }
 
@@ -403,7 +424,8 @@ fn state_label(s: &str) -> String {
 
 /// JSON for a `<script type="application/json">` block.
 fn boot_json(v: &Value) -> String {
-    v.to_string().replace("</", "<\\/").replace("<!--", "<\\!--")
+    // `<` only ever appears inside JSON strings, where this escape means the same.
+    v.to_string().replace('<', "\\u003c")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -418,7 +440,7 @@ struct SignIn {
 }
 
 /// The date the privacy policy and terms were last changed; change it with their text.
-const LEGAL_UPDATED: &str = "18 December 2026";
+const LEGAL_UPDATED: &str = "31 December 2026";
 
 /// What the public pages (front page, privacy policy, terms) say about who runs the instance.
 struct Operator {
@@ -548,7 +570,7 @@ async fn signin(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<P
     if let Err(r) = check_form_origin(&app, &headers) {
         return r;
     }
-    match auth::sign_in(&app, &f.password) {
+    match auth::sign_in(&app, &f.password, known_device(&app, &headers).as_deref()) {
         Ok(token) => after_password(&app, "/", &token),
         Err(e) => {
             let mut r = render(SignIn {
@@ -582,10 +604,10 @@ fn second_step_session(app: &App, headers: &HeaderMap) -> Result<String, Respons
     }
 }
 
-fn two_factor_screen(app: &App, error: Option<String>) -> Response {
+fn two_factor_screen(app: &App, session: &str, error: Option<String>) -> Response {
     let enroll = match two_factor::enrolled(app) {
         Ok(true) => None,
-        Ok(false) => match two_factor::pending(app) {
+        Ok(false) => match two_factor::pending(app, session) {
             Ok(e) => Some(e),
             Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         },
@@ -597,10 +619,10 @@ fn two_factor_screen(app: &App, error: Option<String>) -> Response {
 }
 
 async fn two_factor_page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = second_step_session(&app, &headers) {
-        return r;
+    match second_step_session(&app, &headers) {
+        Ok(session) => two_factor_screen(&app, &session, None),
+        Err(r) => r,
     }
-    two_factor_screen(&app, None)
 }
 
 #[derive(Deserialize)]
@@ -620,15 +642,20 @@ async fn two_factor_submit(
         Ok(s) => s,
         Err(r) => return r,
     };
+    let device = known_device(&app, &headers);
     let done = match two_factor::enrolled(&app) {
-        Ok(true) => two_factor::verify(&app, &session, &f.code),
-        Ok(false) => two_factor::enroll(&app, &session, &f.code),
+        Ok(true) => two_factor::verify(&app, &session, &f.code, device.as_deref()),
+        Ok(false) => two_factor::enroll(&app, &session, &f.code, device.as_deref()),
         Err(e) => Err(e),
     };
     match done {
-        Ok(()) => Redirect::to("/").into_response(),
+        Ok(token) => {
+            let mut r = Redirect::to("/").into_response();
+            set_session(&app, &mut r, &token, true);
+            r
+        }
         Err(e) => {
-            let mut r = two_factor_screen(&app, Some(e.errors[0].message.clone()));
+            let mut r = two_factor_screen(&app, &session, Some(e.errors[0].message.clone()));
             *r.status_mut() = StatusCode::from_u16(e.kind.http_status()).unwrap_or(StatusCode::UNAUTHORIZED);
             r
         }
@@ -1255,7 +1282,8 @@ async fn picture_data(http: &reqwest::Client, url: &str) -> String {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return String::new();
     }
-    let Ok(Ok(resp)) = tokio::time::timeout(std::time::Duration::from_secs(5), http.get(url).send()).await
+    let Ok(Ok(mut resp)) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), http.get(url).send()).await
     else {
         return String::new();
     };
@@ -1275,10 +1303,19 @@ async fn picture_data(http: &reqwest::Client, url: &str) -> String {
     {
         return String::new();
     }
-    match tokio::time::timeout(std::time::Duration::from_secs(5), resp.bytes()).await {
-        Ok(Ok(b)) if b.len() <= MAX => {
-            format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&b))
+    let mut b: Vec<u8> = vec![];
+    let read = async {
+        while let Ok(chunk) = resp.chunk().await {
+            let Some(chunk) = chunk else { return true };
+            if b.len() + chunk.len() > MAX {
+                return false;
+            }
+            b.extend_from_slice(&chunk);
         }
+        false
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(5), read).await {
+        Ok(true) => format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&b)),
         _ => String::new(),
     }
 }
@@ -1287,7 +1324,7 @@ async fn choose_screen(app: &App, signed_in: bool, p: oauth::PendingLogin) -> Re
     let mut rows = vec![];
     for a in p.accounts {
         let picture = match &a.picture {
-            Some(u) => picture_data(&app.http, u).await,
+            Some(u) => picture_data(&app.downloads, u).await,
             None => String::new(),
         };
         rows.push(FoundRow {
@@ -1941,22 +1978,21 @@ async fn change_password(
     headers: HeaderMap,
     Form(f): Form<PasswordChange>,
 ) -> Response {
-    if let Err(r) = guard(&app, &headers).and_then(|_| check_form_origin(&app, &headers)) {
+    let session = match guard(&app, &headers) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    if let Err(r) = check_form_origin(&app, &headers) {
         return r;
     }
-    match auth::change_password(&app, &f.current, &f.new) {
-        Ok(()) => {
-            // Every session ended; sign this browser in again.
-            let token = auth::new_session(&app).unwrap_or_default();
+    match auth::change_password(&app, &session, &f.current, &f.new) {
+        Ok(token) => {
             let mut r = settings_view(
                 &app,
                 None,
                 Some("The password is changed. Other sessions were signed out.".into()),
             );
-            r.headers_mut().insert(
-                header::SET_COOKIE,
-                session_cookie(&app, &token, auth::SESSION_DAYS * 86_400).parse().unwrap(),
-            );
+            set_session(&app, &mut r, &token, true);
             r
         }
         Err(e) => settings_view(&app, None, Some(e.errors[0].message.clone())),

@@ -365,7 +365,8 @@ impl Connector for Dribbble {
             }
             Err(e) => {
                 return Err(ConnectorError::unknown(format!(
-                    "{NAME}: {e}; the shot may or may not have been created"
+                    "{NAME}: {}; the shot may or may not have been created",
+                    crate::connectors::errors::plain(&e)
                 )));
             }
         };
@@ -376,7 +377,7 @@ impl Connector for Dribbble {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
         let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).map(String::from);
-        let text = resp.text().await.unwrap_or_default();
+        let text = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
         if !(200..300).contains(&status) {
             // Refused: nothing was created, so a retry may send it again.
             progress.posting = false;

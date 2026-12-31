@@ -264,7 +264,7 @@ impl Reddit {
             .await
             .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
         let status = resp.status().as_u16();
-        let body = resp.text().await.unwrap_or_default();
+        let body = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
         if !(200..300).contains(&status) {
             return Err(ConnectorError::from_status(&format!("{NAME}'s image storage"), status, &body, None));
         }
@@ -369,7 +369,8 @@ impl Reddit {
             }
             Err(e) => {
                 return Err(ConnectorError::unknown(format!(
-                    "{NAME}: {e}; the post may or may not be on r/{sr}"
+                    "{NAME}: {}; the post may or may not be on r/{sr}",
+                    crate::connectors::errors::plain(&e)
                 )));
             }
         };
@@ -379,7 +380,7 @@ impl Reddit {
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
-        let body = resp.text().await.unwrap_or_default();
+        let body = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
         let refused = |progress: &mut Progress, cx: &mut PublishCx| {
             progress.submitting = false;
             progress.submitted_at = None;

@@ -115,7 +115,7 @@ async fn send(req: reqwest::RequestBuilder, posts: bool) -> Result<Value, Connec
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<f64>().ok());
-    let text = resp.text().await.map_err(|e| net_error(e, posts))?;
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| net_error(e, posts))?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
         return Ok(body);

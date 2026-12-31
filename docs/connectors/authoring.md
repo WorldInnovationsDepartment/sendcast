@@ -29,7 +29,7 @@ Two rules hold for every connector:
 | `Credentials` | Access is refused or expired | Refreshes once and repeats; if that fails, the account needs reconnecting |
 | `Unknown` | The outcome cannot be known (the request may have arrived) | Marks the target `needs_attention`, never retries on its own |
 
-`ConnectorError::from_status` maps an HTTP status to a class (401 is `Credentials`, 408, 429 and 5xx are `Temporary`, other 4xx are `Invalid`), and `send_json` sends a request and does that mapping for you:
+`ConnectorError::from_status` maps an HTTP status to a class (401 is `Credentials`, 408, 429 and 5xx are `Temporary`, other 4xx are `Invalid`), and `send_json` sends a request and does that mapping for you. If you send a request yourself, read the answer with `errors::read_text`, which stops at 4 MB, and put a network error into words with `errors::plain`, which leaves the address out. The shared HTTP client follows a redirect only on the same server. Check an address the person enters with `check_server`:
 
 ```rust
 use sendcast::connectors::{ConnectorError, ErrorClass};

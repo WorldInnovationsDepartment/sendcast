@@ -225,7 +225,20 @@ live_system() { # live_system <binary>
   if systemctl is-active --quiet sendcast; then pass "system service is active"; else fail "system service is not active"; fi
   exec_start=$(systemctl show sendcast -p ExecStart --value)
   case "$exec_start" in *"/opt/sc/bin/sendcast"*) pass "unit starts the binary from SENDCAST_BIN_DIR" ;; *) fail "ExecStart: $exec_start" ;; esac
+  for want in "root:root 755 /opt/sc/bin/sendcast" "root:root 644 /etc/systemd/system/sendcast.service" \
+    "root:root 600 /etc/sendcast.env"; do
+    file=${want##* }
+    got=$(as_root stat -c '%U:%G %a %n' "$file")
+    if [ "$got" = "$want" ]; then pass "$want"; else fail "wanted $want, got $got"; fi
+  done
   case "$out" in *"First start"*) pass "the setup link is shown from the log" ;; *) fail "no setup link from the log" ;; esac
+  # An upgrade repairs the owner and mode earlier installers left.
+  as_root chown nobody /etc/systemd/system/sendcast.service /etc/sendcast.env
+  as_root chmod 644 /etc/sendcast.env
+  PATH="$work/fakecurl:$PATH" SENDCAST_BIN_DIR=/opt/sc/bin sh "$installer" --yes </dev/null >/dev/null 2>&1 ||
+    fail "system upgrade failed"
+  got=$(as_root stat -c '%U %a' /etc/systemd/system/sendcast.service /etc/sendcast.env | tr '\n' ' ')
+  if [ "$got" = "root 644 root 600 " ]; then pass "an upgrade repairs owner and mode"; else fail "after upgrade: $got"; fi
   # Uninstall as docs/install.md says.
   as_root systemctl disable --now sendcast
   as_root rm -f /etc/systemd/system/sendcast.service /opt/sc/bin/sendcast /etc/sendcast.env

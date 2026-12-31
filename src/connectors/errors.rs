@@ -76,9 +76,12 @@ impl ConnectorError {
 
     /// Network failures (no answer at all) are temporary.
     pub fn from_reqwest(platform: &str, e: &reqwest::Error) -> Self {
+        if e.is_redirect() {
+            return ConnectorError::invalid(format!("{platform}: {}", plain(e)))
+                .hint("If the server moved, connect the account again with its new address.");
+        }
         let class = if e.is_decode() { ErrorClass::Unknown } else { ErrorClass::Temporary };
-        // reqwest's message may contain the address but never headers.
-        ConnectorError::new(class, format!("{platform}: {e}"))
+        ConnectorError::new(class, format!("{platform}: {}", plain(e)))
     }
 }
 
@@ -93,6 +96,73 @@ impl std::fmt::Display for ConnectorError {
 }
 
 impl std::error::Error for ConnectorError {}
+
+/// The most of an answer that is read: far more than any platform's JSON, and small enough that a
+/// hostile server cannot use up the instance's memory.
+pub const MAX_ANSWER: usize = 4 * 1024 * 1024;
+
+/// An answer's body as text, of at most [`MAX_ANSWER`] bytes. Every connector reads answers
+/// through this, never with `Response::text`.
+pub async fn read_text(resp: reqwest::Response) -> Result<String, reqwest::Error> {
+    read_text_up_to(resp, MAX_ANSWER).await
+}
+
+/// The same with another limit. A longer body is not kept: a short note, which is not JSON, takes
+/// its place, so the caller reports an answer it cannot use.
+pub async fn read_text_up_to(mut resp: reqwest::Response, max: usize) -> Result<String, reqwest::Error> {
+    let too_long = || format!("(an answer over {} MB, which Sendcast does not read)", max / (1024 * 1024));
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Ok(too_long());
+    }
+    let mut body: Vec<u8> = vec![];
+    while let Some(chunk) = resp.chunk().await? {
+        if body.len() + chunk.len() > max {
+            return Ok(too_long());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// A network error in words, without the address: a path or query may hold a secret (an upload
+/// address, a webhook), and these words are stored, logged and sent in alerts.
+pub fn plain(e: &reqwest::Error) -> String {
+    let mut text = e.to_string();
+    if let Some(u) = e.url() {
+        text = text.replace(&format!(" for url ({u})"), "").replace(u.as_str(), "the address");
+    }
+    if e.is_redirect()
+        && let Some(why) = std::error::Error::source(e)
+    {
+        text = format!("{text}: {why}");
+    }
+    text
+}
+
+/// Words from another server as one line of at most `max` characters: line breaks, control and
+/// text-direction characters become spaces, so they cannot forge a log or message line.
+pub fn one_line(s: &str, max: usize) -> String {
+    let clean = |c: char| {
+        let hidden = c.is_control()
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if hidden { ' ' } else { c }
+    };
+    let mut out: String = s.chars().take(max).map(clean).collect();
+    if s.chars().nth(max).is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// What an entered server said about a refusal: its own explanation when the answer has the
+/// platform's shape. Anything else is not quoted, because the address may point at a server that
+/// is not the platform and whose pages are not the caller's to read.
+pub fn said(explanation: Option<&str>) -> String {
+    match explanation.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => s.chars().take(400).collect(),
+        None => "it gave no reason the connector can read".into(),
+    }
+}
 
 /// A platform's answer to a request that makes something public, read in full.
 pub struct Answer {
@@ -126,7 +196,7 @@ impl Answer {
 /// never sends it again blindly. Any answer, success or not, is returned whole.
 pub async fn send_creating(platform: &str, req: reqwest::RequestBuilder) -> Result<Answer, ConnectorError> {
     let lost = |e: reqwest::Error, before: bool| {
-        let mut err = ConnectorError::from_reqwest(platform, &e.without_url());
+        let mut err = ConnectorError::from_reqwest(platform, &e);
         if !before {
             err.class = ErrorClass::Unknown;
             err.maybe_sent = true;
@@ -141,7 +211,7 @@ pub async fn send_creating(platform: &str, req: reqwest::RequestBuilder) -> Resu
     })?;
     let status = resp.status().as_u16();
     let headers = resp.headers().clone();
-    let text = resp.text().await.map_err(|e| lost(e, false))?;
+    let text = read_text(resp).await.map_err(|e| lost(e, false))?;
     Ok(Answer { status, headers, text })
 }
 
@@ -157,7 +227,7 @@ pub async fn send_json(
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(platform, &e))?;
+    let text = read_text(resp).await.map_err(|e| ConnectorError::from_reqwest(platform, &e))?;
     if !(200..300).contains(&status) {
         return Err(ConnectorError::from_status(platform, status, &text, retry_after));
     }
@@ -179,5 +249,36 @@ mod tests {
         assert_eq!(ConnectorError::from_status("X", 401, "", None).class, ErrorClass::Credentials);
         assert_eq!(ConnectorError::from_status("X", 400, "bad", None).class, ErrorClass::Invalid);
         assert_eq!(ConnectorError::from_status("X", 403, "", None).class, ErrorClass::Invalid);
+    }
+
+    #[tokio::test]
+    async fn answers_are_read_up_to_a_limit() {
+        use crate::testing::{Reply, Standin};
+        let s = Standin::start().await;
+        s.on("GET", "/small", |_| Reply::ok(serde_json::json!({"ok": true})));
+        s.on("GET", "/big", |_| Reply::bytes(200, "application/json", vec![b'1'; MAX_ANSWER + 1]));
+        let http = crate::connectors::http_client();
+        let r = http.get(format!("{}/small", s.base)).send().await.unwrap();
+        assert_eq!(read_text(r).await.unwrap(), "{\"ok\":true}");
+        let e = send_json("X", http.get(format!("{}/big", s.base))).await.unwrap_err();
+        assert_eq!(e.class, ErrorClass::Unknown);
+        // Without a length in the headers, the count stops it.
+        let stream = futures_util::stream::iter((0..10).map(|_| Ok::<_, std::io::Error>(vec![b'x'; 1000])));
+        let r: reqwest::Response = axum::http::Response::new(reqwest::Body::wrap_stream(stream)).into();
+        assert!(read_text_up_to(r, 5000).await.unwrap().starts_with("(an answer over"));
+    }
+
+    #[tokio::test]
+    async fn network_errors_do_not_carry_the_address() {
+        let http = crate::connectors::http_client();
+        let e = http.get("http://127.0.0.1:9/up/secret-path?sig=secret").send().await.unwrap_err();
+        assert!(!plain(&e).contains("secret") && !plain(&e).contains("127.0.0.1"), "{}", plain(&e));
+        assert!(!ConnectorError::from_reqwest("X", &e).message.contains("secret"));
+    }
+
+    #[test]
+    fn words_from_elsewhere_stay_on_one_short_line() {
+        assert_eq!(one_line("a\nb\r\u{1b}[31m\u{2028}c\u{202e}", 50), "a b  [31m c ");
+        assert_eq!(one_line("abcdef", 3), "abc…");
     }
 }

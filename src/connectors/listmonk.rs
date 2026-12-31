@@ -76,6 +76,7 @@ fn login(secret: &Value) -> Result<Login, ConnectorError> {
             "no Listmonk API user and token are stored for this account",
         ));
     }
+    crate::connectors::check_stored_server(NAME, base, PlainHttp::PrivateNetwork)?;
     Ok(Login { base: base.into(), auth: format!("token {user}:{token}") })
 }
 
@@ -87,12 +88,20 @@ fn base_url(entered: &str) -> Result<String, ConnectorError> {
             b = s.to_string();
         }
     }
-    let ok =
-        reqwest::Url::parse(&b).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some());
-    if !ok {
+    // A query or a fragment would swallow the API path added to the address.
+    let url = reqwest::Url::parse(&b).ok().filter(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && u.host().is_some()
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && u.username().is_empty()
+            && u.password().is_none()
+    });
+    let Some(url) = url else {
         return Err(ConnectorError::invalid(format!("'{}' is not a web address", entered.trim()))
             .hint("Enter the address you open Listmonk at, like https://newsletter.example.com."));
-    }
+    };
+    crate::connectors::check_server(&url, PlainHttp::PrivateNetwork)?;
     Ok(b)
 }
 
@@ -106,8 +115,11 @@ fn host(base: &str) -> String {
 async fn send(req: reqwest::RequestBuilder, creates: bool) -> Result<Value, ConnectorError> {
     let lost = |e: reqwest::Error| {
         if creates && !e.is_connect() && !e.is_builder() {
-            ConnectorError::unknown(format!("{NAME}: {e}; the request may have arrived"))
-                .hint("Check the campaigns in Listmonk before publishing again.")
+            ConnectorError::unknown(format!(
+                "{NAME}: {}; the request may have arrived",
+                crate::connectors::errors::plain(&e)
+            ))
+            .hint("Check the campaigns in Listmonk before publishing again.")
         } else {
             ConnectorError::from_reqwest(NAME, &e)
         }
@@ -119,10 +131,10 @@ async fn send(req: reqwest::RequestBuilder, creates: bool) -> Result<Value, Conn
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(lost)?;
+    let text = crate::connectors::errors::read_text(resp).await.map_err(lost)?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if !(200..300).contains(&status) {
-        let excerpt = body["message"].as_str().map(String::from).unwrap_or(text);
+        let excerpt = errors::said(body["message"].as_str());
         let mut e = ConnectorError::from_status(NAME, status, &excerpt, retry_after);
         if status == 401 || status == 403 {
             e.class = ErrorClass::Credentials;

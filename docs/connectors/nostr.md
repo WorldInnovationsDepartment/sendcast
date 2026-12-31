@@ -46,7 +46,7 @@ Each part becomes one kind-1 event (NIP-01):
 
 The note is published when at least one relay accepts it. A relay that answers `duplicate:` already holds the note, which counts as accepting it. A `NOTICE` a relay sends is kept with its reason.
 
-**Threads.** Each later part replies to the earlier ones, with `e` tags marked as NIP-10 says. The second part has one `e` tag marked `root`, pointing at the first note. Later parts have the `root` tag and an `e` tag marked `reply`, pointing at the part before. Each `e` tag names a relay that accepted the note it points at and your public key, and each reply has a `p` tag with your public key. A part is sent only after the part before was accepted by at least one relay.
+**Threads.** Each later part replies to the earlier ones, with `e` tags marked as NIP-10 says. The second part has one `e` tag marked `root`, pointing at the first note. Later parts have the `root` tag and an `e` tag marked `reply`, pointing at the part before. Each `e` tag names a relay that accepted the note it points at, when that is a `wss://` relay on a public host whose address holds nothing more (never a private relay, or one with an access key in its address), and your public key, and each reply has a `p` tag with your public key. A part is sent only after the part before was accepted by at least one relay.
 
 The target records the first note's id and its address on njump.me, `https://njump.me/note1…`, a gateway that reads notes from relays.
 

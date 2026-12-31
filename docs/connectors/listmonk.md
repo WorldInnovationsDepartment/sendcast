@@ -14,7 +14,7 @@ The Listmonk connector turns a target into a campaign on your own Listmonk insta
 2. In Sendcast open **Accounts → Connect → Listmonk** and enter the Listmonk address, the API user's name and the token.
 3. Each target chooses its lists in the composer, from your instance's lists. Agents read the same list with `sendcast list-option-values --account-id … --option lists`.
 
-Before saving the account, Sendcast reads the instance's lists with the API user and token (`GET /api/lists`). A refused token fails the connection with Listmonk's message. An address pasted with `/admin` at the end is accepted. The token is stored sealed with the account, never in its settings.
+Before saving the account, Sendcast reads the instance's lists with the API user and token (`GET /api/lists`). A refused token fails the connection with Listmonk's message. An address pasted with `/admin` at the end is accepted. The address must be `https`; plain `http` is accepted only for this machine and a private network (a private IP address, a `.local` name, or a name without a dot such as a container's), because the token goes with every request. The token is stored sealed with the account, never in its settings.
 
 ## What a post can carry
 

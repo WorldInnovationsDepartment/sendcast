@@ -16,7 +16,7 @@ Sendcast checks the login with Bluesky before it saves the account, and saves th
 
 **Staying logged in.** Bluesky's login returns a short-lived access token and a refresh token. Sendcast renews the access token before it expires. If the refresh token has also expired or was revoked, Sendcast logs in again with the stored app password, so you are not asked again. The app password is sealed with the rest of the session and never shown. If you revoke the app password in Bluesky, the account shows **reconnect**.
 
-**Your own PDS.** Requests other than the login go to the server named in your account's DID document. Bluesky's login returns that document, so for `bsky.social` accounts Sendcast talks to the Bluesky server that actually hosts the account (`*.host.bsky.network`), as Bluesky recommends. The server address must start with `https://`.
+**Your own PDS.** Requests other than the login go to the server named in your account's DID document. Bluesky's login returns that document, so for `bsky.social` accounts Sendcast talks to the Bluesky server that actually hosts the account (`*.host.bsky.network`), as Bluesky recommends. The server address must start with `https://`. For an entered server, Sendcast asks the account's public identity document (`plc.directory`, or the domain of a `did:web` identity) which server hosts the account, and refuses a server that is not that one. A PDS address on a private network is used only when it is on the host you entered.
 
 ## What a post can carry
 

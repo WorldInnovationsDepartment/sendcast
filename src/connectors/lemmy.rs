@@ -69,6 +69,7 @@ pub fn normalise_address(raw: &str) -> Result<String, ConnectorError> {
             "\"{raw}\" is not an http or https address; enter your server's address, for example https://lemmy.world"
         )));
     }
+    crate::connectors::check_server(&url, PlainHttp::ThisMachine)?;
     Ok(url.origin().ascii_serialization())
 }
 
@@ -106,7 +107,7 @@ async fn send(req: reqwest::RequestBuilder, may_arrive: bool) -> Result<Value, C
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(|e| {
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| {
         let mut err = ConnectorError::from_reqwest(NAME, &e);
         if may_arrive {
             err.class = ErrorClass::Unknown;
@@ -116,7 +117,7 @@ async fn send(req: reqwest::RequestBuilder, may_arrive: bool) -> Result<Value, C
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if !(200..300).contains(&status) {
         let code = body["error"].as_str().unwrap_or_default().to_string();
-        let said = if code.is_empty() { text.clone() } else { code.clone() };
+        let said = errors::said(Some(&code));
         return Err(classify(ConnectorError::from_status(NAME, status, &said, retry_after), &code));
     }
     if body.is_null() {
@@ -172,11 +173,12 @@ pub struct Lemmy;
 
 impl Lemmy {
     fn base(secret: &Value) -> Result<String, ConnectorError> {
-        secret["server"]
+        let base = secret["server"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .map(String::from)
-            .ok_or_else(|| ConnectorError::credentials("no server address is stored for this account"))
+            .ok_or_else(|| ConnectorError::credentials("no server address is stored for this account"))?;
+        crate::connectors::check_stored_server(NAME, base, PlainHttp::ThisMachine)?;
+        Ok(base.to_string())
     }
 
     /// The signed-in person, from `GET /api/v3/site` (`my_user` is present only for a valid token).
@@ -376,9 +378,13 @@ impl Connector for Lemmy {
         };
         let p = self.me(http, &base, &jwt).await?;
         let name = p["name"].as_str().unwrap_or_default().to_string();
+        // The person's address identifies the account only when it is on the server that answered:
+        // a server may claim anybody's.
+        let on_this_server =
+            |s: &&str| reqwest::Url::parse(s).is_ok_and(|u| u.origin().ascii_serialization() == base);
         let external = p["actor_id"]
             .as_str()
-            .filter(|s| !s.is_empty())
+            .filter(on_this_server)
             .map(String::from)
             .or_else(|| id_of(&p["id"]).map(|id| format!("{}:{id}", host_of(&base))))
             .ok_or_else(|| missing("person id"))?;

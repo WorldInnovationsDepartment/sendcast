@@ -15,7 +15,7 @@ The Mastodon connector publishes statuses, hand-written threads, images and vide
    3. `write:media`.
 3. Open the new application, copy **Your access token**, and enter it in Sendcast (**Accounts → Connect → Mastodon**) with your server's address, for example `https://mastodon.social`.
 
-Before saving the account, Sendcast checks the token with `GET /api/v1/accounts/verify_credentials` and reads the server's limits. A refused token, a disabled login or a token without the scopes above is a credentials error, and the account is not saved. The address may be typed without `https://`. Only `http` and `https` addresses are accepted, and only the server part is kept (`https://social.example/about` becomes `https://social.example`).
+Before saving the account, Sendcast checks the token with `GET /api/v1/accounts/verify_credentials` and reads the server's limits. A refused token, a disabled login or a token without the scopes above is a credentials error, and the account is not saved. The address may be typed without `https://`. The address must be `https` (plain `http` is accepted only on this machine, because the token goes with every request), and only the server part is kept (`https://social.example/about` becomes `https://social.example`).
 
 The token does not expire. If you revoke it on the server, the account shows `reconnect required`.
 

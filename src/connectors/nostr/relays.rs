@@ -16,9 +16,16 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 
 use super::Event;
+use crate::connectors::errors::one_line;
 
 /// The largest message read from a relay: a note's `OK` or a profile is a few kilobytes.
 const MAX_MESSAGE: usize = 512 * 1024;
+
+/// Messages read from a relay before giving up on its answer.
+const MAX_MESSAGES: usize = 200;
+/// Characters kept of a relay's message, and notices kept with it.
+const MAX_WORDS: usize = 200;
+const MAX_NOTICES: usize = 3;
 
 /// What one relay answered to one event.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +119,7 @@ async fn send_inner(relay: &str, event: &Event, notices: &mut Vec<String>) -> Re
     let mut ws = connect(relay).await?;
     let frame = json!(["EVENT", event]).to_string();
     ws.send(Message::text(frame)).await.map_err(|e| format!("sending failed ({e})"))?;
-    loop {
+    for _ in 0..MAX_MESSAGES {
         let a = match next_array(&mut ws).await {
             None => return Err("the relay closed the connection before answering".into()),
             Some(r) => r?,
@@ -120,7 +127,7 @@ async fn send_inner(relay: &str, event: &Event, notices: &mut Vec<String>) -> Re
         match a.first().and_then(Value::as_str) {
             Some("OK") if a.get(1).and_then(Value::as_str) == Some(event.id.as_str()) => {
                 let ok = a.get(2).and_then(Value::as_bool).unwrap_or(false);
-                let message = a.get(3).and_then(Value::as_str).unwrap_or("").to_string();
+                let message = one_line(a.get(3).and_then(Value::as_str).unwrap_or(""), MAX_WORDS);
                 // A relay that already holds this event has the note: as good as accepted.
                 let accepted = ok || message.starts_with("duplicate:");
                 let retry_after_ms = if accepted { None } else { retry_ms(&message, a.get(4)) };
@@ -128,13 +135,14 @@ async fn send_inner(relay: &str, event: &Event, notices: &mut Vec<String>) -> Re
                 return Ok(Answer { relay: relay.into(), accepted, message, retry_after_ms });
             }
             Some("NOTICE") => {
-                if let Some(n) = a.get(1).and_then(Value::as_str) {
-                    notices.push(n.chars().take(200).collect());
+                if let Some(n) = a.get(1).and_then(Value::as_str).filter(|_| notices.len() < MAX_NOTICES) {
+                    notices.push(one_line(n, MAX_WORDS));
                 }
             }
             _ => {}
         }
     }
+    Err("the relay sent many messages but no answer".into())
 }
 
 /// Send one signed event to one relay and wait for its `OK` until `wait` has passed.
@@ -177,7 +185,8 @@ pub async fn profile(relay: &str, pubkey: &str, wait: Duration) -> Result<Option
     }
     let mut best: Option<Event> = None;
     let read = async {
-        while let Some(Ok(a)) = next_array(&mut ws).await {
+        for _ in 0..MAX_MESSAGES {
+            let Some(Ok(a)) = next_array(&mut ws).await else { break };
             match a.first().and_then(Value::as_str) {
                 Some("EVENT") if a.get(1).and_then(Value::as_str) == Some(sub) => {
                     let Some(e) = a.get(2).and_then(|v| serde_json::from_value::<Event>(v.clone()).ok())

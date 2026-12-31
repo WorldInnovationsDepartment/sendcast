@@ -175,16 +175,25 @@ root() { # run a command as root: through sudo unless we are root already
   if [ -n "$SUDO" ]; then sudo "$@"; else "$@"; fi
 }
 
+sha256_of() { # sha256_of <root: 0|1> <file>
+  if command -v sha256sum >/dev/null 2>&1; then sum=sha256sum; else sum="shasum -a 256"; fi
+  # shellcheck disable=SC2086 # two words on macOS
+  if [ "$1" = 1 ]; then root $sum "$2"; else $sum "$2"; fi | cut -d' ' -f1
+}
+
+# Put a file in its place as root's, with its mode, whoever made it. In one move, so a program
+# that runs can be replaced and nobody sees half a file.
+root_install() { # root_install <mode> <file> <destination>
+  root install -o 0 -g 0 -m "$1" "$2" "$3.new"
+  root mv -f "$3.new" "$3"
+}
+
 download() {
   if step 0 "Download $url and check its SHA-256"; then
     curl -fsSL "$url" -o "$tmp/sendcast"
     curl -fsSL "$url.sha256" -o "$tmp/sendcast.sha256"
     expected=$(cut -d' ' -f1 <"$tmp/sendcast.sha256")
-    if command -v sha256sum >/dev/null 2>&1; then
-      actual=$(sha256sum "$tmp/sendcast" | cut -d' ' -f1)
-    else
-      actual=$(shasum -a 256 "$tmp/sendcast" | cut -d' ' -f1)
-    fi
+    actual=$(sha256_of 0 "$tmp/sendcast")
     [ "$expected" = "$actual" ] || die "checksum mismatch: expected $expected, got $actual"
     chmod 755 "$tmp/sendcast"
   fi
@@ -194,7 +203,14 @@ install_binary() { # install_binary <needs root: 0|1>
   if step "$1" "Write $BIN_DIR/sendcast"; then
     if [ "$1" = 1 ]; then
       root mkdir -p "$BIN_DIR"
-      root mv "$tmp/sendcast" "$BIN_DIR/sendcast"
+      root install -o 0 -g 0 -m 755 "$tmp/sendcast" "$BIN_DIR/sendcast.new"
+      # Checked again now that only root can change it.
+      actual=$(sha256_of 1 "$BIN_DIR/sendcast.new")
+      if [ "$expected" != "$actual" ]; then
+        root rm -f "$BIN_DIR/sendcast.new"
+        die "the downloaded program changed before it was installed"
+      fi
+      root mv -f "$BIN_DIR/sendcast.new" "$BIN_DIR/sendcast"
     else
       mkdir -p "$BIN_DIR"
       mv "$tmp/sendcast" "$BIN_DIR/sendcast"
@@ -278,9 +294,20 @@ user_steps() {
   fi
 }
 
+# Installers up to v0.8.0 left the settings to the installing user, readable by everyone.
+own_settings() {
+  if step 1 "Make /etc/sendcast.env readable by root only (mode 600)"; then
+    root chown 0:0 /etc/sendcast.env
+    root chmod 600 /etc/sendcast.env
+  fi
+}
+
 system_steps() {
   download
-  if [ -w "$BIN_DIR" ] || { [ ! -e "$BIN_DIR" ] && [ -w "$(dirname "$BIN_DIR")" ]; }; then
+  # A program the system service runs belongs to root, also in a folder this user can write to.
+  if [ "$SERVICE" = 1 ] || [ -f "$SYSTEM_UNIT" ]; then
+    install_binary 1
+  elif [ -w "$BIN_DIR" ] || { [ ! -e "$BIN_DIR" ] && [ -w "$(dirname "$BIN_DIR")" ]; }; then
     install_binary 0
   else
     install_binary 1
@@ -288,13 +315,15 @@ system_steps() {
   if [ "$SERVICE" = 1 ]; then
     if step 1 "Write $SYSTEM_UNIT (the system service, below in this script)"; then
       system_unit | fill >"$tmp/sendcast.service"
-      root mv "$tmp/sendcast.service" "$SYSTEM_UNIT"
+      root_install 644 "$tmp/sendcast.service" "$SYSTEM_UNIT"
     fi
     if [ ! -f /etc/sendcast.env ]; then
       if step 1 "Write /etc/sendcast.env with your time zone ($TZ_NAME)"; then
         printf 'SENDCAST_TIME_ZONE=%s\n' "$TZ_NAME" >"$tmp/sendcast.env"
-        root mv "$tmp/sendcast.env" /etc/sendcast.env
+        root_install 600 "$tmp/sendcast.env" /etc/sendcast.env
       fi
+    else
+      own_settings
     fi
     if step 1 "Run: systemctl daemon-reload, enable sendcast, restart sendcast"; then
       root systemctl daemon-reload
@@ -302,6 +331,11 @@ system_steps() {
       root systemctl restart sendcast
     fi
   elif [ -f "$SYSTEM_UNIT" ]; then
+    if step 1 "Make root the owner of $SYSTEM_UNIT (mode 644)"; then
+      root chown 0:0 "$SYSTEM_UNIT"
+      root chmod 644 "$SYSTEM_UNIT"
+    fi
+    if [ -f /etc/sendcast.env ]; then own_settings; fi
     if step 1 "Run: systemctl restart sendcast, so the service uses the new program"; then
       root systemctl restart sendcast
     fi

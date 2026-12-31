@@ -535,23 +535,31 @@ pub fn claim(app: &App, target_id: &str, now: i64) -> Result<Option<String>> {
 /// Reclaim comments whose claim ran out: one that may have been sent needs attention, any other
 /// is posted again.
 pub fn expire_leases(app: &App, now: i64) -> Result<usize> {
-    let stale: Vec<(String, String)> = app.store.read(|c| {
+    let stale: Vec<(String, String, i64)> = app.store.read(|c| {
         let mut st = c.prepare(
-            "SELECT target_id, progress FROM comments WHERE state = 'posting' AND claimed_at < ?1",
+            "SELECT target_id, progress, attempts FROM comments WHERE state = 'posting' AND claimed_at < ?1",
         )?;
         let rows = st
-            .query_map([now - LEASE_SECS], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([now - LEASE_SECS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     })?;
     let mut n = 0;
-    for (id, progress) in stale {
+    for (id, progress, attempts) in stale {
         let sent = serde_json::from_str::<Value>(&progress).ok().is_some_and(|p| p["sending"] == json!(true));
         n += app.store.write(|tx| {
             Ok(if sent {
                 tx.execute(
                     "UPDATE comments SET state = 'needs_attention', claimed_by = NULL, updated_at = ?2,
                          reason = 'Posting the comment was interrupted after it was sent; check the post before retrying so it is not posted twice'
+                     WHERE target_id = ?1 AND state = 'posting' AND claimed_at < ?3",
+                    params![id, now, now - LEASE_SECS],
+                )?
+            } else if attempts >= MAX_ATTEMPTS {
+                // What stopped the process may be this comment's own server: not for ever.
+                tx.execute(
+                    "UPDATE comments SET state = 'failed', claimed_by = NULL, due_at = NULL, updated_at = ?2,
+                         reason = 'Posting the comment was interrupted too many times before it was sent'
                      WHERE target_id = ?1 AND state = 'posting' AND claimed_at < ?3",
                     params![id, now, now - LEASE_SECS],
                 )?
@@ -686,11 +694,25 @@ struct Resolved {
     lags: bool,
 }
 
+/// Longest published address put into a comment.
+const MAX_ADDRESS: usize = 2048;
+
+/// Whether what a platform returned as a post's address is one, and nothing else. A self-hosted
+/// server chooses it, and it goes into text published on the owner's other accounts.
+fn is_address(u: &str) -> bool {
+    u.len() <= MAX_ADDRESS
+        && (u.starts_with("https://") || u.starts_with("http://"))
+        && !u.chars().any(|c| c.is_whitespace() || c.is_control() || "<>\"`{}|\\^".contains(c))
+        && reqwest::Url::parse(u)
+            .is_ok_and(|p| p.has_host() && p.username().is_empty() && p.password().is_none())
+}
+
 /// The comment's text with every link replaced by the linked target's published address.
 fn resolved_text(app: &App, l: &Loaded, post: &str) -> std::result::Result<(String, Vec<Resolved>), String> {
     let targets = post_targets(app, post).map_err(|e| e.to_string())?;
     let all = peers(&targets);
     let mut missing = None;
+    let mut bad = None;
     let mut used = vec![];
     let text = substitute(&l.text, |r| {
         let t = resolve(r, &l.account_id, &all)
@@ -700,6 +722,9 @@ fn resolved_text(app: &App, l: &Loaded, post: &str) -> std::result::Result<(Stri
         match t {
             Some(t) => {
                 let url = t.url.clone().unwrap_or_default();
+                if !is_address(&url) {
+                    bad.get_or_insert_with(|| t.name.clone());
+                }
                 let lags = app.registry.get(&t.connector).is_some_and(|c| c.published_address_lags());
                 used.push(Resolved { url: url.clone(), name: t.name.clone(), lags });
                 url
@@ -710,9 +735,10 @@ fn resolved_text(app: &App, l: &Loaded, post: &str) -> std::result::Result<(Stri
             }
         }
     });
-    match missing {
-        Some(r) => Err(format!("{{link:{r}}} has no published address to link to")),
-        None => Ok((text, used)),
+    match (missing, bad) {
+        (Some(r), _) => Err(format!("{{link:{r}}} has no published address to link to")),
+        (_, Some(name)) => Err(format!("{name} returned something that is not a web address for its post")),
+        (None, None) => Ok((text, used)),
     }
 }
 
@@ -723,7 +749,7 @@ const LINK_CHECK_SECS: i64 = 60;
 /// The first linked address that does not answer yet, of a target whose address lags.
 async fn unreachable_link(app: &App, links: &[Resolved]) -> Option<String> {
     for l in links.iter().filter(|l| l.lags) {
-        let ok = match app.http.get(&l.url).timeout(Duration::from_secs(15)).send().await {
+        let ok = match app.downloads.get(&l.url).timeout(Duration::from_secs(15)).send().await {
             Ok(r) => r.status().is_success(),
             Err(_) => false,
         };

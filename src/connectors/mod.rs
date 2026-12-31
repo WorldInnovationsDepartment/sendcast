@@ -887,6 +887,12 @@ pub trait Connector: Send + Sync + 'static {
         Err(ConnectorError::invalid("this connector uses a browser login"))
     }
 
+    /// The `external_id` a stored account has now, when the way it is built has changed since it
+    /// was saved. `stored` is the id it was saved with. Reconnecting then finds the right account.
+    fn current_external_id(&self, stored: &str, _secret: &Value) -> String {
+        stored.to_string()
+    }
+
     /// Renew access. `Ok(None)` when the platform cannot renew it.
     async fn refresh(
         &self,
@@ -1143,9 +1149,160 @@ pub fn is_loopback(url: &reqwest::Url) -> bool {
     host.eq_ignore_ascii_case("localhost") || ip.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// The shared HTTP client: rustls, bounded timeouts, a plain user agent.
+/// Whether the address names this machine or a private network: a loopback or private IP address,
+/// or a `.local` name.
+pub fn is_private(url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or("").trim_matches(['[', ']']).to_ascii_lowercase();
+    is_loopback(url)
+        || host.ends_with(".local")
+        || match host.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V4(ip)) => ip.is_private(),
+            Ok(std::net::IpAddr::V6(ip)) => ip.is_unique_local(),
+            Err(_) => false,
+        }
+}
+
+/// Whether the address names a host on the public internet, as far as the name alone tells: not a
+/// private, link-local or other special IP address, and not a name without a dot.
+pub fn is_public(url: &reqwest::Url) -> bool {
+    use std::net::IpAddr;
+    let host = url.host_str().unwrap_or("").trim_matches(['[', ']']).trim_end_matches('.').to_string();
+    let v4 = |ip: std::net::Ipv4Addr| {
+        let shared = ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]);
+        !(ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+            || ip.is_multicast()
+            || shared)
+    };
+    if is_private(url) {
+        return false;
+    }
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => v4(ip),
+        Ok(IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
+            Some(ip) => v4(ip),
+            None => {
+                !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || ip.is_unicast_link_local())
+            }
+        },
+        Err(_) => host.contains('.') && !host.ends_with(".localhost") && !host.ends_with(".internal"),
+    }
+}
+
+/// Whether the address is never a platform's server: link-local, where cloud machines answer with
+/// their own credentials, or no real address at all.
+fn is_reserved(url: &reqwest::Url) -> bool {
+    use std::net::IpAddr;
+    let v4 = |ip: std::net::Ipv4Addr| ip.is_link_local() || ip.is_unspecified() || ip.is_multicast();
+    match url.host_str().unwrap_or("").trim_matches(['[', ']']).parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => v4(ip),
+        Ok(IpAddr::V6(ip)) => {
+            ip.is_unspecified()
+                || ip.is_multicast()
+                || ip.is_unicast_link_local()
+                || ip.to_ipv4_mapped().is_some_and(v4)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Where plain http is accepted for an entered server. Credentials go with every request, and
+/// over http anyone on the way can read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlainHttp {
+    /// Only on this machine.
+    ThisMachine,
+    /// Also on a private network: a private IP address, a `.local` name or a name without a dot
+    /// (a container's).
+    PrivateNetwork,
+}
+
+/// Check the address of a server the person entered, before credentials are sent to it.
+pub fn check_server(url: &reqwest::Url, http: PlainHttp) -> Result<(), ConnectorError> {
+    let host = url.host_str().unwrap_or("");
+    if is_reserved(url) {
+        return Err(ConnectorError::invalid(format!("{host} is not the address of a server")));
+    }
+    let near = match http {
+        PlainHttp::ThisMachine => is_loopback(url),
+        PlainHttp::PrivateNetwork => is_private(url) || (!host.contains('.') && !host.starts_with('[')),
+    };
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if near => Ok(()),
+        "http" => {
+            let only = match http {
+                PlainHttp::ThisMachine => "on this machine",
+                PlainHttp::PrivateNetwork => "on this machine or a private network",
+            };
+            Err(ConnectorError::invalid(format!("http://{host} is not an https address")).hint(format!(
+                "Your credentials are sent with every request, so the server must use https; plain http is accepted only {only}."
+            )))
+        }
+        _ => Err(ConnectorError::invalid(format!("{host} is not an http or https address"))),
+    }
+}
+
+/// The same check for a stored address, from before the rule or changed since.
+pub fn check_stored_server(platform: &str, base: &str, http: PlainHttp) -> Result<(), ConnectorError> {
+    reqwest::Url::parse(base)
+        .map_err(|_| ConnectorError::credentials("the stored server address is not valid"))
+        .and_then(|u| check_server(&u, http))
+        .map_err(|e| {
+            ConnectorError::credentials(format!("{platform}: {}, so nothing is sent to it", e.message))
+                .hint("Reconnect the account with the server's https:// address.")
+        })
+}
+
+/// The shared HTTP client: rustls, bounded timeouts, a plain user agent. Requests carry
+/// credentials to servers that people enter, so it follows a redirect only to the same server, and
+/// never from https to http. To download a file from anywhere, use [`download_client`].
 pub fn http_client() -> reqwest::Client {
+    client(reqwest::redirect::Policy::custom(|a| {
+        let Some(from) = a.previous().last().cloned() else { return a.follow() };
+        let to = a.url();
+        let same_host = from.host_str() == to.host_str();
+        let same = same_host && from.scheme() == to.scheme() && from.port() == to.port();
+        let to_https = same_host
+            && from.scheme() == "http"
+            && to.scheme() == "https"
+            && from.port().is_none()
+            && to.port().is_none();
+        if a.previous().len() > 10 {
+            a.error("too many redirects")
+        } else if same || to_https {
+            a.follow()
+        } else {
+            let to = format!("{}://{}", to.scheme(), to.host_str().unwrap_or_default());
+            a.error(format!("the server redirects to {to}, which Sendcast does not follow"))
+        }
+    }))
+}
+
+/// A client for files and pages at public addresses, requested without credentials: it follows
+/// redirects to other hosts, but never from https to http, nor from a public host to one that is
+/// not.
+pub fn download_client() -> reqwest::Client {
+    client(reqwest::redirect::Policy::custom(|a| {
+        let Some(from) = a.previous().last().cloned() else { return a.follow() };
+        if a.previous().len() > 10 {
+            a.error("too many redirects")
+        } else if (from.scheme() == "https" && a.url().scheme() != "https")
+            || (is_public(&from) && !is_public(a.url()))
+        {
+            a.error("the server redirects to an address that is not safe to follow")
+        } else {
+            a.follow()
+        }
+    }))
+}
+
+fn client(redirects: reqwest::redirect::Policy) -> reqwest::Client {
     reqwest::Client::builder()
+        .redirect(redirects)
         .user_agent(concat!("sendcast/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(300))
@@ -1207,5 +1364,63 @@ mod tests {
         assert_eq!(label("git_site"), "verified");
         assert_eq!(label("slack"), "verified");
         assert_eq!(label("youtube"), "verified");
+    }
+
+    #[tokio::test]
+    async fn redirects_stay_on_the_server_the_person_entered() {
+        use crate::testing::{Reply, Standin};
+        let (a, b) = (Standin::start().await, Standin::start().await);
+        b.on("GET", "/x", |_| Reply::ok(json!({"internal": true})));
+        let to = format!("{}/x?token=secret", b.base);
+        a.on("GET", "/away", move |_| Reply::redirect(&to));
+        a.on("GET", "/here", |_| Reply::redirect("/there"));
+        a.on("GET", "/there", |_| Reply::ok(json!({"ok": true})));
+        a.on("GET", "/loop", |_| Reply::redirect("/loop"));
+        let http = http_client();
+        let get = |p: &str| errors::send_json("X", http.get(format!("{}{p}", a.base)));
+        assert_eq!(get("/here").await.unwrap()["ok"], true);
+        assert!(get("/loop").await.is_err());
+        let e = get("/away").await.unwrap_err();
+        assert_eq!(e.class, ErrorClass::Invalid);
+        assert!(e.message.contains("redirects to http://127.0.0.1") && !e.message.contains("secret"), "{e}");
+        assert!(b.requests().is_empty(), "the other server was not contacted");
+        // Downloads may move between hosts.
+        let r = download_client().get(format!("{}/away", a.base)).send().await.unwrap();
+        assert!(r.status().is_success());
+    }
+
+    #[test]
+    fn plain_http_and_reserved_addresses() {
+        let check = |u: &str, h| check_server(&reqwest::Url::parse(u).unwrap(), h).is_ok();
+        use PlainHttp::*;
+        for ok in
+            ["https://x.example", "https://192.168.1.4", "https://nas", "http://localhost:1", "http://[::1]"]
+        {
+            assert!(check(ok, ThisMachine), "{ok}");
+        }
+        for near in
+            ["http://192.168.1.4:9000", "http://listmonk:9000", "http://nas.local", "http://[fd00::1]"]
+        {
+            assert!(check(near, PrivateNetwork) && !check(near, ThisMachine), "{near}");
+        }
+        for bad in [
+            "http://x.example",
+            "http://8.8.8.8",
+            "http://[2001:db8::1]",
+            "http://169.254.169.254",
+            "https://169.254.169.254",
+            "https://[fe80::1]",
+            "https://[::ffff:169.254.169.254]",
+            "http://0.0.0.0:9000",
+        ] {
+            assert!(!check(bad, PrivateNetwork), "{bad}");
+        }
+        let public = |u: &str| is_public(&reqwest::Url::parse(u).unwrap());
+        assert!(public("https://relay.example.com") && public("wss://8.8.8.8"));
+        for not in
+            ["https://10.0.0.1", "https://nas", "https://a.local", "https://[::1]", "https://100.64.0.1"]
+        {
+            assert!(!public(not), "{not}");
+        }
     }
 }

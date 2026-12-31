@@ -2,6 +2,7 @@
 //! Passwords are hashed with Argon2id; sessions, setup links and API tokens are random and stored
 //! only as SHA-256 hashes.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
@@ -115,50 +116,126 @@ pub fn complete_setup(app: &App, token: &str, password: &str, time_zone: &str) -
         tx.execute("DELETE FROM settings WHERE key = 'setup_token'", [])?;
         Ok(())
     })?;
-    password_session(app)
+    password_session(app, &hash)
 }
 
 // ---------------------------------------------------------------------------------------------
 // Sign-in
 
-/// Failed sign-ins and when the next attempt is allowed.
+/// Wrong attempts at one secret, and when the next attempt is allowed.
 #[derive(Debug, Default)]
-pub struct Throttle {
+pub struct Attempts {
     failures: u32,
     next_allowed: Option<Instant>,
 }
 
-impl Throttle {
+impl Attempts {
     /// Seconds to wait before another attempt, if any.
-    pub fn wait(&self) -> Option<u64> {
+    fn wait(&self) -> Option<u64> {
         self.next_allowed.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs().max(1))
     }
-    pub(crate) fn fail(&mut self) {
-        self.failures += 1;
+    fn fail(&mut self) {
+        self.failures = self.failures.saturating_add(1);
         if self.failures >= FREE_FAILURES {
-            let secs = 1u64 << (self.failures - FREE_FAILURES).min(9); // 1 s, 2 s, 4 s ... 512 s
-            self.next_allowed = Some(Instant::now() + Duration::from_secs(secs));
+            self.next_allowed = Some(Instant::now() + Duration::from_secs(self.current_delay()));
         }
     }
-    pub(crate) fn reset(&mut self) {
-        *self = Throttle::default();
-    }
-    /// The delay after the current failure count (for tests and messages).
+    /// The delay after the current failure count: 1 s, 2 s, 4 s ... 512 s.
     pub fn current_delay(&self) -> u64 {
         if self.failures < FREE_FAILURES { 0 } else { 1u64 << (self.failures - FREE_FAILURES).min(9) }
     }
+    /// Start an attempt. It counts as wrong from here on, before the slow check runs, so parallel
+    /// attempts cannot all pass the same check; `Err` holds the seconds to wait.
+    pub(crate) fn begin(&mut self) -> std::result::Result<(), u64> {
+        if let Some(wait) = self.wait() {
+            return Err(wait);
+        }
+        self.fail();
+        Ok(())
+    }
+    /// The attempt was right: take back its own count, but forget no earlier wrong ones.
+    pub(crate) fn undo(&mut self) {
+        self.failures = self.failures.saturating_sub(1);
+        self.next_allowed = None;
+    }
+    pub(crate) fn reset(&mut self) {
+        *self = Attempts::default();
+    }
+    #[cfg(test)]
+    pub(crate) fn skip_wait(&mut self) {
+        self.next_allowed = None;
+    }
 }
 
-pub fn sign_in(app: &App, password: &str) -> Result<String> {
-    {
-        let t = app.throttle.lock().unwrap();
-        if let Some(wait) = t.wait() {
-            return Err(Error::new(
-                ErrorKind::TooMany,
-                Problem::new("too_many_attempts", format!("Too many wrong passwords; wait {wait} seconds")),
-            ));
+/// The wrong passwords and codes of one kind of caller.
+#[derive(Debug, Default)]
+pub struct SignInAttempts {
+    pub password: Attempts,
+    /// Counted apart from the password: a right password says nothing about the codes tried.
+    pub code: Attempts,
+}
+
+/// Failed sign-ins, kept in memory. Browsers that signed in before carry a device cookie and are
+/// counted each on their own, so a stranger who types wrong passwords all day cannot keep the
+/// owner's browser out. Everyone else shares one count.
+#[derive(Debug, Default)]
+pub struct Throttle {
+    pub others: SignInAttempts,
+    known: HashMap<String, SignInAttempts>,
+    /// Wrong current passwords on the change-password form.
+    pub change: Attempts,
+}
+
+impl Throttle {
+    pub(crate) fn of(&mut self, device: Option<&str>) -> &mut SignInAttempts {
+        match device {
+            Some(d) => self.known.entry(d.to_string()).or_default(),
+            None => &mut self.others,
         }
     }
+}
+
+fn too_many(what: &str, wait: u64) -> Error {
+    Error::new(
+        ErrorKind::TooMany,
+        Problem::new("too_many_attempts", format!("Too many wrong {what}; wait {wait} seconds")),
+    )
+}
+
+pub(crate) fn throttle(app: &App) -> std::sync::MutexGuard<'_, Throttle> {
+    app.throttle.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn begin_code(app: &App, device: Option<&str>) -> Result<()> {
+    throttle(app).of(device).code.begin().map_err(|w| too_many("attempts", w))
+}
+
+/// What a device cookie is signed over. The password hash is part of it, so a new password makes
+/// every earlier device cookie worthless.
+fn device_signature(app: &App, id: &str) -> Result<String> {
+    let password = app.setting("owner_password")?.unwrap_or_default();
+    let msg = format!("known device\n{id}\n{password}");
+    Ok(hex::encode(crate::links::hmac_sha256(&app.vault.link_key(), msg.as_bytes())))
+}
+
+/// A cookie value for a browser that has just signed in fully. It opens nothing; it only gives
+/// the browser its own count of wrong attempts.
+pub fn new_device(app: &App) -> Result<String> {
+    let id = random_token(16);
+    let signature = device_signature(app, &id)?;
+    Ok(format!("{id}.{signature}"))
+}
+
+/// The device id of a cookie this instance signed.
+pub fn known_device(app: &App, cookie: &str) -> Option<String> {
+    let (id, signature) = cookie.split_once('.')?;
+    let want = device_signature(app, id).ok()?;
+    // Compared as hashes, so the time taken says nothing about how much of it was right.
+    (sha256_hex(&want) == sha256_hex(signature)).then(|| id.to_string())
+}
+
+/// Check the password and make a session. `device` is the browser's `known_device`, if any.
+pub fn sign_in(app: &App, password: &str, device: Option<&str>) -> Result<String> {
     let Some(hash) = app.setting("owner_password")? else {
         return Err(Error::new(
             ErrorKind::Unauthorized,
@@ -166,44 +243,71 @@ pub fn sign_in(app: &App, password: &str) -> Result<String> {
                 .hint("Open the setup link printed when Sendcast started."),
         ));
     };
+    throttle(app).of(device).password.begin().map_err(|w| too_many("passwords", w))?;
     if verify_password(password, &hash) {
-        app.throttle.lock().unwrap().reset();
-        return password_session(app);
+        {
+            let mut t = throttle(app);
+            let mine = &mut t.of(device).password;
+            // With two-step sign-in the password is only half of it: earlier wrong ones are
+            // forgotten when the code is right too.
+            if app.config.two_factor { mine.undo() } else { mine.reset() }
+        }
+        return password_session(app, &hash);
     }
-    app.throttle.lock().unwrap().fail();
-    Err(Error::new(
-        ErrorKind::Unauthorized,
-        Problem::new("wrong_password", "The password is not right").at("password"),
-    ))
+    Err(wrong_password("The password is not right", "password"))
+}
+
+fn wrong_password(message: &str, field: &str) -> Error {
+    Error::new(ErrorKind::Unauthorized, Problem::new("wrong_password", message).at(field))
 }
 
 /// A full session: it has passed every step of signing in.
+#[cfg(test)]
 pub fn new_session(app: &App) -> Result<String> {
-    insert_session(app, true, SESSION_DAYS * 86_400)
+    let token = random_token(32);
+    app.store.write(|tx| insert_session(tx, app.now(), &token, true, SESSION_DAYS * 86_400))?;
+    Ok(token)
 }
 
 /// The session the password alone makes. With two-step sign-in on, it lasts a few minutes and
-/// opens only the two-step screens until `two_factor::verify` or `enroll` makes it full.
-fn password_session(app: &App) -> Result<String> {
-    if app.config.two_factor {
-        insert_session(app, false, crate::core::two_factor::PASSWORD_SESSION_SECS)
+/// opens only the two-step screens until `two_factor::verify` or `enroll` replaces it with a full
+/// one. `checked` is the hash the password matched: when it was changed meanwhile, there is no
+/// session.
+fn password_session(app: &App, checked: &str) -> Result<String> {
+    let secs = if app.config.two_factor {
+        crate::core::two_factor::PASSWORD_SESSION_SECS
     } else {
-        insert_session(app, false, SESSION_DAYS * 86_400)
-    }
-}
-
-fn insert_session(app: &App, second_factor: bool, secs: i64) -> Result<String> {
+        SESSION_DAYS * 86_400
+    };
     let token = random_token(32);
-    let now = app.now();
     app.store.write(|tx| {
-        tx.execute("DELETE FROM sessions WHERE expires_at < ?1", [now])?;
-        tx.execute(
-            "INSERT INTO sessions (hash, created_at, expires_at, second_factor) VALUES (?1, ?2, ?3, ?4)",
-            params![sha256_hex(&token), now, now + secs, second_factor],
-        )?;
-        Ok(())
+        let current: Option<String> = tx
+            .query_row("SELECT value FROM settings WHERE key = 'owner_password'", [], |r| r.get(0))
+            .optional()?;
+        if current.as_deref() != Some(checked) {
+            return Err(wrong_password(
+                "The password was just changed; sign in with the new one",
+                "password",
+            ));
+        }
+        insert_session(tx, app.now(), &token, false, secs)
     })?;
     Ok(token)
+}
+
+pub(crate) fn insert_session(
+    tx: &rusqlite::Transaction,
+    now: i64,
+    token: &str,
+    second_factor: bool,
+    secs: i64,
+) -> Result<()> {
+    tx.execute("DELETE FROM sessions WHERE expires_at < ?1", [now])?;
+    tx.execute(
+        "INSERT INTO sessions (hash, created_at, expires_at, second_factor) VALUES (?1, ?2, ?3, ?4)",
+        params![sha256_hex(token), now, now + secs, second_factor],
+    )?;
+    Ok(())
 }
 
 /// Where a session stands: `None` when it does not exist or has ended.
@@ -242,21 +346,44 @@ pub fn sign_out(app: &App, token: &str) -> Result<()> {
     })
 }
 
-pub fn change_password(app: &App, current: &str, new: &str) -> Result<()> {
+/// Change the password from a signed-in browser. Every session ends; the returned one replaces
+/// `session` and has passed exactly the steps that one had.
+pub fn change_password(app: &App, session: &str, current: &str, new: &str) -> Result<String> {
+    check_password(new).map_err(|e| e.at("new"))?;
+    throttle(app).change.begin().map_err(|w| too_many("passwords", w))?;
     let hash = app.setting("owner_password")?.unwrap_or_default();
     if !verify_password(current, &hash) {
-        return Err(Error::new(
-            ErrorKind::Unauthorized,
-            Problem::new("wrong_password", "The current password is not right").at("current"),
-        ));
+        return Err(wrong_password("The current password is not right", "current"));
     }
-    check_password(new).map_err(|e| e.at("new"))?;
-    app.set_setting("owner_password", &hash_password(new)?)?;
-    // Every other session ends.
+    throttle(app).change.reset();
+    let new_hash = hash_password(new)?;
+    let token = random_token(32);
+    let now = app.now();
     app.store.write(|tx| {
+        let second_factor: Option<bool> = tx
+            .query_row(
+                "SELECT second_factor FROM sessions WHERE hash = ?1 AND expires_at > ?2",
+                params![sha256_hex(session), now],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(second_factor) = second_factor else {
+            return Err(Error::new(
+                ErrorKind::Unauthorized,
+                Problem::new("not_authenticated", "This session has ended; sign in again"),
+            ));
+        };
+        let n = tx.execute(
+            "UPDATE settings SET value = ?1 WHERE key = 'owner_password' AND value = ?2",
+            params![new_hash, hash],
+        )?;
+        if n == 0 {
+            return Err(wrong_password("The password was changed meanwhile", "current"));
+        }
         tx.execute("DELETE FROM sessions", [])?;
-        Ok(())
-    })
+        insert_session(tx, now, &token, second_factor, SESSION_DAYS * 86_400)
+    })?;
+    Ok(token)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -380,14 +507,89 @@ mod tests {
         let mut delays = vec![];
         for _ in 0..10 {
             // Clear the wait so the test does not sleep; the delay itself is what grows.
-            app.throttle.lock().unwrap().next_allowed = None;
-            let e = sign_in(&app, "wrong password!").unwrap_err();
+            throttle(&app).others.password.skip_wait();
+            let e = sign_in(&app, "wrong password!", None).unwrap_err();
             assert_eq!(e.errors[0].code, "wrong_password");
-            delays.push(app.throttle.lock().unwrap().current_delay());
+            delays.push(throttle(&app).others.password.current_delay());
         }
         assert_eq!(delays, vec![0, 0, 0, 0, 1, 2, 4, 8, 16, 32]);
-        let e = sign_in(&app, "correct horse battery").unwrap_err();
+        let e = sign_in(&app, "correct horse battery", None).unwrap_err();
         assert_eq!(e.errors[0].code, "too_many_attempts", "the eleventh attempt must wait");
+    }
+
+    async fn set_up(app: &App) -> String {
+        let link = setup_link(app).unwrap().unwrap();
+        complete_setup(app, link.split("token=").nth(1).unwrap(), "correct horse battery", "UTC").unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_stranger_cannot_lock_out_a_known_browser() {
+        let (app, _d) = test_app().await;
+        set_up(&app).await;
+        let device = new_device(&app).unwrap();
+        for _ in 0..FREE_FAILURES {
+            let _ = sign_in(&app, "wrong password!", None);
+        }
+        assert_eq!(
+            sign_in(&app, "correct horse battery", None).unwrap_err().errors[0].code,
+            "too_many_attempts"
+        );
+        let known = known_device(&app, &device).expect("signed by this instance");
+        sign_in(&app, "correct horse battery", Some(&known)).unwrap();
+        // A made-up or altered cookie is a stranger's.
+        assert_eq!(known_device(&app, &format!("x{device}")), None);
+        assert_eq!(known_device(&app, "abc.def"), None);
+        // A known browser gets no endless guesses either.
+        for _ in 0..FREE_FAILURES {
+            let _ = sign_in(&app, "wrong password!", Some(&known));
+        }
+        assert_eq!(
+            sign_in(&app, "correct horse battery", Some(&known)).unwrap_err().errors[0].code,
+            "too_many_attempts"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parallel_wrong_passwords_get_one_guess_per_wait() {
+        let (app, _d) = test_app().await;
+        set_up(&app).await;
+        let tries: Vec<_> = (0..16)
+            .map(|_| {
+                let app = app.clone();
+                std::thread::spawn(move || sign_in(&app, "wrong password!", None).unwrap_err())
+            })
+            .collect();
+        let checked = tries
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .filter(|e| e.errors[0].code == "wrong_password")
+            .count();
+        assert!(checked <= FREE_FAILURES as usize + 1, "{checked} passwords were checked");
+    }
+
+    #[tokio::test]
+    async fn changing_the_password_is_throttled_and_keeps_the_sessions_steps() {
+        let (app, _d) = test_app().await;
+        let s = set_up(&app).await;
+        let device = new_device(&app).unwrap();
+        let old_hash = app.setting("owner_password").unwrap().unwrap();
+        let new = change_password(&app, &s, "correct horse battery", "another long password").unwrap();
+        assert!(!session_valid(&app, &s).unwrap(), "the old session ended");
+        assert!(session_valid(&app, &new).unwrap());
+        let second: bool = app
+            .store
+            .read(|c| Ok(c.query_row("SELECT second_factor FROM sessions", [], |r| r.get(0))?))
+            .unwrap();
+        assert!(!second, "a password-only session does not become a two-step one");
+        assert_eq!(known_device(&app, &device), None, "a new password ends known devices");
+        // A sign-in that matched the old hash just before the change gets no session.
+        assert!(password_session(&app, &old_hash).is_err());
+        for _ in 0..FREE_FAILURES {
+            let e = change_password(&app, &new, "a wrong password", "yet another password").unwrap_err();
+            assert_eq!(e.errors[0].code, "wrong_password");
+        }
+        let e = change_password(&app, &new, "another long password", "yet another password").unwrap_err();
+        assert_eq!(e.errors[0].code, "too_many_attempts");
     }
 
     #[tokio::test]

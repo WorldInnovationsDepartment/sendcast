@@ -332,6 +332,32 @@ pub fn parse_relays(input: &str) -> Result<Vec<String>, ConnectorError> {
     Ok(out)
 }
 
+/// A relay's scheme and host: the rest of its address may hold an access key, so logs and messages
+/// leave it out.
+fn short_relay(relay: &str) -> String {
+    match reqwest::Url::parse(relay) {
+        Ok(u) => {
+            let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
+            format!("{}://{}{port}", u.scheme(), u.host_str().unwrap_or_default())
+        }
+        Err(_) => "a relay".into(),
+    }
+}
+
+/// Whether a published note may name this relay: a `wss://` relay on a public host whose address
+/// has nothing else in it that could be private.
+fn may_be_named(relay: &str) -> bool {
+    reqwest::Url::parse(relay).is_ok_and(|u| {
+        u.scheme() == "wss"
+            && crate::connectors::is_public(&u)
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && matches!(u.path(), "" | "/")
+    })
+}
+
 // ---------------------------------------------------------------------------------------------
 // The connector
 
@@ -369,7 +395,7 @@ impl Nostr {
                         best = Some(p);
                     }
                 }
-                Err(e) => why.push(format!("{r}: {e}")),
+                Err(e) => why.push(format!("{}: {e}", short_relay(r))),
             }
         }
         if !reached {
@@ -385,7 +411,7 @@ impl Nostr {
     /// The tags of note `i`: hashtags, and for replies the NIP-10 marked `e` tags and the `p` tag.
     fn tags(&self, p: &Progress, i: usize, text: &str, pubkey: &str, links: &[String]) -> Vec<Vec<String>> {
         let mut tags: Vec<Vec<String>> = vec![];
-        let hint = |s: &Sent| s.accepted.first().cloned().unwrap_or_default();
+        let hint = |s: &Sent| s.accepted.iter().find(|r| may_be_named(r)).cloned().unwrap_or_default();
         if i > 0 {
             let root = &p.parts[0];
             tags.push(vec!["e".into(), root.event.id.clone(), hint(root), "root".into(), pubkey.into()]);
@@ -419,7 +445,7 @@ impl Nostr {
         for a in answers {
             tracing::info!(
                 target: "sendcast::nostr",
-                relay = %a.relay, accepted = a.accepted, message = %a.message, event = %sent.event.id,
+                relay = %short_relay(&a.relay), accepted = a.accepted, message = %a.message, event = %sent.event.id,
                 "relay answer"
             );
             if a.accepted {
@@ -595,7 +621,8 @@ impl Connector for Nostr {
             if already || !p.parts[i].accepted.is_empty() {
                 continue;
             }
-            let why: Vec<String> = p.parts[i].refused.iter().map(|(r, m)| format!("{r}: {m}")).collect();
+            let why: Vec<String> =
+                p.parts[i].refused.iter().map(|(r, m)| format!("{}: {m}", short_relay(r))).collect();
             let mut message = format!("No relay accepted the note: {}", why.join("; "));
             if total > 1 {
                 message = format!("part {} of {total}: {message}", i + 1);

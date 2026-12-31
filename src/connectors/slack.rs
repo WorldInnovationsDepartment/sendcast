@@ -136,7 +136,7 @@ impl Slack {
         let header = |k: &str| resp.headers().get(k).and_then(|v| v.to_str().ok()).map(String::from);
         let retry_after = header("retry-after").and_then(|v| v.trim().parse::<u64>().ok());
         let scopes = header("x-oauth-scopes");
-        let text = resp.text().await.map_err(|e| net_error(e, posts))?;
+        let text = crate::connectors::errors::read_text(resp).await.map_err(|e| net_error(e, posts))?;
         let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if status == 429 {
             let error = body["error"].as_str().unwrap_or("ratelimited");
@@ -201,7 +201,7 @@ impl Slack {
             .map_err(|e| net_error(e, false))?;
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
-            let text = resp.text().await.unwrap_or_default();
+            let text = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
             return Err(ConnectorError::from_status(NAME, status, &text, None));
         }
         Ok(file_id.to_string())
