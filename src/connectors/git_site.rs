@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::error::Problem;
 
+/// The largest answer read: GitHub lists a large repository's files in up to 7 MB.
+const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const NAME: &str = "Site";
 pub const GITHUB_API: &str = "https://api.github.com";
 /// The REST API version this connector was checked against (`docs/connectors/git-site.md`).
@@ -609,7 +611,9 @@ impl GitHub<'_> {
         let retry_after = header("retry-after").and_then(|v| v.trim().parse::<u64>().ok());
         let limited = header("x-ratelimit-remaining").as_deref() == Some("0");
         let reset = header("x-ratelimit-reset").and_then(|v| v.parse::<i64>().ok());
-        let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
+        let text = crate::connectors::errors::read_text_up_to(resp, MAX_ANSWER)
+            .await
+            .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
         let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if (200..300).contains(&status) || expected.contains(&status) {
             return Ok(Answer { status, body });

@@ -465,7 +465,8 @@ impl Connector for Tumblr {
             }
             Err(e) => {
                 return Err(ConnectorError::unknown(format!(
-                    "{NAME}: {e}; the post may or may not have been created"
+                    "{NAME}: {}; the post may or may not have been created",
+                    crate::connectors::errors::plain(&e)
                 )));
             }
         };
@@ -475,7 +476,7 @@ impl Connector for Tumblr {
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
-        let text = resp.text().await.unwrap_or_default();
+        let text = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
         if !(200..300).contains(&status) {
             // Refused: Tumblr created nothing, so a retry may send it again.
             progress.posting = false;

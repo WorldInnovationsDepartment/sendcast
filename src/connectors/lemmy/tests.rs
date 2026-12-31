@@ -146,7 +146,8 @@ async fn account_connected_keeps_the_token_not_the_password() {
     let a = Lemmy.connect_credentials(&http_client(), &fields(&s)).await.unwrap();
     let a = &a[0];
     let host = s.base.trim_start_matches("http://");
-    assert_eq!(a.external_id, "https://lemmy.example/u/dan");
+    // The stand-in says the person lives on another server, so its word is not taken for it.
+    assert_eq!(a.external_id, format!("{host}:42"));
     assert_eq!((a.name.as_str(), a.handle.as_deref()), ("Danylo", Some(format!("dan@{host}").as_str())));
     assert_eq!(a.secret, json!({"server": s.base, "access_token": "jwt-1"}));
     assert!(!a.secret.to_string().contains("pw"));
@@ -375,4 +376,25 @@ fn declaration_is_complete() {
     let req: Vec<&str> =
         d.options_schema["required"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(req.contains(&"title") && req.contains(&"community"), "{req:?}");
+}
+
+#[tokio::test]
+async fn a_persons_address_on_the_same_server_identifies_the_account() {
+    let s = server().await;
+    let actor = format!("{}/u/dan", s.base);
+    let a2 = actor.clone();
+    s.on("GET", "/api/v3/site", move |_| {
+        Reply::ok(
+            json!({"my_user": {"local_user_view": {"person": {"id": 42, "name": "dan", "actor_id": a2}}}}),
+        )
+    });
+    let a = Lemmy.connect_credentials(&http_client(), &fields(&s)).await.unwrap().remove(0);
+    assert_eq!(a.external_id, actor);
+}
+
+#[test]
+fn plain_http_is_refused_beyond_this_machine() {
+    assert_eq!(normalise_address("http://lemmy.example").unwrap_err().class, ErrorClass::Invalid);
+    let e = Lemmy::base(&json!({"server": "http://lemmy.example"})).unwrap_err();
+    assert_eq!(e.class, ErrorClass::Credentials);
 }

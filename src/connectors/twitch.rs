@@ -126,7 +126,7 @@ async fn send(req: reqwest::RequestBuilder, may_arrive: bool) -> Result<Value, C
             let reset = h.get("ratelimit-reset")?.to_str().ok()?.trim().parse::<i64>().ok()?;
             Some((reset - chrono::Utc::now().timestamp()).clamp(1, 900) as u64)
         });
-    let text = resp.text().await.map_err(|e| {
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| {
         let mut err = ConnectorError::from_reqwest(NAME, &e);
         if may_arrive {
             err.class = ErrorClass::Unknown;

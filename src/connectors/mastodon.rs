@@ -188,6 +188,7 @@ pub fn normalise_address(raw: &str) -> Result<String, ConnectorError> {
             "\"{raw}\" is not an http or https address; enter your server's address, for example https://mastodon.social"
         )));
     }
+    crate::connectors::check_server(&url, PlainHttp::ThisMachine)?;
     Ok(url.origin().ascii_serialization())
 }
 
@@ -221,7 +222,7 @@ async fn send(req: reqwest::RequestBuilder, may_arrive: bool) -> Result<Answer, 
     })?;
     let status = resp.status().as_u16();
     let retry_after = retry_after(resp.headers());
-    let text = resp.text().await.map_err(|e| {
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| {
         let mut err = ConnectorError::from_reqwest(NAME, &e);
         if may_arrive {
             err.class = ErrorClass::Unknown;
@@ -230,7 +231,7 @@ async fn send(req: reqwest::RequestBuilder, may_arrive: bool) -> Result<Answer, 
     })?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if !(200..300).contains(&status) {
-        let said = body["error"].as_str().map(String::from).unwrap_or(text);
+        let said = errors::said(body["error"].as_str());
         return Err(classify(ConnectorError::from_status(NAME, status, &said, retry_after), status, &said));
     }
     if body.is_null() && !text.trim().is_empty() {
@@ -285,11 +286,12 @@ pub struct Mastodon;
 
 impl Mastodon {
     fn base(secret: &Value) -> Result<String, ConnectorError> {
-        secret["server"]
+        let base = secret["server"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .map(String::from)
-            .ok_or_else(|| ConnectorError::credentials("no server address is stored for this account"))
+            .ok_or_else(|| ConnectorError::credentials("no server address is stored for this account"))?;
+        crate::connectors::check_stored_server(NAME, base, PlainHttp::ThisMachine)?;
+        Ok(base.to_string())
     }
 
     async fn me(&self, http: &reqwest::Client, base: &str, token: &str) -> Result<Value, ConnectorError> {

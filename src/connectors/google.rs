@@ -244,7 +244,9 @@ pub async fn send(platform: &str, req: reqwest::RequestBuilder) -> Result<Value,
 pub async fn read(platform: &str, resp: reqwest::Response) -> Result<Value, ConnectorError> {
     let status = resp.status().as_u16();
     let retry_after = retry_after(&resp);
-    let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(platform, &e))?;
+    let text = crate::connectors::errors::read_text(resp)
+        .await
+        .map_err(|e| ConnectorError::from_reqwest(platform, &e))?;
     if !(200..300).contains(&status) {
         return Err(classify(platform, status, &text, retry_after));
     }
@@ -329,7 +331,7 @@ pub async fn start_session(
     let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).map(String::from);
     if !(200..300).contains(&status) {
         let ra = retry_after(&resp);
-        let body = resp.text().await.unwrap_or_default();
+        let body = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
         return Err(classify(platform, status, &body, ra));
     }
     location.ok_or_else(|| ConnectorError::unknown(format!("{platform} gave no upload session address")))
@@ -365,7 +367,7 @@ async fn answer(platform: &str, resp: reqwest::Response) -> Result<Probe, Connec
         404 | 410 => Ok(Probe::Expired),
         _ => {
             let ra = retry_after(&resp);
-            let body = resp.text().await.unwrap_or_default();
+            let body = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
             let mut e = classify(platform, status, &body, ra);
             // Any 5xx leaves the session resumable: a retry asks it where to continue.
             if status >= 500 {

@@ -149,7 +149,8 @@ async fn send(req: reqwest::RequestBuilder, writes: bool) -> Result<Value, Conne
         Ok(r) => r,
         Err(e) if writes && !e.is_connect() && !e.is_builder() => {
             return Err(ConnectorError::unknown(format!(
-                "Neynar: the answer was lost ({e}); the cast may have been published"
+                "Neynar: the answer was lost ({}); the cast may have been published",
+                crate::connectors::errors::plain(&e)
             )));
         }
         Err(e) => return Err(ConnectorError::from_reqwest(NAME, &e)),
@@ -159,7 +160,9 @@ async fn send(req: reqwest::RequestBuilder, writes: bool) -> Result<Value, Conne
         resp.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok())
     };
     let retry_after = header("retry-after");
-    let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
+    let text = crate::connectors::errors::read_text(resp)
+        .await
+        .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
     if !(200..300).contains(&status) {
         let body: Value = serde_json::from_str(&text).unwrap_or_default();
         let message = body["message"].as_str().unwrap_or("").to_lowercase();

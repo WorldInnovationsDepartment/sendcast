@@ -268,7 +268,10 @@ impl TikTok {
         let data = match sent {
             // No answer: TikTok may have started the post.
             Err(e) => {
-                return Err(ConnectorError::unknown(format!("{NAME}: no answer to the post request: {e}")));
+                return Err(ConnectorError::unknown(format!(
+                    "{NAME}: no answer to the post request: {}",
+                    crate::connectors::errors::plain(&e)
+                )));
             }
             Ok(resp) => match answer(resp).await {
                 Ok(d) => d,
@@ -326,7 +329,7 @@ impl TikTok {
             };
             let status = resp.status().as_u16();
             if ![200, 201, 206].contains(&status) {
-                let body = resp.text().await.unwrap_or_default();
+                let body = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
                 if last {
                     // Refused, so TikTok does not publish: the last piece may be sent again.
                     progress.finishing = false;
@@ -373,7 +376,9 @@ async fn answer(resp: reqwest::Response) -> Result<Value, ConnectorError> {
     let status = resp.status().as_u16();
     let retry_after =
         resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
-    let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
+    let text = crate::connectors::errors::read_text(resp)
+        .await
+        .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let code = body["error"]["code"].as_str().unwrap_or(if (200..300).contains(&status) { "ok" } else { "" });
     if code == "ok" && (200..300).contains(&status) {

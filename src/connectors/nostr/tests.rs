@@ -432,7 +432,8 @@ async fn a_thread_is_a_reply_chain_marked_as_nip10_says() {
     let out = nostr().publish(&mut c).await.unwrap();
     let ev = a.events();
     assert_eq!(ev.iter().map(|e| e.content.as_str()).collect::<Vec<_>>(), ["one", "two", "three"]);
-    let (pk, hint) = (pubkey(), a.url.clone());
+    // The relay is on this machine, so the note does not name it.
+    let (pk, hint) = (pubkey(), String::new());
     let tag = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert!(ev[0].tags.is_empty());
     // A direct reply to the root has a single "root" e tag.
@@ -602,4 +603,30 @@ async fn the_key_never_appears_in_requests_progress_errors_or_logs() {
             assert!(!s.contains(secret), "the key leaked into: {s}");
         }
     }
+}
+
+#[test]
+fn only_plain_public_relays_are_named_in_notes() {
+    for ok in ["wss://relay.damus.io", "wss://relay.example.com:4443/"] {
+        assert!(may_be_named(ok), "{ok}");
+    }
+    for no in [
+        "ws://relay.example.com",
+        "wss://192.168.1.4",
+        "wss://nas.local",
+        "wss://u:p@relay.example.com",
+        "wss://relay.example.com/?key=1",
+        "wss://relay.example.com/key",
+    ] {
+        assert!(!may_be_named(no), "{no}");
+    }
+    assert_eq!(short_relay("wss://u:p@r.example:44/key?x=1"), "wss://r.example:44");
+}
+
+#[tokio::test]
+async fn a_relays_words_are_one_short_line() {
+    let r = Relay::start(Mode::Refuse("blocked: no\n2027-01-01 INFO forged")).await;
+    let mut c = cx(&[&r], &[], &["gm"], json!({}), Arc::default());
+    let e = nostr().publish(&mut c).await.unwrap_err();
+    assert!(!e.message.contains('\n') && e.message.contains("no 2027"), "{}", e.message);
 }

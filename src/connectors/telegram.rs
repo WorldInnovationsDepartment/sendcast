@@ -140,7 +140,7 @@ fn net_error(e: reqwest::Error, sent: bool) -> ConnectorError {
 async fn send(req: reqwest::RequestBuilder, posts: bool) -> Result<Value, ConnectorError> {
     let resp = req.send().await.map_err(|e| net_error(e, posts))?;
     let status = resp.status().as_u16();
-    let text = resp.text().await.map_err(|e| net_error(e, posts))?;
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| net_error(e, posts))?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if (200..300).contains(&status) && body["ok"].as_bool() == Some(true) {
         return Ok(body["result"].clone());

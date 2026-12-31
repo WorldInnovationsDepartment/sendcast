@@ -95,7 +95,7 @@ async fn send(req: reqwest::RequestBuilder, may_arrive: bool) -> Result<Value, C
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(|e| {
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| {
         let mut err = ConnectorError::from_reqwest(NAME, &e);
         if may_arrive {
             err.class = ErrorClass::Unknown;

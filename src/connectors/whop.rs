@@ -214,7 +214,7 @@ async fn send(req: reqwest::RequestBuilder, may_arrive: bool) -> Result<Value, C
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(|e| {
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| {
         let mut err = ConnectorError::from_reqwest(NAME, &e);
         if may_arrive {
             err.class = ErrorClass::Unknown;
@@ -514,7 +514,7 @@ impl Connector for Whop {
                 let sent = req.send().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
                 if !sent.status().is_success() {
                     let status = sent.status().as_u16();
-                    let text = sent.text().await.unwrap_or_default();
+                    let text = crate::connectors::errors::read_text(sent).await.unwrap_or_default();
                     // A refused upload leaves the record pending forever: start over on retry.
                     progress.files.remove(&f.id);
                     cx.save_progress(serde_json::to_value(&progress).unwrap_or_default())?;

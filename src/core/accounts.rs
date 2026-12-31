@@ -183,11 +183,38 @@ fn end_of_access(now: i64, secs: i64) -> i64 {
     now + secs.clamp(0, 10 * 366 * 86_400)
 }
 
+/// Bring stored ids up to date where a connector now builds them differently, so a login replaces
+/// the account it belongs to and no other.
+fn renew_external_ids(app: &App, connector: &str) -> Result<()> {
+    let Some(c) = app.registry.get(connector) else { return Ok(()) };
+    app.store.write(|tx| {
+        let rows: Vec<(String, String, Vec<u8>)> = tx
+            .prepare(
+                "SELECT id, external_id, secret FROM accounts WHERE connector = ?1 AND state != 'disconnected'",
+            )?
+            .query_map([connector], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, stored, sealed) in rows {
+            let Ok(secret) = app.vault.open_json(&sealed) else { continue };
+            let current = c.current_external_id(&stored, &secret);
+            if current != stored {
+                // Two rows for one account: leave the older one as it is.
+                tx.execute(
+                    "UPDATE OR IGNORE accounts SET external_id = ?2 WHERE id = ?1",
+                    params![id, current],
+                )?;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Store the accounts a login returned. One login may cover several accounts; reconnecting an
 /// account updates it in place.
 pub fn save_new(app: &App, connector: &str, accounts: Vec<NewAccount>) -> Result<Vec<Account>> {
     let now = app.now();
     let mut ids = vec![];
+    renew_external_ids(app, connector)?;
     for a in accounts {
         let sealed = app.vault.seal_json(&a.secret)?;
         let id = app.store.write(|tx| {

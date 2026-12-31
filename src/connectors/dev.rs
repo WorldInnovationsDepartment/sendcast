@@ -142,7 +142,8 @@ async fn send(req: reqwest::RequestBuilder, unsure: bool) -> Result<Value, Conne
     let lost = |e: &reqwest::Error| {
         if unsure && !e.is_connect() {
             ConnectorError::unknown(format!(
-                "{NAME}: {e}; the article may have been created before the answer was lost"
+                "{NAME}: {}; the article may have been created before the answer was lost",
+                crate::connectors::errors::plain(e)
             ))
             .hint("Check your DEV dashboard before retrying, so the article is not created twice.")
         } else {
@@ -156,13 +157,13 @@ async fn send(req: reqwest::RequestBuilder, unsure: bool) -> Result<Value, Conne
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(|e| lost(&e))?;
+    let text = crate::connectors::errors::read_text(resp).await.map_err(|e| lost(&e))?;
     if !(200..300).contains(&status) {
-        let mut e = ConnectorError::from_status(NAME, status, &text, retry_after);
+        let mut e = ConnectorError::from_status(NAME, status, &errors::said(None), retry_after);
         if let Ok(v) = serde_json::from_str::<Value>(&text)
             && let Some(m) = v["error"].as_str()
         {
-            e.message = format!("{NAME} answered {status}: {m}");
+            e.message = format!("{NAME} answered {status}: {}", errors::said(Some(m)));
             if m.contains("Canonical url has already been taken") {
                 e.hint = Some("Another article on this site already uses this canonical address.".into());
             }

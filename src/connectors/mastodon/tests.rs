@@ -472,3 +472,16 @@ fn declaration_is_complete() {
     assert_eq!(d.verification, Verification::Unverified);
     assert_eq!(d.option_names(), vec!["content_warning", "language", "visibility"]);
 }
+
+#[tokio::test]
+async fn plain_http_is_refused_beyond_this_machine_and_strange_answers_are_not_quoted() {
+    assert_eq!(normalise_address("http://social.example").unwrap_err().class, ErrorClass::Invalid);
+    let e = Mastodon::base(&json!({"server": "http://social.example"})).unwrap_err();
+    assert_eq!(e.class, ErrorClass::Credentials);
+    let s = Standin::start().await;
+    s.on("GET", "/api/v1/accounts/verify_credentials", |_| {
+        Reply::bytes(500, "text/plain", b"internal-detail".to_vec())
+    });
+    let e = Mastodon.connect_credentials(&http_client(), &fields(&s)).await.unwrap_err();
+    assert!(!e.message.contains("internal-detail"), "{}", e.message);
+}

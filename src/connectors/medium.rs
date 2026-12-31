@@ -122,8 +122,11 @@ fn token_hint(e: ConnectorError) -> ConnectorError {
 async fn send(req: reqwest::RequestBuilder, creates: bool) -> Result<Value, ConnectorError> {
     let lost = |e: reqwest::Error| {
         if creates && !e.is_connect() && !e.is_builder() {
-            ConnectorError::unknown(format!("{NAME}: {e}; the request may have arrived"))
-                .hint("Check your Medium stories and drafts before publishing again.")
+            ConnectorError::unknown(format!(
+                "{NAME}: {}; the request may have arrived",
+                crate::connectors::errors::plain(&e)
+            ))
+            .hint("Check your Medium stories and drafts before publishing again.")
         } else {
             ConnectorError::from_reqwest(NAME, &e)
         }
@@ -135,7 +138,7 @@ async fn send(req: reqwest::RequestBuilder, creates: bool) -> Result<Value, Conn
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = resp.text().await.map_err(lost)?;
+    let text = crate::connectors::errors::read_text(resp).await.map_err(lost)?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if !(200..300).contains(&status) {
         let messages: Vec<&str> = body["errors"]

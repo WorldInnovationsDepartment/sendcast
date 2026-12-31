@@ -213,11 +213,14 @@ impl Pinterest {
         let resp = match sent {
             Ok(r) => r,
             Err(e) => {
-                return Err(ConnectorError::unknown(format!("{NAME}: no answer to the pin request: {e}")));
+                return Err(ConnectorError::unknown(format!(
+                    "{NAME}: no answer to the pin request: {}",
+                    crate::connectors::errors::plain(&e)
+                )));
             }
         };
         let status = resp.status().as_u16();
-        let text = resp.text().await.unwrap_or_default();
+        let text = crate::connectors::errors::read_text(resp).await.unwrap_or_default();
         if !(200..300).contains(&status) {
             // Refused, so no pin exists: a retry may pin.
             progress.pinning = false;

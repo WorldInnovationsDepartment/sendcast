@@ -77,7 +77,7 @@ async fn send_inner(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok())
         .or_else(|| usage.as_deref().and_then(regain_secs));
-    let text = match resp.text().await {
+    let text = match crate::connectors::errors::read_text(resp).await {
         Ok(t) => t,
         Err(e) => return Err(network(platform, e, creating)),
     };

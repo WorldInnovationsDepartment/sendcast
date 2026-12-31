@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::app::App;
+use crate::connectors::errors::one_line;
 use crate::core::accounts::Health;
 use crate::core::checkup;
 use crate::core::posts;
@@ -76,17 +77,9 @@ fn check_url(url: &str) -> std::result::Result<reqwest::Url, Problem> {
     let u = reqwest::Url::parse(url).map_err(|_| {
         bad("This is not a web address").hint("For example https://ntfy.sh/<a long random topic>.")
     })?;
-    let host = u.host_str().unwrap_or_default().trim_matches(['[', ']']).to_string();
-    let private = crate::connectors::is_loopback(&u)
-        || host.ends_with(".local")
-        || match host.parse::<std::net::IpAddr>() {
-            Ok(std::net::IpAddr::V4(ip)) => ip.is_private(),
-            Ok(std::net::IpAddr::V6(ip)) => ip.is_unique_local(),
-            Err(_) => false,
-        };
     match u.scheme() {
         "https" => Ok(u),
-        "http" if private => Ok(u),
+        "http" if crate::connectors::is_private(&u) => Ok(u),
         _ => Err(bad("Use an https address; plain http is accepted only on your own network")),
     }
 }
@@ -195,11 +188,33 @@ fn events(app: &App) -> Result<Vec<Event>> {
             }
         }
     }
-    // A platform's own words end up in reasons; keep secrets out as the log does.
+    // A platform's own words end up in reasons; keep secrets out as the log does, and keep each
+    // problem on one line, so they cannot add lines that look like Sendcast's.
     for e in &mut out {
-        e.text = crate::logging::redact(e.text.trim());
+        e.text = one_line(&crate::logging::redact(e.text.trim()), 2000);
     }
     Ok(out)
+}
+
+/// The text with Discord's Markdown switched off, so another server's words cannot make a link or a
+/// heading. The instance's own address, on a line of its own, stays a link.
+fn escape_markdown(text: &str, own: &str) -> String {
+    let line = |l: &str| -> String {
+        if l == own {
+            return l.into();
+        }
+        // The "- " that starts each problem is ours.
+        let (start, rest) = l.strip_prefix("- ").map_or(("", l), |r| ("- ", r));
+        let mut out = start.to_string();
+        for c in rest.chars() {
+            if matches!(c, '\\' | '[' | ']' | '(' | ')' | '*' | '_' | '`' | '~' | '|' | '<' | '>' | '#') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 async fn send(app: &App, to: &SetAlerts, title: &str, text: &str, events: &[Event]) -> Result<()> {
@@ -214,7 +229,7 @@ async fn send(app: &App, to: &SetAlerts, title: &str, text: &str, events: &[Even
             req.json(&json!({"text": format!("*{title}*\n{safe}")}))
         }
         Format::Discord => req.json(&json!({
-            "content": short(&format!("**{title}**\n{text}"), 1900),
+            "content": short(&format!("**{title}**\n{}", escape_markdown(text, &app.config.public_url)), 1900),
             "allowed_mentions": {"parse": []},
         })),
         Format::Json | Format::Auto => req.json(&json!({"title": title, "text": text, "problems": events})),
@@ -243,10 +258,9 @@ async fn send(app: &App, to: &SetAlerts, title: &str, text: &str, events: &[Even
 
 pub async fn test(app: &App) -> Result<AlertsView> {
     let Some(to) = load(app)? else {
-        return Err(Error::conflict(
-            Problem::new("alerts_off", "Alerts are off")
-                .hint("Set an address with `sendcast set-alerts --url <address>`."),
-        ));
+        return Err(Error::conflict(Problem::new("alerts_off", "Alerts are off").hint(
+            "Set an address with `sendcast set-alerts --url @<file>`, where the file holds the address.",
+        )));
     };
     send(
         app,

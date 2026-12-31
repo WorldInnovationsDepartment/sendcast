@@ -214,7 +214,7 @@ async fn other_server_is_used_and_its_pds_is_read_from_the_did_document() {
         a["didDoc"] = json!({"id": "did:plc:alice", "service": [{"id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": pds_base}]});
         Reply::ok(a)
     });
-    let c = Bluesky::new("https://bsky.social", &pds.base);
+    let c = Bluesky::new(&entry.base, &pds.base);
     let f = json!({"identifier": "alice.bsky.social", "app_password": "x", "service": format!("{}/", entry.base)});
     let a = c.connect_credentials(&http_client(), &f).await.unwrap().remove(0);
     assert_eq!(a.secret["service"], entry.base);
@@ -682,4 +682,58 @@ fn declaration_is_complete_and_points_to_its_guide() {
     assert_eq!(d.guide, "docs/connectors/bluesky.md");
     assert!(d.hosts.contains(&ENTERED_ADDRESS.to_string()));
     assert_eq!(d.media.max_documents, 0);
+}
+
+/// A server other than the default one, and the public directory naming `host` as alice's PDS.
+async fn other_server(host: Option<&str>) -> (Standin, Standin, Bluesky) {
+    let (pds, plc) = (bsky().await, Standin::start().await);
+    let endpoint = host.map(String::from).unwrap_or(pds.base.clone());
+    plc.on("GET", "/did:plc:alice", move |_| {
+        Reply::ok(
+            json!({"id": "did:plc:alice", "service": [{"id": "#atproto_pds", "serviceEndpoint": endpoint}]}),
+        )
+    });
+    let c = Bluesky::new(SERVICE, VIDEO).with_directory(&plc.base);
+    (pds, plc, c)
+}
+
+#[tokio::test]
+async fn an_entered_server_must_host_the_account_it_claims() {
+    let (pds, plc, c) = other_server(None).await;
+    c.connect_credentials(&http_client(), &fields(&pds, "app-pass-1234")).await.unwrap();
+    assert_eq!(plc.requests().len(), 1);
+
+    let (pds, _plc, c) = other_server(Some("https://real.example.com")).await;
+    let e = c.connect_credentials(&http_client(), &fields(&pds, "app-pass-1234")).await.unwrap_err();
+    assert_eq!(e.class, ErrorClass::Invalid);
+    assert!(e.message.contains("is not the server that hosts"), "{}", e.message);
+}
+
+#[test]
+fn a_pds_address_from_a_server_is_checked() {
+    let entered = "https://pds.example.com";
+    assert_eq!(safe_pds("https://m.host.bsky.network/", entered).unwrap(), "https://m.host.bsky.network");
+    assert!(safe_pds("https://192.168.1.4", "https://192.168.1.4").is_some(), "the entered host");
+    for bad in [
+        "http://127.0.0.1:8080",
+        "https://10.0.0.1",
+        "https://169.254.169.254",
+        "http://pds.example.com",
+        "https://nas",
+        "https://x.example/path?q=",
+        "https://x.example/#",
+    ] {
+        assert!(safe_pds(bad, entered).is_none(), "{bad}");
+    }
+    let old = json!({"service": entered, "pds": "http://127.0.0.1:1", "identifier": "a", "app_password": "p",
+        "did": "did:plc:a", "handle": "a", "access_token": "t", "refresh_token": "r"});
+    assert_eq!(Session::from_secret(&old).unwrap_err().class, ErrorClass::Credentials);
+}
+
+#[test]
+fn an_extreme_expiry_is_kept_within_a_year() {
+    for exp in [i64::MAX, i64::MIN] {
+        let b = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json!({"exp": exp}).to_string());
+        assert!((60..=365 * 86_400).contains(&expires_in(&format!("h.{b}.s"))));
+    }
 }

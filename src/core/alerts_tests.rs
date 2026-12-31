@@ -152,3 +152,18 @@ fn an_address_that_keeps_failing_is_tried_less_and_less() {
     }
     assert_eq!((tries, wait), (10, LONGEST_RETRY));
 }
+
+#[tokio::test]
+async fn a_platforms_words_cannot_add_lines_or_discord_links() {
+    let (app, _d) = test_app().await;
+    let s = receiver().await;
+    turn_on(&app, &s, Format::Discord);
+    let a = connect_fake(&app, "a").await;
+    accounts::mark_reconnect_required(&app, &a, "no\n- [Sign in](https://evil.example)").unwrap();
+    run(&app).await.unwrap();
+    let text = s.calls("POST", "/hook")[0].json()["content"].as_str().unwrap().to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "title, one problem, the address: {text}");
+    assert!(lines[1].starts_with("- ") && lines[1].contains("\\[Sign in\\]\\("), "{text}");
+    assert_eq!(lines[2], app.config.public_url);
+}

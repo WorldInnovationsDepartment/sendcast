@@ -194,8 +194,8 @@ fn declaration_is_complete() {
 async fn connects_with_an_application_password_and_keeps_it_secret() {
     let s = site().await;
     let acc = WordPress.connect_credentials(&http_client(), &fields(&s)).await.unwrap().remove(0);
-    let host = reqwest::Url::parse(&s.base).unwrap().host_str().unwrap().to_string();
-    assert_eq!(acc.external_id, format!("{host}:2"));
+    let host = s.base.trim_start_matches("http://");
+    assert_eq!(acc.external_id, format!("{host}:2"), "with the port: two sites may share a host");
     assert_eq!(acc.name, "Danylo & Co");
     assert_eq!(acc.picture.as_deref(), Some("https://gravatar/96"));
     assert_eq!(acc.secret["site"], json!(s.base), "the address is trimmed");
@@ -551,4 +551,34 @@ fn upload_names_are_plain_and_carry_an_extension() {
     };
     assert_eq!(upload_name(&f("Café \"x\".jpg", "image/jpeg")), "Caf---x-.jpg");
     assert_eq!(upload_name(&f("photo", "image/webp")), "photo.webp");
+}
+
+/// Two sites on one host are two accounts, also when the first was saved with the older id.
+#[tokio::test]
+async fn a_second_site_on_the_same_host_does_not_replace_the_first() {
+    let (one, two) = (site().await, site().await);
+    let (app, _d, first) = app_with_account(&one).await;
+    app.store
+        .write(
+            |tx| Ok(tx.execute("UPDATE accounts SET external_id = '127.0.0.1:2' WHERE id = ?1", [&first])?),
+        )
+        .unwrap();
+    let connect = async |s: &Standin| {
+        let new = WordPress.connect_credentials(&http_client(), &fields(s)).await.unwrap();
+        crate::core::accounts::save_new(&app, "wordpress", new).unwrap()[0].id.clone()
+    };
+    let second = connect(&two).await;
+    assert_ne!(second, first);
+    assert_eq!(crate::core::accounts::secret(&app, &first).unwrap()["site"], json!(one.base));
+    assert_eq!(connect(&one).await, first, "reconnecting the older account finds it");
+}
+
+#[test]
+fn the_account_id_has_the_whole_site_address() {
+    let id = |site: &str| {
+        Site { site: site.into(), username: "u".into(), app_password: "p".into(), rest_route: false }
+            .external_id("5")
+    };
+    assert_eq!(id("https://Example.com"), "example.com:5", "as before for most sites");
+    assert_eq!(id("https://example.com:8443/blog"), "example.com:8443/blog:5");
 }

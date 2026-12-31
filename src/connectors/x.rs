@@ -265,7 +265,9 @@ async fn send(req: reqwest::RequestBuilder) -> Result<Value, ConnectorError> {
         header("x-rate-limit-reset")
             .map(|reset| (reset - chrono::Utc::now().timestamp()).clamp(1, 900) as u64)
     });
-    let text = resp.text().await.map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
+    let text = crate::connectors::errors::read_text(resp)
+        .await
+        .map_err(|e| ConnectorError::from_reqwest(NAME, &e))?;
     if !(200..300).contains(&status) {
         return Err(explain(ConnectorError::from_status(NAME, status, &text, retry_after), status));
     }
